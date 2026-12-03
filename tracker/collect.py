@@ -1,0 +1,321 @@
+"""Сборщик: OpenDota → docs/data/*.json для сайта. Запускается в GitHub Actions каждые 3 часа и локально.
+
+python tracker/collect.py            обновить всех игроков из config.json
+python tracker/collect.py --bench    заодно пересчитать эталоны профи (иначе раз в 7 дней)
+"""
+import json
+import os
+import statistics
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import od  # noqa: E402
+import rules  # noqa: E402
+
+ROOT = od.ROOT
+DATA = os.path.join(ROOT, "docs", "data")
+PROJECT = ["hero_id", "kills", "deaths", "assists", "last_hits", "denies", "gold_per_min", "xp_per_min",
+           "duration", "radiant_win", "player_slot", "lane_role", "start_time", "version", "lobby_type",
+           "party_size", "item_0", "item_1", "item_2", "item_3", "item_4", "item_5"]
+TRACK_CHEAP = {"dust", "gem", "ward_sentry", "ward_dispenser", "magic_wand"}
+MEDALS = ["Herald", "Guardian", "Crusader", "Archon", "Legend", "Ancient", "Divine", "Immortal"]
+MAX_FETCH = 150
+
+
+def load(path, default):
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    return default
+
+
+def save(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(tmp, path)
+
+
+def constants():
+    heroes = od.get("constants/heroes", ttl=7 * 86400)
+    items = od.get("constants/items", ttl=7 * 86400)
+    H = {int(h["id"]): {"name": h["localized_name"], "key": h["name"].replace("npc_dota_hero_", ""),
+                        "img": (h.get("img") or "").split("?")[0]} for h in heroes.values()}
+    I = {k: v for k, v in items.items() if isinstance(v, dict) and "id" in v}
+    by_id = {v["id"]: k for k, v in I.items()}
+    return H, I, by_id
+
+
+# ---------- эталоны профи ----------
+
+def update_bench(cfg, force=False):
+    path = os.path.join(DATA, "bench.json")
+    old = load(path, {})
+    if not force and old and time.time() - old.get("updated", 0) < 7 * 86400:
+        return old
+    ids = ",".join(cfg["heroes"].keys())
+    since = int(time.time() - 365 * 86400)
+    base = ("FROM matches m JOIN player_matches pm ON m.match_id = pm.match_id "
+            "WHERE pm.hero_id IN (%s) AND m.start_time > %d AND pm.lh_t IS NOT NULL" % (ids, since))
+    pc = lambda q, col: "percentile_cont(%s) within group (order by %s)" % (q, col)
+    cols = []
+    for minute in (10, 20, 30):
+        for q in (0.5, 0.75, 0.9):
+            cols.append("%s l%d_%d" % (pc(q, "pm.lh_t[%d]" % (minute + 1)), minute, int(q * 100)))
+    win = "((pm.player_slot < 128) = m.radiant_win)"
+    rows = od.explorer(
+        "SELECT pm.hero_id, pm.lane_role, count(*) n, %s, %s g50, %s g75, "
+        "avg(CASE WHEN %s THEN pm.deaths END) dw, avg(CASE WHEN NOT %s THEN pm.deaths END) dl %s GROUP BY 1, 2"
+        % (", ".join(cols), pc(0.5, "pm.gold_per_min"), pc(0.75, "pm.gold_per_min"), win, win, base))
+    keys = sorted({k for h in cfg["heroes"].values() for k in h["key_items"]})
+    trow = od.explorer(
+        "SELECT hero_id, lane_role, it, count(*) n, percentile_cont(0.5) within group (order by t) med FROM ("
+        "SELECT pm.hero_id, pm.lane_role, x->>'key' it, min((x->>'time')::int) t "
+        "FROM matches m JOIN player_matches pm ON m.match_id = pm.match_id, unnest(pm.purchase_log) x "
+        "WHERE pm.hero_id IN (%s) AND m.start_time > %d AND pm.lh_t IS NOT NULL AND x->>'key' IN (%s) "
+        "GROUP BY pm.match_id, pm.hero_id, pm.lane_role, x->>'key') s GROUP BY 1, 2, 3"
+        % (ids, since, ",".join("'%s'" % k for k in keys)))
+    out = {"updated": int(time.time()), "source": "https://www.opendota.com/explorer",
+           "note": "Турнирные матчи OpenDota за 365 дней, роль героя из config.json", "heroes": {}}
+    for hid, hc in cfg["heroes"].items():
+        cand = [r for r in rows if str(r["hero_id"]) == hid]
+        if not cand:
+            continue
+        r = next((c for c in cand if c["lane_role"] == hc["lane_role"]), max(cand, key=lambda c: c["n"]))
+        lr = r["lane_role"]
+        h = {"lane_role": lr, "n": r["n"],
+             "lh": {str(mm): [round(r["l%d_%d" % (mm, q)] or 0) for q in (50, 75, 90)] for mm in (10, 20, 30)},
+             "gpm": [round(r["g50"]), round(r["g75"])],
+             "deaths": {"win": round(float(r["dw"] or 0), 1), "loss": round(float(r["dl"] or 0), 1)},
+             "timing": {}, "share": {}}
+        for t in trow:
+            if str(t["hero_id"]) == hid and t["lane_role"] == lr:
+                h["timing"][t["it"]] = round(float(t["med"]) / 60, 1)
+                h["share"][t["it"]] = round(t["n"] / r["n"], 2)
+        out["heroes"][hid] = h
+    save(path, out)
+    return out
+
+
+# ---------- матчи ----------
+
+def lite(row, by_id):
+    win = (row["player_slot"] < 128) == bool(row["radiant_win"])
+    return {"id": row["match_id"], "t": row["start_time"], "hero": row["hero_id"], "win": win,
+            "dur": row["duration"], "k": row["kills"], "d": row["deaths"], "a": row["assists"],
+            "lh": row.get("last_hits"), "dn": row.get("denies"), "gpm": row.get("gold_per_min"),
+            "xpm": row.get("xp_per_min"), "ranked": row.get("lobby_type") == 7,
+            "party": row.get("party_size"), "lane_role": row.get("lane_role"),
+            "items": [by_id[row["item_%d" % i]] for i in range(6) if row.get("item_%d" % i) in by_id],
+            "lite": True}
+
+
+def compact(d, row, I, by_id):
+    me = next(p for p in d["players"] if p["player_slot"] == row["player_slot"])
+    rad = me["player_slot"] < 128
+    lh_t = me.get("lh_t") or []
+    buys = {}
+    for x in me.get("purchase_log") or []:
+        k = x["key"]
+        if k in buys or k not in I:
+            continue
+        cost = I[k].get("cost") or 0
+        if (cost >= 1000 and x["time"] > 0) or k in TRACK_CHEAP:
+            buys[k] = round(max(x["time"], 0) / 60, 1)
+    enemies = [p for p in d["players"] if (p["player_slot"] < 128) != rad]
+    allies = [p for p in d["players"] if (p["player_slot"] < 128) == rad and p is not me]
+    rec = lite(row, by_id)
+    rec.pop("lite")
+    rec.update({
+        "hd": me.get("hero_damage"), "td": me.get("tower_damage"), "rank": me.get("rank_tier"),
+        "parsed": bool(lh_t), "lh5": [lh_t[i] for i in range(5, len(lh_t), 5)],
+        "dn10": me["dn_t"][10] if len(me.get("dn_t") or []) > 10 else None,
+        "lane_eff": me.get("lane_efficiency_pct"), "nt": by_id.get(me.get("item_neutral")),
+        "buys": buys, "en": [p["hero_id"] for p in enemies], "al": [p["hero_id"] for p in allies],
+        "eni": {str(p["hero_id"]): [by_id[p["item_%d" % i]] for i in range(6) if p.get("item_%d" % i) in by_id]
+                for p in enemies},
+    })
+    return rec
+
+
+def mmr_block(p, matches, prof):
+    rt = prof.get("rank_tier") or 0
+    medal = None
+    floor = None
+    if rt:
+        t, s = divmod(rt, 10)
+        medal = "%s %s" % (MEDALS[t - 1], ["I", "II", "III", "IV", "V"][s - 1]) if t < 8 and s else MEDALS[t - 1]
+        floor = ((t - 1) * 5 + (s - 1)) * 154 if t <= 6 else 4620 + (s - 1) * 200
+    since = [m for m in matches if m["ranked"] and m["t"] >= p["anchor_time"]]
+    w = sum(m["win"] for m in since)
+    lo = len(since) - w
+    est = p["mmr_anchor"] + p["mmr_per_game"] * (w - lo)
+    last = [m for m in sorted(matches, key=lambda m: -m["t"]) if m["ranked"]][:30]
+    wr = sum(m["win"] for m in last) / len(last) if last else None
+    need = None
+    if wr and wr > 0.5:
+        need = round((p["mmr_target"] - est) / p["mmr_per_game"] / (2 * wr - 1))
+    return {"anchor": p["mmr_anchor"], "anchor_time": p["anchor_time"], "est": est, "w": w, "l": lo,
+            "target": p["mmr_target"], "per_game": p["mmr_per_game"], "medal": medal, "medal_floor": floor,
+            "wr30": round(wr, 3) if wr is not None else None, "games_needed": need}
+
+
+def avg(xs):
+    xs = [x for x in xs if x is not None]
+    return round(sum(xs) / len(xs), 1) if xs else None
+
+
+def hero_block(hid, hc, ms, bench_h, I):
+    ms = sorted(ms, key=lambda m: m["t"])
+    series = []
+    for m in ms:
+        b = m.get("buys") or {}
+        series.append({"id": m["id"], "t": m["t"], "win": m["win"], "gpm": m["gpm"], "d": m["d"],
+                       "lh10": rules.lh_at(m, 10), "lh20": rules.lh_at(m, 20), "lh30": rules.lh_at(m, 30),
+                       "core": b.get(hc["core"]), "boots": b.get(hc["boots"]), "ranked": m["ranked"]})
+    keys = ("gpm", "lh10", "lh20", "lh30", "d", "core", "boots")
+    stats = lambda s: {k: avg([x[k] for x in s]) for k in keys}
+    items = {}
+    for m in ms:
+        b = m.get("buys") or {}
+        for k in set(m.get("items") or []) | set(b):
+            it = I.get(k) or {}
+            if not it.get("components") or (it.get("cost") or 0) < 1000:
+                continue
+            g = items.setdefault(k, [0, 0, []])
+            g[0] += 1
+            g[1] += m["win"]
+            if k in b:
+                g[2].append(b[k])
+    items = sorted(([k, g, w, avg(t)] for k, (g, w, t) in items.items()), key=lambda x: -x[1])[:16]
+    mu = {}
+    for m in ms:
+        for e in m.get("en") or []:
+            g = mu.setdefault(e, [0, 0])
+            g[0] += 1
+            g[1] += m["win"]
+    mu = [[e, g, w] for e, (g, w) in mu.items() if g >= 2]
+    goals = []
+    last5 = [s for s in series if s["lh10"] is not None][-5:]
+    last5_all = series[-5:]
+    if bench_h:
+        for mm in (10, 20, 30):
+            goals.append({"key": "lh%d" % mm, "label": "Крипы к %d-й минуте" % mm, "target": bench_h["lh"][str(mm)][1],
+                          "norm": bench_h["lh"][str(mm)][0], "value": avg([s["lh%d" % mm] for s in last5]), "more": True})
+        med = bench_h["timing"].get(hc["core"])
+        if med:
+            goals.append({"key": "core", "label": "%s, минута" % I.get(hc["core"], {}).get("dname", hc["core"]),
+                          "target": med, "norm": med, "value": avg([s["core"] for s in last5_all]), "more": False})
+    goals.append({"key": "d", "label": "Смертей за игру", "target": 4, "norm": 4,
+                  "value": avg([s["d"] for s in last5_all]), "more": False})
+    for g in goals:
+        g["ok"] = None if g["value"] is None else (g["value"] >= g["target"] if g["more"] else g["value"] <= g["target"])
+    last10 = ms[-10:]
+    return {"games": len(ms), "wins": sum(m["win"] for m in ms),
+            "last10": [sum(m["win"] for m in last10), len(last10)],
+            "avg": {"all": stats(series), "last10": stats(series[-10:])},
+            "series": series, "items": items, "matchups": mu, "goals": goals}
+
+
+def collect_player(p, cfg, H, I, by_id, bench):
+    aid = p["account_id"]
+    path = os.path.join(DATA, "p%d.json" % aid)
+    old = load(path, {})
+    store = {m["id"]: m for m in old.get("matches", [])}
+    state = old.get("state") or {"req": {}}
+    q = "players/%d/matches?significant=0&" % aid + "&".join("project=" + f for f in PROJECT)
+    rows = od.get(q)
+    now = time.time()
+    fetched = 0
+    for row in rows:
+        mid = row["match_id"]
+        hid = str(row["hero_id"])
+        age = (now - row["start_time"]) / 86400
+        rec = store.get(mid)
+        if hid not in cfg["heroes"] or age > cfg["detail_days"]:
+            if rec is None:
+                store[mid] = lite(row, by_id)
+            continue
+        recent = age <= cfg["parse_request_days"]
+        need = rec is None or rec.get("lite") or (not rec.get("parsed") and recent and now - rec.get("fetched", 0) > 3 * 3600)
+        if not need or fetched >= MAX_FETCH:
+            continue
+        try:
+            rec = compact(od.get("matches/%d" % mid), row, I, by_id)
+        except Exception as e:  # noqa: BLE001
+            print("пропуск", mid, e)
+            continue
+        rec["fetched"] = int(now)
+        store[mid] = rec
+        fetched += 1
+        if not rec["parsed"] and recent and str(mid) not in state["req"]:
+            try:
+                od.post("request/%d" % mid)
+                state["req"][str(mid)] = int(now)
+            except Exception as e:  # noqa: BLE001
+                print("разбор не заказан", mid, e)
+    state["req"] = {k: v for k, v in state["req"].items() if now - v < 30 * 86400}
+
+    matches = sorted(store.values(), key=lambda m: m["t"])
+    hname = lambda h: H.get(h, {}).get("name", str(h))
+    iname = lambda k: I.get(k, {}).get("dname", k)
+    hist = {}
+    for m in matches:
+        if m.get("lite"):
+            continue
+        hid = str(m["hero"])
+        prev = hist.setdefault(hid, [])
+        base = int(statistics.median(prev[-20:])) if len(prev) >= 5 else None
+        tmp = dict(m, en_names=[H.get(e, {}).get("key") for e in m.get("en") or []])
+        m["flags"] = rules.flags(tmp, cfg["heroes"][hid], (bench.get("heroes") or {}).get(hid), base,
+                                 lambda k: hname(next((i for i, h in H.items() if h["key"] == k), k)), iname)
+        m["rv"] = rules.RULES_VERSION
+        prev.append(m["gpm"])
+
+    prof = od.get("players/%d" % aid)
+    heroes = {hid: hero_block(hid, hc, [m for m in matches if str(m["hero"]) == hid and not m.get("lite")],
+                              (bench.get("heroes") or {}).get(hid), I)
+              for hid, hc in cfg["heroes"].items()}
+    out = {"account_id": aid, "name": p["name"], "updated": int(now), "rules_version": rules.RULES_VERSION,
+           "overview": {"games": len(matches), "wins": sum(m["win"] for m in matches),
+                        "mmr": mmr_block(p, matches, prof)},
+           "heroes": heroes, "matches": matches[::-1], "state": state}
+    save(path, out)
+    print("игрок %d: матчей %d, загружено деталей %d, разобрано %d" % (
+        aid, len(matches), fetched, sum(1 for m in matches if m.get("parsed"))))
+    return out
+
+
+def main():
+    cfg = load(os.path.join(ROOT, "config.json"), None)
+    os.makedirs(DATA, exist_ok=True)
+    H, I, by_id = constants()
+    try:
+        bench = update_bench(cfg, force="--bench" in sys.argv)
+    except Exception as e:  # noqa: BLE001
+        print("эталоны не обновлены:", e)
+        bench = load(os.path.join(DATA, "bench.json"), {})
+    used_h, used_i, players = set(), set(), []
+    for p in cfg["players"]:
+        out = collect_player(p, cfg, H, I, by_id, bench)
+        players.append({"account_id": p["account_id"], "name": p["name"]})
+        for m in out["matches"]:
+            used_h.update([m["hero"]] + (m.get("en") or []) + (m.get("al") or []))
+            used_i.update((m.get("items") or []) + list((m.get("buys") or {}).keys()) + [m.get("nt")])
+            for its in (m.get("eni") or {}).values():
+                used_i.update(its)
+        for hb in out["heroes"].values():
+            used_i.update(x[0] for x in hb["items"])
+    for hc in cfg["heroes"].values():
+        used_i.update(hc["key_items"])
+    const = {"heroes": {str(h): [H[h]["name"], H[h]["img"]] for h in used_h if h in H},
+             "items": {k: [I[k].get("dname", k), (I[k].get("img") or "").split("?")[0]] for k in used_i if k in I},
+             "cfg_heroes": {hid: {"core": hc["core"], "boots": hc["boots"], "lane_role": hc["lane_role"]}
+                            for hid, hc in cfg["heroes"].items()}}
+    save(os.path.join(DATA, "const.json"), const)
+    save(os.path.join(DATA, "index.json"), {"updated": int(time.time()), "players": players})
+
+
+if __name__ == "__main__":
+    main()

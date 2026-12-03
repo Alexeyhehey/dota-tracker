@@ -1,0 +1,9 @@
+{
+  "id": "e1",
+  "about": "A/B: A — только жёсткие правила (v1); B — правила + формат учебной цели + playbook конкретных действий на каждое правило (v2). Модель одна, чтобы сравнивать именно промпт и подсказки.",
+  "arms": {
+    "A": {"prompt": "v1", "model": "groq:openai/gpt-oss-120b", "playbook": false},
+    "B": {"prompt": "v2", "model": "groq:openai/gpt-oss-120b", "playbook": true}
+  },
+  "fallback": "gemini:gemini-3.1-flash-lite"
+}

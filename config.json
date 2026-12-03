@@ -1,0 +1,25 @@
+{
+  "players": [
+    {
+      "account_id": 149662075,
+      "name": "Алекс",
+      "mmr_anchor": 2730,
+      "anchor_time": 1796340000,
+      "mmr_per_game": 25,
+      "mmr_target": 4000
+    }
+  ],
+  "heroes": {
+    "67": {"name": "Spectre", "lane_role": 1, "boots": "power_treads", "core": "radiance",
+           "key_items": ["power_treads", "radiance", "manta", "skadi", "black_king_bar", "abyssal_blade"]},
+    "8": {"name": "Juggernaut", "lane_role": 1, "boots": "power_treads", "core": "bfury",
+          "key_items": ["power_treads", "phase_boots", "bfury", "maelstrom", "manta", "skadi", "black_king_bar", "abyssal_blade"]},
+    "104": {"name": "Legion Commander", "lane_role": 3, "boots": "phase_boots", "core": "blink",
+            "key_items": ["phase_boots", "blink", "blade_mail", "black_king_bar", "silver_edge", "desolator"]},
+    "44": {"name": "Phantom Assassin", "lane_role": 1, "boots": "power_treads", "core": "bfury",
+           "key_items": ["power_treads", "phase_boots", "bfury", "desolator", "black_king_bar", "satanic", "abyssal_blade"]}
+  },
+  "goals": {"deaths_max": 4},
+  "detail_days": 400,
+  "parse_request_days": 10
+}

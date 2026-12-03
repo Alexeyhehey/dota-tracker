@@ -1,0 +1,5 @@
+.cache/
+__pycache__/
+*.tmp
+.claude/settings.local.json
+docs/data/ai.sample.json
