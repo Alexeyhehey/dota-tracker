@@ -17,8 +17,15 @@
 
 ```
 python tracker/dota.py brief [hero_id]   # сводка в ~10 строк
+python tracker/dota.py hero <hero_id>    # перед каткой: цели, предметы, тяжёлые враги
 python tracker/dota.py match <id>        # флаги и разбор A/B одной катки
 python tracker/dota.py refresh           # обновить данные и разбор
+```
+
+То же для любого агента через MCP (stdio, без зависимостей) — инструменты `dota_brief`, `dota_hero`, `dota_match`, `dota_refresh`:
+
+```
+claude mcp add -s user dota -- python C:/dev/dota-tracker/tracker/mcp_server.py
 ```
 
 ## Ещё игрок
