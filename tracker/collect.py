@@ -2,6 +2,7 @@
 
 python tracker/collect.py            обновить всех игроков из config.json
 python tracker/collect.py --bench    заодно пересчитать эталоны профи (иначе раз в 7 дней)
+python tracker/collect.py --refetch ID[,ID...]  заново загрузить детали указанных матчей
 """
 import json
 import os
@@ -218,7 +219,8 @@ def hero_block(hid, hc, ms, bench_h, I):
             "series": series, "items": items, "matchups": mu, "goals": goals}
 
 
-def collect_player(p, cfg, H, I, by_id, bench):
+def collect_player(p, cfg, H, I, by_id, bench, refetch=None):
+    refetch = refetch or set()
     aid = p["account_id"]
     path = os.path.join(DATA, "p%d.json" % aid)
     old = load(path, {})
@@ -238,7 +240,8 @@ def collect_player(p, cfg, H, I, by_id, bench):
                 store[mid] = lite(row, by_id)
             continue
         recent = age <= cfg["parse_request_days"]
-        need = rec is None or rec.get("lite") or (not rec.get("parsed") and recent and now - rec.get("fetched", 0) > 3 * 3600)
+        need = mid in refetch or rec is None or rec.get("lite") or (
+            not rec.get("parsed") and recent and now - rec.get("fetched", 0) > 3 * 3600)
         if not need or fetched >= MAX_FETCH:
             continue
         try:
@@ -289,6 +292,11 @@ def collect_player(p, cfg, H, I, by_id, bench):
 
 def main():
     cfg = load(os.path.join(ROOT, "config.json"), None)
+    args = sys.argv[1:]
+    refetch = set()
+    if "--refetch" in args:
+        value = args[args.index("--refetch") + 1]
+        refetch = {int(x) for x in value.split(",") if x}
     os.makedirs(DATA, exist_ok=True)
     H, I, by_id = constants()
     try:
@@ -298,7 +306,7 @@ def main():
         bench = load(os.path.join(DATA, "bench.json"), {})
     used_h, used_i, players = set(), set(), []
     for p in cfg["players"]:
-        out = collect_player(p, cfg, H, I, by_id, bench)
+        out = collect_player(p, cfg, H, I, by_id, bench, refetch)
         players.append({"account_id": p["account_id"], "name": p["name"]})
         for m in out["matches"]:
             used_h.update([m["hero"]] + (m.get("en") or []) + (m.get("al") or []))
