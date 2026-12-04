@@ -22,11 +22,18 @@ class CoachTest(unittest.TestCase):
 
     def test_ten_minutes_below_target(self):
         self.coach.handle(self.state(10, 45))
-        self.assertIn("Десять минут. Крипов 45, цель 57.", self.phrases)
+        self.assertIn("Десять минут. Крипов 45. Медиана профи 48, лучшая четверть профи 57.", self.phrases)
+
+    def test_flag_and_coach_use_same_pro_labels(self):
+        from tracker import rules
+        m = {"dur": 40 * 60, "d": 2, "gpm": 500, "parsed": True, "lh5": [20, 36, 60, 103, 140, 182], "lh": 200}
+        bench = {"lh": {"10": [48, 57, 64], "20": [128, 152, 167], "30": [240, 283, 312]}}
+        texts = [f["text"] for f in rules.flags(m, {}, bench, None, str, str) if f["id"] == "R-CS10"]
+        self.assertEqual(texts, ["Крипы к 10-й: 36 (медиана профи 48, лучшая четверть профи 57)."])
 
     def test_ten_minutes_above_target(self):
         self.coach.handle(self.state(10, 60))
-        self.assertIn("Десять минут. Крипов 60 — это уровень лучших, так держать.", self.phrases)
+        self.assertIn("Десять минут. Крипов 60 — уровень лучшей четверти профи, так держать.", self.phrases)
 
     def test_each_checkpoint_speaks_once(self):
         radiance = {"slot0": {"name": "item_radiance"}}
@@ -39,13 +46,13 @@ class CoachTest(unittest.TestCase):
     def test_new_match_resets_checkpoints(self):
         self.coach.handle(self.state(10, 45))
         self.coach.handle(self.state(10, 45, match_id="2"))
-        self.assertEqual(self.phrases.count("Десять минут. Крипов 45, цель 57."), 2)
+        self.assertEqual(self.phrases.count("Десять минут. Крипов 45. Медиана профи 48, лучшая четверть профи 57."), 2)
 
     def test_pre_game_resets_checkpoints(self):
         self.coach.handle(self.state(10, 45))
         self.coach.handle(self.state(0, game_state=coach.PRE_GAME))
         self.coach.handle(self.state(10, 45))
-        self.assertEqual(self.phrases.count("Десять минут. Крипов 45, цель 57."), 2)
+        self.assertEqual(self.phrases.count("Десять минут. Крипов 45. Медиана профи 48, лучшая четверть профи 57."), 2)
 
     def test_core_reminder_speaks_once(self):
         self.coach.handle(self.state(20))

@@ -5,7 +5,7 @@
 Меняешь правило — поднимай RULES_VERSION, чтобы A/B сравнивал честно.
 """
 
-RULES_VERSION = "r2"  # r2: R-CSTOTAL для неразобранных реплеев
+RULES_VERSION = "r3"  # r2: R-CSTOTAL для неразобранных реплеев; r3: подписи «медиана профи / лучшая четверть профи»
 
 # Внутренние имена героев OpenDota (npc_dota_hero_<имя>) — они не меняются при переименованиях.
 EVASION_HEROES = {"phantom_assassin", "windrunner", "brewmaster"}
@@ -42,7 +42,7 @@ def deaths_word(n):
 
 
 def pro_lh_at(lh, minute, col):
-    """Норма профи по крипам на произвольной минуте: линейно между 0/10/20/30, дальше — темп 20→30."""
+    """Перцентиль профи по крипам (col 0 = p50, 1 = p75, 2 = p90) на произвольной минуте: линейно между 0/10/20/30, дальше — темп 20→30."""
     pts = [(0, 0)] + [(t, lh[str(t)][col]) for t in (10, 20, 30) if lh.get(str(t))]
     for (t0, v0), (t1, v1) in zip(pts, pts[1:]):
         if minute <= t1:
@@ -82,7 +82,7 @@ def flags(m, hcfg, bench, baseline_gpm, hname, iname):
                 continue
             p50, p75 = p[0], p[1]
             if v < p50:
-                add("R-CS%d" % minute, WARN, "Крипы к %d-й: %d (норма профи %d, цель %d)." % (minute, v, p50, p75),
+                add("R-CS%d" % minute, WARN, "Крипы к %d-й: %d (медиана профи %d, лучшая четверть профи %d)." % (minute, v, p50, p75),
                     **{"lh%d" % minute: v, "pro_p50": p50, "pro_p75": p75})
             elif v >= p75:
                 add("R-CS%d" % minute, GOOD, "Крипы к %d-й: %d — уровень лучшей четверти профи (%d)." % (minute, v, p75),
@@ -93,7 +93,7 @@ def flags(m, hcfg, bench, baseline_gpm, hname, iname):
             p50, p75 = round(pro_lh_at(lh, dur_min, 0)), round(pro_lh_at(lh, dur_min, 1))
             mins = round(dur_min)
             if m["lh"] < p50:
-                add("R-CSTOTAL", WARN, "Крипы за всю игру: %d за %d мин (норма профи %d, цель %d)." % (m["lh"], mins, p50, p75),
+                add("R-CSTOTAL", WARN, "Крипы за всю игру: %d за %d мин (медиана профи %d, лучшая четверть профи %d)." % (m["lh"], mins, p50, p75),
                     lh=m["lh"], minutes=mins, pro_p50=p50, pro_p75=p75)
             elif m["lh"] >= p75:
                 add("R-CSTOTAL", GOOD, "Крипы за всю игру: %d за %d мин — уровень лучшей четверти профи (%d)." % (m["lh"], mins, p75),

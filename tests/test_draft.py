@@ -56,6 +56,11 @@ class AdviseTest(unittest.TestCase):
         self.assertEqual([row["hero"] for row in advice["ranking"]], ["10", "20"])
         self.assertEqual([row["score"] for row in advice["ranking"]], [0.12, 0.0])
 
+    def test_hero_taken_by_enemy_is_not_ranked(self):
+        advice = draft.advise([10, 3], data=small_data())
+        self.assertEqual([row["hero"] for row in advice["ranking"]], ["20"])
+        self.assertEqual(advice["hero"], "20")
+
     def test_bkb_requires_three_control_heroes(self):
         two = draft.advise([4, 5], data=small_data())
         three = draft.advise([4, 5, 8], data=small_data())

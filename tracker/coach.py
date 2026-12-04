@@ -176,10 +176,11 @@ class Coach:
                 self.said_checkpoints.add(minute)
                 self.checkpoint_results[minute] = {"last_hits": last_hits, "target": target, "norm": norm}
                 if last_hits >= target:
-                    phrase = "%s минут. Крипов %d — это уровень лучших, так держать." % (
+                    phrase = "%s минут. Крипов %d — уровень лучшей четверти профи, так держать." % (
                         MINUTE_NAMES[minute], last_hits)
                 else:
-                    phrase = "%s минут. Крипов %d, цель %d." % (MINUTE_NAMES[minute], last_hits, target)
+                    phrase = "%s минут. Крипов %d. Медиана профи %d, лучшая четверть профи %d." % (
+                        MINUTE_NAMES[minute], last_hits, norm, target)
                 self.say(phrase)
 
             hero_bench = self.bench.get("heroes", {}).get(str(hero_id)) or {}

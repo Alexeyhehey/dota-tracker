@@ -202,13 +202,16 @@ def hero_block(hid, hc, ms, bench_h, I):
     last5_all = series[-5:]
     if bench_h:
         for mm in (10, 20, 30):
+            # bench lh = [p50, p75, p90]: цель — лучшая четверть профи (p75), ориентир — медиана профи (p50)
             goals.append({"key": "lh%d" % mm, "label": "Крипы к %d-й минуте" % mm, "target": bench_h["lh"][str(mm)][1],
-                          "norm": bench_h["lh"][str(mm)][0], "value": avg([s["lh%d" % mm] for s in last5]), "more": True})
+                          "target_note": "лучшая четверть профи", "norm": bench_h["lh"][str(mm)][0],
+                          "norm_note": "медиана профи", "value": avg([s["lh%d" % mm] for s in last5]), "more": True})
         med = bench_h["timing"].get(hc["core"])
         if med:
             goals.append({"key": "core", "label": "%s, минута" % I.get(hc["core"], {}).get("dname", hc["core"]),
-                          "target": med, "norm": med, "value": avg([s["core"] for s in last5_all]), "more": False})
-    goals.append({"key": "d", "label": "Смертей за игру", "target": 4, "norm": 4,
+                          "target": med, "target_note": "медиана профи", "norm": None,
+                          "value": avg([s["core"] for s in last5_all]), "more": False})
+    goals.append({"key": "d", "label": "Смертей за игру", "target": 4, "target_note": "личная цель", "norm": None,
                   "value": avg([s["d"] for s in last5_all]), "more": False})
     for g in goals:
         g["ok"] = None if g["value"] is None else (g["value"] >= g["target"] if g["more"] else g["value"] <= g["target"])

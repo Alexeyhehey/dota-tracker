@@ -105,7 +105,8 @@ def advise(enemy_ids, hero_id=None, data=None):
             data = json.load(f)
     enemies = _enemy_ids(enemy_ids, data)
     scored = []
-    for hid in data["core"]:
+    taken = set(enemies)  # герой, уже взятый врагом, мне недоступен
+    for hid in [h for h in data["core"] if h not in taken] or list(data["core"]):
         score = sum(_delta(hid, eid, data) for eid in enemies)
         scored.append((hid, score))
     scored.sort(key=lambda row: row[1], reverse=True)

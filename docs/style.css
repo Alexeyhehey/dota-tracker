@@ -119,14 +119,14 @@ svg.chart { display: block; width: 100%; max-width: 620px; height: auto; margin:
 .chart .p-win { fill: var(--win); stroke: var(--bg); stroke-width: 1.5; }
 .chart .p-loss { fill: var(--loss); stroke: var(--bg); stroke-width: 1.5; }
 .chart .p-neutral { fill: var(--text); stroke: var(--bg); stroke-width: 1.5; }
-.chart .ref { stroke: var(--pro); stroke-width: 1; stroke-dasharray: 5 4; }
+.chart .ref { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 5 4; }
 .chart .ref.r2 { stroke: var(--info); }
 .chart .ref.warn { stroke: var(--loss); }
-.chart .rl { fill: var(--pro); paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }
+.chart .rl { fill: var(--muted); paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }
 .chart .rl.r2 { fill: var(--info); }
 .chart .rl.warn { fill: var(--loss); }
-.chart .mark { fill: none; stroke: var(--pro); stroke-width: 2; }
-.chart .mark.r2 { stroke: var(--info); }
+.chart .mark { fill: none; stroke: var(--muted); stroke-width: 2; stroke-dasharray: 3 2; }
+.chart .mark.r2 { stroke: var(--info); stroke-dasharray: none; }
 .chart .empty { text-anchor: middle; }
 
 .tbl-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); }

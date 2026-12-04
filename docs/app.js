@@ -3,6 +3,14 @@ const REPO = "Alexeyhehey/dota-tracker";
 const CDN = "https://cdn.cloudflare.steamstatic.com";
 const HEROES = ["67", "8", "104", "44"];
 const SEV = { bad: "Плохо", warn: "Внимание", good: "Хорошо", info: "Справка" };
+// bench.json: lh = [p50, p75, p90], gpm = [p50, p75] турнирных матчей OpenDota
+const P50 = "медиана профи", P75 = "лучшая четверть профи";
+const MEDALS = ["Herald", "Guardian", "Crusader", "Archon", "Legend", "Ancient", "Divine", "Immortal"];
+function medal(rt) {
+  const t = Math.floor(rt / 10), s = rt % 10;
+  if (!MEDALS[t - 1]) return String(rt);
+  return t < 8 && s ? MEDALS[t - 1] + " " + ["I", "II", "III", "IV", "V"][s - 1] : MEDALS[t - 1];
+}
 const S = { idx: null, p: null, c: null, bench: null, ai: null, votes: null, draft: null };
 
 /* ---------- утилиты ---------- */
@@ -258,14 +266,21 @@ function viewHero(id) {
     const row = h("div", "goal");
     const st = g.ok === true ? ["выполнено", "ok"] : g.ok === false ? ["не выполнено", "no"] : ["нет данных", "na"];
     add(row, h("div", null, g.label), h("div", "st " + st[1], st[0]),
-      h("div", "sub num", `${g.more ? "не меньше" : "не больше"} ${fmt(g.target)} · норма профи ${fmt(g.norm)} · сейчас (последние 5) ${fmt(g.value)}`));
+      h("div", "sub num", g.target_note
+        ? `цель: ${g.more ? "не меньше" : "не больше"} ${fmt(g.target)} (${g.target_note})`
+          + (g.norm != null ? ` · ${g.norm_note || P50} ${fmt(g.norm)}` : "") + ` · сейчас (последние 5) ${fmt(g.value)}`
+        : `${g.more ? "не меньше" : "не больше"} ${fmt(g.target)} · сейчас (последние 5) ${fmt(g.value)}`));
     gp.append(row);
   });
   body.append(gp);
   const ser = d.series.slice(-60), n = ser.length;
   const base = d.series.length - n;
-  const ticks = n ? [0, Math.floor((n - 1) / 2), n - 1].filter((v, i, a) => a.indexOf(v) === i)
-    .map((i) => ({ x: base + i + 1, label: dshort(ser[i].t) })) : [];
+  const ticksFor = (k) => {
+    const idx = ser.map((s, i) => (s[k] == null ? -1 : i)).filter((i) => i >= 0);
+    if (!idx.length) return [];
+    return [idx[0], idx[Math.floor((idx.length - 1) / 2)], idx[idx.length - 1]].filter((v, i, a) => a.indexOf(v) === i)
+      .map((i) => ({ x: base + i + 1, label: dshort(ser[i].t) }));
+  };
   const pts = (k, unit) => ser.map((s, i) => ({
     x: base + i + 1, y: s[k], cls: s.win ? "p-win" : "p-loss",
     title: `${dshort(s.t)}: ${fmt(s[k])}${unit || ""}, ${s.win ? "победа" : "поражение"}`,
@@ -273,18 +288,18 @@ function viewHero(id) {
   const charts = h("div", "grid wide");
   charts.style.marginTop = "16px";
   const mk = (title, k, lines, extra, unit) => charts.append(chartBox(title, lineChart({
-    points: pts(k, unit), lines, xTicks: ticks, label: title, yMin: k === "d" ? 0 : undefined,
+    points: pts(k, unit), lines, xTicks: ticksFor(k), label: title, yMin: k === "d" ? 0 : undefined,
   }), legend(true, extra)));
   const gpm = bn && bn.gpm;
-  mk("GPM", "gpm", gpm ? [{ y: gpm[0], label: "профи p50" }, { y: gpm[1], label: "профи p75", cls: "r2" }] : []);
+  mk("GPM", "gpm", gpm ? [{ y: gpm[0], label: P50 }, { y: gpm[1], label: P75, cls: "r2" }] : []);
   ["10", "20", "30"].forEach((m) => {
     const q = bn && bn.lh && bn.lh[m];
-    mk(`Крипы к ${m}-й минуте`, "lh" + m, q ? [{ y: q[0], label: "норма" }, { y: q[1], label: "цель", cls: "r2" }] : []);
+    mk(`Крипы к ${m}-й минуте`, "lh" + m, q ? [{ y: q[0], label: P50 }, { y: q[1], label: P75, cls: "r2" }] : []);
   });
-  mk("Смерти за игру", "d", [{ y: 4, label: "цель", cls: "r2" }]);
+  mk("Смерти за игру", "d", [{ y: 4, label: "личная цель", cls: "r2" }]);
   const ct = bn && bn.timing && bn.timing[cfg.core];
   mk(`Минута предмета: ${cfg.core ? itemName(cfg.core) : "ключевой"}`, "core",
-    ct ? [{ y: ct, label: "медиана профи" }] : [], "ниже — лучше", " мин");
+    ct ? [{ y: ct, label: P50 }] : [], "ниже — лучше", " мин");
   body.append(charts);
   // предметы
   const it = h("section", "panel");
@@ -409,7 +424,7 @@ function viewMatch(id) {
   const fact = (v, t) => add(h("div"), h("b", "num", v), h("span", null, t));
   add(f, fact(`${m.k}/${m.d}/${m.a}`, "убийства / смерти / помощь"), fact(dur(m.dur), "длительность"),
     fact(`${m.lh} / ${m.dn}`, "крипы / дены"), fact(`${m.gpm} / ${m.xpm}`, "GPM / XPM"),
-    m.party ? fact(m.party, "размер группы") : null, m.rank ? fact(m.rank, "ранг (OpenDota)") : null);
+    m.party ? fact(m.party, "размер группы") : null, m.rank ? fact(medal(m.rank), "медаль (OpenDota)") : null);
   hd.append(f);
   root.append(hd);
   const sec = (t) => { const s = h("section", "panel"); s.style.marginTop = "16px"; s.append(h("h2", null, t)); root.append(s); return s; };
@@ -423,14 +438,14 @@ function viewMatch(id) {
       const bn = S.bench && S.bench.heroes[m.hero];
       const marks = [];
       if (bn && bn.lh) [["10", 10], ["20", 20], ["30", 30]].forEach(([k, x]) => {
-        marks.push({ x, y: bn.lh[k][0], title: `Профи p50 к ${x}-й: ${bn.lh[k][0]}` });
-        marks.push({ x, y: bn.lh[k][1], cls: "r2", title: `Профи p75 к ${x}-й: ${bn.lh[k][1]}` });
+        marks.push({ x, y: bn.lh[k][0], title: `${P50} к ${x}-й: ${bn.lh[k][0]}` });
+        marks.push({ x, y: bn.lh[k][1], cls: "r2", title: `${P75} к ${x}-й: ${bn.lh[k][1]}` });
       });
       const pts = m.lh5.map((y, i) => ({ x: (i + 1) * 5, y, cls: m.win ? "p-win" : "p-loss", title: `${(i + 1) * 5}-я минута: ${y} крипов` }));
       const ticks = pts.map((p) => ({ x: p.x, label: p.x + "'" })).filter((_, i, a) => a.length < 8 || i % 2 === 1 || i === a.length - 1);
       const cs = sec("Крипы по минутам");
       cs.append(lineChart({ points: pts, marks, xTicks: ticks, ma: false, label: "Крипы по минутам", yMin: 0 }),
-        h("p", "note", "Кольца — профи: серо-фиолетовое — p50 (норма), синее — p75 (цель)."));
+        h("p", "note", "Кольца — турнирные игры профи на этом герое: серое — медиана (половина профи добивает больше), синее — лучшая четверть (больше добивают только 25 % профи)."));
     } else root.append(add(h("p", "muted"), "Реплей не разобран: графика крипов и покупок нет."));
     const buys = Object.entries(m.buys || {}).sort((a, b) => a[1] - b[1]);
     if (buys.length) {
@@ -596,7 +611,8 @@ function viewDraft(q) {
       out.append(state("Впишите героев противника"));
       return;
     }
-    const ranking = ids.map((id, index) => ({
+    const free = ids.filter((id) => !enemies.includes(id));
+    const ranking = (free.length ? free : ids).map((id, index) => ({
       id, index, score: enemies.reduce((sum, eid) => sum + draftDelta(id, eid), 0),
     })).sort((a, b) => b.score - a.score || a.index - b.index);
     const selected = heroChoice === "auto" ? ranking[0].id : heroChoice;
