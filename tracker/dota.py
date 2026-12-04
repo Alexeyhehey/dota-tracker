@@ -76,6 +76,9 @@ def match(mid):
         for f in m.get("flags", []):
             print("  [%s] %s %s" % (f["sev"], f["id"], f["text"]))
         for arm, r in (J("ai.json", {"matches": {}})["matches"].get(str(mid)) or {}).items():
+            if arm == "_skip":
+                print("  разбор моделью не нужен: правила не нашли ошибок")
+                continue
             print("  %s (%s, score %s): %s" % (arm, r["prompt"], r["score"], json.dumps(r["out"], ensure_ascii=False)))
     if not found:
         print("катки %s нет в трекере (только Spectre/Jugg/LC/PA; свежую подтянет refresh)" % mid)

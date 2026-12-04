@@ -457,14 +457,20 @@ function viewMatch(id) {
   // разбор ИИ
   const ai = S.ai, rec = ai && ai.matches && ai.matches[id];
   const as = sec("Разбор ИИ");
+  const quiet = rec && (rec._skip || ["A", "B"].every((k) => rec[k] && rec[k].ok && rec[k].out && rec[k].out.abstain));
   if (!rec) as.append(h("p", "muted", "Разбора для этого матча пока нет."));
-  else {
+  else if (quiet) {
+    as.append(h("p", "words", m.parsed === false
+      ? "Правила не нашли, что исправить. Реплей не разобран, поэтому крипы по минутам и тайминги предметов не проверены — только общий итог игры."
+      : "Правила не нашли, что исправить: всё на уровне нормы профи или лучше. Модель не вызывалась, голосовать не за что."));
+  } else {
     const g = h("div", "grid wide");
     g.append(aiArm("A", rec.A, ai.experiment), aiArm("B", rec.B, ai.experiment));
     as.append(g);
   }
   const vv = S.votes && S.votes.votes && S.votes.votes[id];
   const vt = h("div", "votes");
+  if (quiet || !rec) vt.hidden = true;
   vt.style.marginTop = "12px";
   if (vv) vt.append(h("span", null, "Ваш голос: " + (vv === "=" ? "равны" : "вариант " + vv)));
   else vt.append(h("span", "muted", "Какой разбор лучше?"));
@@ -495,7 +501,7 @@ function viewAb() {
     add(p, h("h2", null, "Вариант " + k), h("div", "facts",),);
     const f = p.lastChild;
     const fact = (v, tt) => add(h("div"), h("b", "num", v), h("span", null, tt));
-    add(f, fact(fmt(t.score, 2), "средняя оценка"), fact(t.n == null ? "—" : t.n, "матчей"),
+    add(f, fact(fmt(t.score, 2), "средняя оценка"), fact(t.n == null ? "—" : t.n, "матчей с разбором"), fact(t.abstain == null ? "—" : t.abstain, "воздержался"),
       fact(S.votes && S.votes.totals ? S.votes.totals[k] : "—", "голосов"));
     add(p, h("p", "muted words", "Промпт: " + (a.prompt || "—")), h("p", "muted words", "Модель: " + (a.model || "—")));
     arms.append(p);
@@ -505,13 +511,13 @@ function viewAb() {
   sec.style.marginTop = "16px";
   sec.append(h("h2", null, "Матчи"));
   const byId = new Map(S.p.matches.map((x) => [String(x.id), x]));
-  const ids = Object.keys(ai.matches || {}).sort((a, b) => ((byId.get(b) || {}).t || 0) - ((byId.get(a) || {}).t || 0));
+  const ids = Object.keys(ai.matches || {}).filter((id) => !ai.matches[id]._skip).sort((a, b) => ((byId.get(b) || {}).t || 0) - ((byId.get(a) || {}).t || 0));
   if (!ids.length) sec.append(h("p", "muted", "Пока нет разобранных матчей."));
   else {
     const tb = h("table");
     tb.append(add(h("thead"), add(h("tr"), h("th", null, "Матч"), h("th", null, "Герой"), h("th", "r", "A"), h("th", "r", "B"), h("th", null, "Голос"))));
     const b = h("tbody");
-    const sc = (a) => (a ? (a.ok ? fmt(a.score, 2) : "ошибка") : "—");
+    const sc = (a) => (a ? (!a.ok ? "ошибка" : a.out && a.out.abstain ? "воздерж." : fmt(a.score, 2)) : "—");
     ids.forEach((id) => {
       const mm = byId.get(id), r = ai.matches[id], v = S.votes && S.votes.votes && S.votes.votes[id];
       b.append(add(h("tr"), add(h("td"), link("#/match/" + id, mm ? dt(mm.t) : id)), add(h("td"), mm ? heroCell(mm.hero) : "—"),

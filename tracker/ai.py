@@ -206,6 +206,12 @@ def main():
             if m.get("lite") or hid not in cfg["heroes"] or (only and m["id"] != only):
                 continue
             cur = ai["matches"].get(str(m["id"]), {})
+            tag = {"exp": exp["id"], "rv": m.get("rv"), "parsed": bool(m.get("parsed"))}
+            if not any(f["sev"] in ("bad", "warn") for f in m.get("flags") or []):
+                # исправлять нечего — модель не зовём, голосовать не за что
+                if cur.get("_skip") != tag:
+                    ai["matches"][str(m["id"])] = {"_skip": tag}
+                continue
             fresh = all(cur.get(a, {}).get("exp") == exp["id"] and cur.get(a, {}).get("rv") == m.get("rv")
                         and cur.get(a, {}).get("parsed") == bool(m.get("parsed")) for a in exp["arms"])
             if fresh and not force:
@@ -238,14 +244,17 @@ def finish(ai, exp):
     totals = {}
     for res in ai["matches"].values():
         for name, r in res.items():
-            if r.get("exp") != exp["id"]:
+            if name.startswith("_") or r.get("exp") != exp["id"]:
                 continue
-            t = totals.setdefault(name, {"n": 0, "score": 0.0, "ok": 0})
+            t = totals.setdefault(name, {"n": 0, "score": 0.0, "ok": 0, "abstain": 0})
+            if (r.get("out") or {}).get("abstain"):  # воздержание не тянет среднюю оценку вверх
+                t["abstain"] += 1
+                continue
             t["n"] += 1
             t["score"] += r["score"]
             t["ok"] += r["ok"]
     for t in totals.values():
-        t["score"] = round(t["score"] / t["n"], 3)
+        t["score"] = round(t["score"] / t["n"], 3) if t["n"] else None
     ai.update({"updated": int(time.time()),
                "experiment": {"id": exp["id"], "about": exp.get("about"),
                               "arms": {k: {"prompt": v["prompt"], "model": v["model"], "playbook": bool(v.get("playbook"))}

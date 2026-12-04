@@ -5,7 +5,7 @@
 Меняешь правило — поднимай RULES_VERSION, чтобы A/B сравнивал честно.
 """
 
-RULES_VERSION = "r1"
+RULES_VERSION = "r2"  # r2: R-CSTOTAL для неразобранных реплеев
 
 # Внутренние имена героев OpenDota (npc_dota_hero_<имя>) — они не меняются при переименованиях.
 EVASION_HEROES = {"phantom_assassin", "windrunner", "brewmaster"}
@@ -39,6 +39,16 @@ def deaths_word(n):
     if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
         return "смерти"
     return "смертей"
+
+
+def pro_lh_at(lh, minute, col):
+    """Норма профи по крипам на произвольной минуте: линейно между 0/10/20/30, дальше — темп 20→30."""
+    pts = [(0, 0)] + [(t, lh[str(t)][col]) for t in (10, 20, 30) if lh.get(str(t))]
+    for (t0, v0), (t1, v1) in zip(pts, pts[1:]):
+        if minute <= t1:
+            return v0 + (v1 - v0) * (minute - t0) / (t1 - t0)
+    (t0, v0), (t1, v1) = pts[-2], pts[-1]
+    return v1 + (v1 - v0) * (minute - t1) / (t1 - t0)
 
 
 def lh_at(m, minute):
@@ -77,6 +87,17 @@ def flags(m, hcfg, bench, baseline_gpm, hname, iname):
             elif v >= p75:
                 add("R-CS%d" % minute, GOOD, "Крипы к %d-й: %d — уровень лучшей четверти профи (%d)." % (minute, v, p75),
                     **{"lh%d" % minute: v, "pro_p75": p75})
+
+        lh = bench.get("lh") or {}
+        if not m.get("parsed") and lh.get("30") and dur_min >= 15 and m.get("lh") is not None:
+            p50, p75 = round(pro_lh_at(lh, dur_min, 0)), round(pro_lh_at(lh, dur_min, 1))
+            mins = round(dur_min)
+            if m["lh"] < p50:
+                add("R-CSTOTAL", WARN, "Крипы за всю игру: %d за %d мин (норма профи %d, цель %d)." % (m["lh"], mins, p50, p75),
+                    lh=m["lh"], minutes=mins, pro_p50=p50, pro_p75=p75)
+            elif m["lh"] >= p75:
+                add("R-CSTOTAL", GOOD, "Крипы за всю игру: %d за %d мин — уровень лучшей четверти профи (%d)." % (m["lh"], mins, p75),
+                    lh=m["lh"], minutes=mins, pro_p75=p75)
 
         timing = bench.get("timing") or {}
         buys = m.get("buys") or {}
@@ -153,6 +174,12 @@ PLAYBOOK = {
                "67": ["Собери Radiance к 18-й: сначала Sacred Relic, после Treads ничего лишнего"],
                "8": ["Battle Fury к 14-й: после Treads сразу компоненты, без лишних предметов"],
                "104": ["Blink к 15-й: копи на него с линии, без лишних покупок"]},
+    "R-CSTOTAL": {"*": ["Ритм по 30 секунд: волна → ближний лагерь → следующая волна, не жди волну стоя",
+                        "Не гонись за убийством, если оно уводит с маршрута дольше чем на 20 секунд",
+                        "Маршрут по кругу: линия → лагерь → лагерь → линия у своих вышек"],
+                  "67": ["После Radiance тяни два лагеря вместе и забирай древних"],
+                  "8": ["После Battle Fury забирай древних и по два лагеря за заход"],
+                  "44": ["После Battle Fury чисти лагеря и древних между волнами"]},
     "R-BOOTS": {"*": ["Сапоги к 6–7-й минуте, доставка курьером"]},
     "R-DEATHS": {"*": ["Заходи в драку после того, как враг потратил контроль",
                        "Если трёх и больше врагов не видно на карте — фарми ближе к своей вышке",
