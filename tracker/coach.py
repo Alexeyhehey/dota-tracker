@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from rules import pro_lh_at  # noqa: E402
+from rules import GOAL_LEVELS, pro_lh_at  # noqa: E402
 
 PORT = 3010
 CHECKPOINTS = (5, 10, 15, 20, 25, 30)
@@ -112,6 +112,24 @@ def trim_log(path):
         f.write(tail)
 
 
+def load_levels():
+    """Ступени целей по крипам из docs/data/p<игрок>.json (первый игрок из index.json)."""
+    try:
+        data = os.path.join(ROOT, "docs", "data")
+        player = load_json(os.path.join(data, "index.json"))["players"][0]["account_id"]
+        heroes = load_json(os.path.join(data, "p%d.json" % player))["heroes"]
+    except (OSError, ValueError, KeyError, IndexError):
+        return {}
+    return {int(hid): {g["key"][2:]: g["level"] for g in h.get("goals", []) if "level" in g}
+            for hid, h in heroes.items()}
+
+
+def goal_level(levels, minute):
+    """Ступень для контрольной минуты: до 10-й — по цели к 10-й, до 20-й — к 20-й, дальше — к 30-й."""
+    key = "10" if minute <= 10 else "20" if minute <= 20 else "30"
+    return levels.get(key, 1)
+
+
 def item_names(items):
     names = set()
     for slot in [("slot%d" % i) for i in range(9)] + [("stash%d" % i) for i in range(6)]:
@@ -123,9 +141,11 @@ def item_names(items):
 
 
 class Coach:
-    def __init__(self, say=None, log_path=LOG_PATH, config=None, bench=None):
+    def __init__(self, say=None, log_path=LOG_PATH, config=None, bench=None, levels=None):
         self.config = config or load_json(os.path.join(ROOT, "config.json"))
         self.bench = bench or load_json(os.path.join(ROOT, "docs", "data", "bench.json"))
+        # ступень цели по крипам: {hero_id: {"10": 0|1, "20": …, "30": …}}, 0 — медиана профи, 1 — лучшая четверть
+        self.levels = load_levels() if levels is None else levels
         self.say = say or speak
         self.log_path = log_path
         self.lock = threading.Lock()
@@ -171,16 +191,16 @@ class Coach:
             for minute in CHECKPOINTS:
                 if minute in self.said_checkpoints or minute_time < minute:
                     continue
-                target = round(pro_lh_at(lh_bench, minute, 1))
-                norm = round(pro_lh_at(lh_bench, minute, 0))
+                level = goal_level(self.levels.get(hero_id) or {}, minute)
+                target = round(pro_lh_at(lh_bench, minute, level))
                 self.said_checkpoints.add(minute)
-                self.checkpoint_results[minute] = {"last_hits": last_hits, "target": target, "norm": norm}
+                self.checkpoint_results[minute] = {"last_hits": last_hits, "target": target, "level": level}
                 if last_hits >= target:
-                    phrase = "%s минут. Крипов %d — уровень лучшей четверти профи, так держать." % (
-                        MINUTE_NAMES[minute], last_hits)
+                    phrase = "%s минут. Крипов %d — %s, так держать." % (
+                        MINUTE_NAMES[minute], last_hits, ("не ниже медианы профи", "уровень лучшей четверти профи")[level])
                 else:
-                    phrase = "%s минут. Крипов %d. Медиана профи %d, лучшая четверть профи %d." % (
-                        MINUTE_NAMES[minute], last_hits, norm, target)
+                    phrase = "%s минут. Крипов %d, цель %d — %s." % (
+                        MINUTE_NAMES[minute], last_hits, target, GOAL_LEVELS[level])
                 self.say(phrase)
 
             hero_bench = self.bench.get("heroes", {}).get(str(hero_id)) or {}

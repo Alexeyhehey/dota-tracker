@@ -59,8 +59,10 @@ def hero(hid, top=6):
         print("%s — %s: %d игр, %d%%" % (p["name"], hn(hid), h["games"], round(100 * h["wins"] / h["games"])))
         for g in h["goals"]:
             note = g.get("target_note") or "цель"
-            ref = ", медиана профи %s" % g["norm"] if g.get("norm") is not None and g.get("norm_note") else ""
+            ref = ", %s %s" % (g["norm_note"], g["norm"]) if g.get("norm") is not None and g.get("norm_note") else ""
             print("  %s %s: сейчас %s, цель %s (%s)%s" % ("✓" if g["ok"] else "✗", g["label"], g["value"], g["target"], note, ref))
+            if g.get("step_note"):
+                print("      " + g["step_note"])
         print("  предметы (игр, %побед, ср. минута): " + "; ".join(
             "%s %d/%d%% %sм" % (inm(k), n, round(100 * w / n), t) for k, n, w, t in h["items"][:top]))
         mu = sorted(h["matchups"], key=lambda x: (x[2] / x[1], -x[1]))

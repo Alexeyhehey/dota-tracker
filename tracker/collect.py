@@ -202,10 +202,20 @@ def hero_block(hid, hc, ms, bench_h, I):
     last5_all = series[-5:]
     if bench_h:
         for mm in (10, 20, 30):
-            # bench lh = [p50, p75, p90]: цель — лучшая четверть профи (p75), ориентир — медиана профи (p50)
-            goals.append({"key": "lh%d" % mm, "label": "Крипы к %d-й минуте" % mm, "target": bench_h["lh"][str(mm)][1],
-                          "target_note": "лучшая четверть профи", "norm": bench_h["lh"][str(mm)][0],
-                          "norm_note": "медиана профи", "value": avg([s["lh%d" % mm] for s in last5]), "more": True})
+            # bench lh = [p50, p75, p90]; цель ступенчатая: сначала медиана профи, потом лучшая четверть
+            q = bench_h["lh"][str(mm)]
+            level, streak = rules.cs_goal([s["lh%d" % mm] for s in series], q[0])
+            other = 1 - level
+            if level == 0:
+                step = "ступень 1 из 2: %d игр подряд не ниже %d — и цель станет %d (%s); засчитано %d" % (
+                    rules.GOAL_STREAK, q[0], q[1], rules.GOAL_LEVELS[1], streak)
+            else:
+                step = "ступень 2 из 2: вернётся к %d (%s) после %d игр подряд ниже неё; подряд ниже %d" % (
+                    q[0], rules.GOAL_LEVELS[0], rules.GOAL_STREAK, streak)
+            goals.append({"key": "lh%d" % mm, "label": "Крипы к %d-й минуте" % mm, "target": q[level],
+                          "target_note": rules.GOAL_LEVELS[level], "norm": q[other],
+                          "norm_note": rules.GOAL_LEVELS[other], "level": level, "streak": streak, "step_note": step,
+                          "value": avg([s["lh%d" % mm] for s in last5]), "more": True})
         med = bench_h["timing"].get(hc["core"])
         if med:
             goals.append({"key": "core", "label": "%s, минута" % I.get(hc["core"], {}).get("dname", hc["core"]),

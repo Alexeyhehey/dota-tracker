@@ -269,7 +269,8 @@ function viewHero(id) {
       h("div", "sub num", g.target_note
         ? `цель: ${g.more ? "не меньше" : "не больше"} ${fmt(g.target)} (${g.target_note})`
           + (g.norm != null ? ` · ${g.norm_note || P50} ${fmt(g.norm)}` : "") + ` · сейчас (последние 5) ${fmt(g.value)}`
-        : `${g.more ? "не меньше" : "не больше"} ${fmt(g.target)} · сейчас (последние 5) ${fmt(g.value)}`));
+        : `${g.more ? "не меньше" : "не больше"} ${fmt(g.target)} · сейчас (последние 5) ${fmt(g.value)}`),
+      g.step_note ? h("div", "sub step", g.step_note) : null);
     gp.append(row);
   });
   body.append(gp);

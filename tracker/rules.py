@@ -5,7 +5,8 @@
 Меняешь правило — поднимай RULES_VERSION, чтобы A/B сравнивал честно.
 """
 
-RULES_VERSION = "r3"  # r2: R-CSTOTAL для неразобранных реплеев; r3: подписи «медиана профи / лучшая четверть профи»
+RULES_VERSION = "r3"  # r2: R-CSTOTAL для неразобранных реплеев; r3: подписи «медиана профи / лучшая четверть профи»,
+                      # ступенчатая цель по крипам (cs_goal)
 
 # Внутренние имена героев OpenDota (npc_dota_hero_<имя>) — они не меняются при переименованиях.
 EVASION_HEROES = {"phantom_assassin", "windrunner", "brewmaster"}
@@ -49,6 +50,28 @@ def pro_lh_at(lh, minute, col):
             return v0 + (v1 - v0) * (minute - t0) / (t1 - t0)
     (t0, v0), (t1, v1) = pts[-2], pts[-1]
     return v1 + (v1 - v0) * (minute - t1) / (t1 - t0)
+
+
+GOAL_STREAK = 5
+GOAL_LEVELS = ("медиана профи", "лучшая четверть профи")
+
+
+def cs_goal(values, p50, n=GOAL_STREAK):
+    """Ступенчатая цель по крипам к минуте (решение Алекса 04.12.2026).
+
+    values — крипы к этой минуте по разобранным играм в порядке времени (None пропускаются).
+    Ступень 0: цель — медиана профи (p50). n игр подряд не ниже p50 → ступень 1: цель — лучшая четверть (p75).
+    На ступени 1 n игр подряд ниже p50 → обратно на ступень 0.
+    Возвращает (ступень, сколько игр подряд уже засчитано к следующему переходу)."""
+    level, streak = 0, 0
+    for v in values:
+        if v is None:
+            continue
+        hit = v >= p50 if level == 0 else v < p50
+        streak = streak + 1 if hit else 0
+        if streak >= n:
+            level, streak = 1 - level, 0
+    return level, streak
 
 
 def lh_at(m, minute):

@@ -9,7 +9,7 @@ from tracker import coach
 class CoachTest(unittest.TestCase):
     def setUp(self):
         self.phrases = []
-        self.coach = coach.Coach(say=self.phrases.append, log_path=None)
+        self.coach = coach.Coach(say=self.phrases.append, log_path=None, levels={67: {"10": 1, "20": 1, "30": 1}})
 
     def state(self, minute, last_hits=0, match_id="1", game_state="DOTA_GAMERULES_STATE_GAME_IN_PROGRESS",
               hero="npc_dota_hero_spectre", items=None):
@@ -22,7 +22,7 @@ class CoachTest(unittest.TestCase):
 
     def test_ten_minutes_below_target(self):
         self.coach.handle(self.state(10, 45))
-        self.assertIn("Десять минут. Крипов 45. Медиана профи 48, лучшая четверть профи 57.", self.phrases)
+        self.assertIn("Десять минут. Крипов 45, цель 57 — лучшая четверть профи.", self.phrases)
 
     def test_flag_and_coach_use_same_pro_labels(self):
         from tracker import rules
@@ -30,6 +30,22 @@ class CoachTest(unittest.TestCase):
         bench = {"lh": {"10": [48, 57, 64], "20": [128, 152, 167], "30": [240, 283, 312]}}
         texts = [f["text"] for f in rules.flags(m, {}, bench, None, str, str) if f["id"] == "R-CS10"]
         self.assertEqual(texts, ["Крипы к 10-й: 36 (медиана профи 48, лучшая четверть профи 57)."])
+
+    def test_first_step_goal_is_pro_median(self):
+        phrases = []
+        c = coach.Coach(say=phrases.append, log_path=None, levels={67: {"10": 0, "20": 1, "30": 1}})
+        c.handle(self.state(10, 45))
+        c.handle(self.state(10, 50, match_id="2"))
+        self.assertIn("Десять минут. Крипов 45, цель 48 — медиана профи.", phrases)
+        self.assertIn("Десять минут. Крипов 50 — не ниже медианы профи, так держать.", phrases)
+
+    def test_cs_goal_steps_up_and_back(self):
+        from tracker import rules
+        self.assertEqual(rules.cs_goal([], 48), (0, 0))
+        self.assertEqual(rules.cs_goal([50, 49, None, 30, 48, 60], 48), (0, 2))
+        self.assertEqual(rules.cs_goal([48, 50, 52, None, 60, 49], 48), (1, 0))
+        self.assertEqual(rules.cs_goal([48, 50, 52, 60, 49, 40, 30], 48), (1, 2))
+        self.assertEqual(rules.cs_goal([48, 50, 52, 60, 49, 40, 30, 20, 10, 47], 48), (0, 0))
 
     def test_ten_minutes_above_target(self):
         self.coach.handle(self.state(10, 60))
@@ -46,13 +62,13 @@ class CoachTest(unittest.TestCase):
     def test_new_match_resets_checkpoints(self):
         self.coach.handle(self.state(10, 45))
         self.coach.handle(self.state(10, 45, match_id="2"))
-        self.assertEqual(self.phrases.count("Десять минут. Крипов 45. Медиана профи 48, лучшая четверть профи 57."), 2)
+        self.assertEqual(self.phrases.count("Десять минут. Крипов 45, цель 57 — лучшая четверть профи."), 2)
 
     def test_pre_game_resets_checkpoints(self):
         self.coach.handle(self.state(10, 45))
         self.coach.handle(self.state(0, game_state=coach.PRE_GAME))
         self.coach.handle(self.state(10, 45))
-        self.assertEqual(self.phrases.count("Десять минут. Крипов 45. Медиана профи 48, лучшая четверть профи 57."), 2)
+        self.assertEqual(self.phrases.count("Десять минут. Крипов 45, цель 57 — лучшая четверть профи."), 2)
 
     def test_core_reminder_speaks_once(self):
         self.coach.handle(self.state(20))

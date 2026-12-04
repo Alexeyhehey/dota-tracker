@@ -101,6 +101,7 @@ footer p { margin: 2px 0; }
 .goal:first-of-type { border-top: 0; }
 .goal .st { font-weight: 600; text-align: right; }
 .goal .sub { color: var(--muted); font-size: 13px; grid-column: 1 / -1; }
+.goal .sub.step { font-size: 12px; }
 .ok { color: var(--win); }
 .no { color: var(--loss); }
 .na { color: var(--muted); }
