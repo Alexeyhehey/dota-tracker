@@ -3,7 +3,7 @@ const REPO = "Alexeyhehey/dota-tracker";
 const CDN = "https://cdn.cloudflare.steamstatic.com";
 const HEROES = ["67", "8", "104", "44"];
 const SEV = { bad: "Плохо", warn: "Внимание", good: "Хорошо", info: "Справка" };
-const S = { idx: null, p: null, c: null, bench: null, ai: null, votes: null };
+const S = { idx: null, p: null, c: null, bench: null, ai: null, votes: null, draft: null };
 
 /* ---------- утилиты ---------- */
 function h(tag, cls, text) {
@@ -486,6 +486,202 @@ function viewMatch(id) {
   return root;
 }
 
+/* ---------- Драфт ---------- */
+function draftName(id) {
+  const rec = S.draft.heroes[id];
+  return rec ? rec[0] : heroName(id);
+}
+function draftHeroCell(id) {
+  const s = h("span", "cell");
+  if (S.c.heroes[id]) s.append(img("heroes", id, "himg"));
+  s.append(h("span", null, draftName(id)));
+  return s;
+}
+function draftStats(kind, hid, eid) {
+  return ((S.draft[kind] || {})[hid] || {})[eid] || [0, 0];
+}
+function draftDelta(hid, eid) {
+  const me = draftStats("me", hid, eid), pro = draftStats("pro", hid, eid);
+  return (me[1] + 0.3 * pro[1] + 5) / (me[0] + 0.3 * pro[0] + 10) - 0.5;
+}
+function draftPct(value) {
+  return (value >= 0 ? "+" : "") + fmt(value * 100, 1) + " %";
+}
+function viewDraft(q) {
+  const root = h("div");
+  root.append(h("h1", null, "Драфт"));
+  if (!S.draft || !S.draft.heroes) return add(root, state("Данных драфта пока нет: файл draft.json появится после ближайшего обновления."));
+  const ids = HEROES.filter((id) => S.draft.core && S.draft.core[id]);
+  const heroIds = Object.keys(S.draft.heroes || {});
+  const byName = new Map(heroIds.map((id) => [draftName(id).trim().toLocaleLowerCase("ru"), id]));
+  let enemies = [...new Set((q.get("e") || "").split(",").filter((id) => S.draft.heroes[id]))].slice(0, 5);
+  let heroChoice = ids.includes(q.get("h")) ? q.get("h") : "auto";
+  const inputs = [];
+  const form = h("section", "panel draft-form");
+  const fields = h("div", "draft-fields");
+  for (let i = 0; i < 5; i += 1) {
+    const input = h("input");
+    input.id = "draft-enemy-" + (i + 1);
+    input.type = "text";
+    input.setAttribute("list", "draft-heroes");
+    input.autocomplete = "off";
+    input.placeholder = "Имя героя";
+    input.value = enemies[i] ? draftName(enemies[i]) : "";
+    inputs.push(input);
+    const label = h("label", null, "Враг " + (i + 1));
+    label.htmlFor = input.id;
+    fields.append(add(h("div", "draft-field"), label, input));
+  }
+  const datalist = h("datalist");
+  datalist.id = "draft-heroes";
+  [...heroIds].sort((a, b) => draftName(a).localeCompare(draftName(b), "ru")).forEach((id) => {
+    const option = h("option");
+    option.value = draftName(id);
+    datalist.append(option);
+  });
+  const choiceLabel = h("div", "draft-choice-label", "Мой герой");
+  const choices = h("div", "filters draft-choice");
+  choices.setAttribute("role", "group");
+  choices.setAttribute("aria-label", "Мой герой");
+  const choiceButtons = [];
+  [["auto", "Авто"], ...ids.map((id) => [id, draftName(id)])].forEach(([id, label]) => {
+    const b = h("button", null, label);
+    b.type = "button";
+    b.addEventListener("click", () => {
+      heroChoice = id;
+      syncUrl();
+      refresh();
+    });
+    choiceButtons.push([id, b]);
+    choices.append(b);
+  });
+  const clear = h("button", "draft-clear", "Очистить");
+  clear.type = "button";
+  const actions = h("div", "draft-actions");
+  add(actions, add(h("div"), choiceLabel, choices), clear);
+  const out = h("div", "draft-results");
+  add(form, fields, datalist, actions, h("p", "note", "Выберите имя из списка: частичный ввод не учитывается."));
+  root.append(form, out);
+
+  function syncUrl() {
+    const parts = [];
+    if (enemies.length) parts.push("e=" + enemies.join(","));
+    if (heroChoice !== "auto") parts.push("h=" + heroChoice);
+    history.replaceState(null, "", "#/draft" + (parts.length ? "?" + parts.join("&") : ""));
+  }
+  function readEnemies() {
+    enemies = [];
+    inputs.forEach((input) => {
+      const id = byName.get(input.value.trim().toLocaleLowerCase("ru"));
+      if (id && !enemies.includes(id)) enemies.push(id);
+    });
+    syncUrl();
+    refresh();
+  }
+  inputs.forEach((input) => {
+    input.addEventListener("input", readEnemies);
+    input.addEventListener("change", readEnemies);
+  });
+  clear.addEventListener("click", () => {
+    inputs.forEach((input) => { input.value = ""; });
+    enemies = [];
+    syncUrl();
+    refresh();
+  });
+
+  function refresh() {
+    choiceButtons.forEach(([id, b]) => b.setAttribute("aria-pressed", String(id === heroChoice)));
+    out.textContent = "";
+    if (!enemies.length) {
+      out.append(state("Впишите героев противника"));
+      return;
+    }
+    const ranking = ids.map((id, index) => ({
+      id, index, score: enemies.reduce((sum, eid) => sum + draftDelta(id, eid), 0),
+    })).sort((a, b) => b.score - a.score || a.index - b.index);
+    const selected = heroChoice === "auto" ? ranking[0].id : heroChoice;
+    const best = ranking[0].id;
+    const picks = h("section", "panel");
+    picks.append(h("h2", null, "Кого брать"));
+    const lo = Math.min(...ranking.map((x) => x.score));
+    const hi = Math.max(...ranking.map((x) => x.score));
+    ranking.forEach((x) => {
+      const row = h("div", "draft-pick" + (x.id === best ? " best" : ""));
+      const head = h("div", "draft-pick-head");
+      add(head, draftHeroCell(x.id), h("span", "num", draftPct(x.score)),
+        x.id === best ? h("span", "badge draft-best-label", "лучший выбор") : null);
+      const bar = h("div", "draft-rating-bar");
+      bar.setAttribute("role", "img");
+      bar.setAttribute("aria-label", `${draftName(x.id)}: рейтинг ${draftPct(x.score)}`);
+      const fill = h("i");
+      fill.style.width = (hi === lo ? 100 : ((x.score - lo) / (hi - lo)) * 100) + "%";
+      bar.append(fill);
+      add(row, head, bar);
+      picks.append(row);
+    });
+
+    const matchups = h("section", "panel");
+    matchups.append(h("h2", null, "Матчапы: " + draftName(selected)));
+    const table = h("table", "draft-matchups");
+    table.append(add(h("thead"), add(h("tr"), h("th", null, "Герой"), h("th", "r", "Мои игры"),
+      h("th", "r", "Профи"), h("th", "r", "Итог"))));
+    const tbody = h("tbody");
+    [...enemies].sort((a, b) => draftDelta(selected, a) - draftDelta(selected, b)).forEach((eid) => {
+      const delta = draftDelta(selected, eid);
+      const me = draftStats("me", selected, eid), pro = draftStats("pro", selected, eid);
+      const dangerous = delta <= -0.04;
+      const enemy = h("div", "draft-enemy");
+      add(enemy, draftHeroCell(eid), dangerous ? h("span", "badge draft-danger-label", "опасен") : null);
+      tbody.append(add(h("tr", dangerous ? "draft-danger" : null), add(h("td"), enemy),
+        h("td", "r", `${me[1]} / ${me[0]}`), h("td", "r", `${pro[1]} / ${pro[0]}`),
+        h("td", "r " + (delta >= 0 ? "win" : "loss"), draftPct(delta))));
+    });
+    table.append(tbody);
+    matchups.append(add(h("div", "tbl-wrap"), table));
+
+    const active = Object.entries(S.draft.counters || {}).map(([cat, cfg]) => ({
+      cfg, enemies: enemies.filter((eid) => ((S.draft.cats || {})[cat] || []).includes(eid)),
+    })).filter((x) => x.enemies.length >= x.cfg.min);
+    const items = h("section", "panel");
+    items.append(h("h2", null, "Предметы"));
+    const core = S.draft.core[selected] || {};
+    const base = h("div", "draft-item-group");
+    const baseIcons = h("div", "icons");
+    [core.boots, core.core].filter(Boolean).forEach((key) => baseIcons.append(iconFig(key)));
+    add(base, h("h3", null, "Основа"), baseIcons);
+    items.append(base);
+    active.forEach(({ cfg, enemies: matched }) => {
+      const group = h("div", "draft-item-group");
+      const icons = h("div", "icons");
+      (cfg.items || []).forEach((key) => icons.append(iconFig(key)));
+      add(group, icons, h("p", "note words", cfg.why + ": " + matched.map(draftName).join(", ")));
+      items.append(group);
+    });
+    const tips = h("section", "panel");
+    tips.append(h("h2", null, "Советы"));
+    const advice = [], seen = new Set();
+    active.forEach(({ cfg }) => {
+      const book = (S.draft.playbook || {})[cfg.rule] || {};
+      [...(book["*"] || []), ...(book[selected] || [])].forEach((text) => {
+        if (!seen.has(text) && advice.length < 4) {
+          seen.add(text);
+          advice.push(text);
+        }
+      });
+    });
+    if (advice.length) {
+      const list = h("ul", "draft-tips");
+      advice.forEach((text) => list.append(h("li", "words", text)));
+      tips.append(list);
+    } else tips.append(h("p", "muted", "Для этой комбинации советов нет."));
+    const extras = h("div", "grid wide");
+    add(extras, items, tips);
+    add(out, picks, matchups, extras);
+  }
+  refresh();
+  return root;
+}
+
 /* ---------- A/B ---------- */
 function viewAb() {
   const root = h("div");
@@ -535,7 +731,7 @@ function setNav(route) {
   const nav = document.getElementById("nav");
   nav.textContent = "";
   const first = HEROES.find((id) => S.p && S.p.heroes[id]) || HEROES[0];
-  [["home", "#/", "Обзор"], ["hero", "#/hero/" + first, "Герои"], ["matches", "#/matches", "Матчи"], ["ab", "#/ab", "A/B"]].forEach(([k, href, t]) => {
+  [["home", "#/", "Обзор"], ["hero", "#/hero/" + first, "Герои"], ["matches", "#/matches", "Матчи"], ["draft", "#/draft", "Драфт"], ["ab", "#/ab", "A/B"]].forEach(([k, href, t]) => {
     const a = link(href, t);
     if (k === route || (k === "matches" && route === "match")) a.setAttribute("aria-current", "page");
     nav.append(a);
@@ -554,6 +750,7 @@ function render() {
     if (route === "hero") view = viewHero(seg[1] || HEROES[0]);
     else if (route === "matches") view = viewMatches(q);
     else if (route === "match") view = viewMatch(seg[1]);
+    else if (route === "draft") view = viewDraft(q);
     else if (route === "ab") view = viewAb();
     else view = viewHome();
   } catch (e) {
@@ -563,7 +760,7 @@ function render() {
   app.textContent = "";
   app.append(view);
   window.scrollTo(0, 0);
-  document.title = "Dota 2: трекер — " + ({ hero: "герой", matches: "матчи", match: "матч", ab: "A/B" }[route] || "обзор");
+  document.title = "Dota 2: трекер — " + ({ hero: "герой", matches: "матчи", match: "матч", draft: "драфт", ab: "A/B" }[route] || "обзор");
 }
 function footer() {
   const f = document.getElementById("foot");
@@ -579,9 +776,10 @@ async function init() {
     S.idx = await getJson("index.json");
     const pl = S.idx.players[0];
     if (!pl) throw new Error("в index.json нет игроков");
-    [S.p, S.c, S.bench, S.ai, S.votes] = await Promise.all([
+    [S.p, S.c, S.bench, S.ai, S.votes, S.draft] = await Promise.all([
       getJson("p" + pl.account_id + ".json"), getJson("const.json"),
       getJson("bench.json", true), getJson("ai.json", true).catch(() => null), getJson("votes.json", true).catch(() => null),
+      getJson("draft.json", true).catch(() => null),
     ]);
     S.bench = S.bench || null;
   } catch (e) {
