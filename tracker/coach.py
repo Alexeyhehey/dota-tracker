@@ -1,0 +1,286 @@
+"""Голосовой тренер по событиям Dota 2 Game State Integration."""
+import argparse
+import json
+import os
+import queue
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from rules import pro_lh_at  # noqa: E402
+
+PORT = 3010
+CHECKPOINTS = (5, 10, 15, 20, 25, 30)
+CORE_GRACE_MIN = 1
+MAX_BODY = 1024 * 1024
+LOG_PATH = os.path.join(ROOT, ".cache", "coach.log")
+HERO_IDS = {
+    "spectre": 67,
+    "juggernaut": 8,
+    "legion_commander": 104,
+    "phantom_assassin": 44,
+}
+ITEM_NAMES = {
+    "radiance": "Радиант",
+    "bfury": "Баттл Фьюри",
+    "blink": "Блинк",
+    "manta": "Манта",
+    "black_king_bar": "БКБ",
+}
+MINUTE_NAMES = {
+    5: "Пять",
+    10: "Десять",
+    15: "Пятнадцать",
+    20: "Двадцать",
+    25: "Двадцать пять",
+    30: "Тридцать",
+}
+PRE_GAME = "DOTA_GAMERULES_STATE_PRE_GAME"
+POST_GAME = "DOTA_GAMERULES_STATE_POST_GAME"
+POWERSHELL_SCRIPT = """
+Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$voice = $s.GetInstalledVoices() | Where-Object {
+    $_.VoiceInfo.Name -like 'Microsoft Irina*' -and $_.VoiceInfo.Culture.Name -eq 'ru-RU'
+} | Select-Object -First 1
+if (-not $voice) { throw 'Microsoft Irina (ru-RU) is not installed' }
+$s.SelectVoice($voice.VoiceInfo.Name)
+$s.Rate = 1
+$s.Volume = 100
+$s.Speak($env:DOTA_COACH_TEXT)
+$s.Dispose()
+"""
+
+
+def load_json(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def speak(text):
+    env = os.environ.copy()
+    env["DOTA_COACH_TEXT"] = text
+    subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", POWERSHELL_SCRIPT],
+        env=env,
+        creationflags=0x08000000,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+class VoiceQueue:
+    def __init__(self):
+        self.queue = queue.Queue()
+        self.thread = threading.Thread(target=self._run, name="coach-voice", daemon=True)
+        self.thread.start()
+
+    def say(self, text):
+        self.queue.put(text)
+
+    def _run(self):
+        while True:
+            text = self.queue.get()
+            try:
+                if text is None:
+                    return
+                speak(text)
+            except Exception as exc:
+                print("Ошибка озвучки: %s" % exc, file=sys.stderr)
+            finally:
+                self.queue.task_done()
+
+    def close(self):
+        self.queue.put(None)
+        self.thread.join()
+
+
+def trim_log(path):
+    if not os.path.exists(path) or os.path.getsize(path) <= 200 * 1024:
+        return
+    with open(path, "rb") as f:
+        f.seek(-50 * 1024, os.SEEK_END)
+        tail = f.read()
+    newline = tail.find(b"\n")
+    if newline >= 0:
+        tail = tail[newline + 1:]
+    with open(path, "wb") as f:
+        f.write(tail)
+
+
+def item_names(items):
+    names = set()
+    for slot in [("slot%d" % i) for i in range(9)] + [("stash%d" % i) for i in range(6)]:
+        value = items.get(slot) or {}
+        name = value.get("name") if isinstance(value, dict) else None
+        if name:
+            names.add(name.removeprefix("item_"))
+    return names
+
+
+class Coach:
+    def __init__(self, say=None, log_path=LOG_PATH, config=None, bench=None):
+        self.config = config or load_json(os.path.join(ROOT, "config.json"))
+        self.bench = bench or load_json(os.path.join(ROOT, "docs", "data", "bench.json"))
+        self.say = say or speak
+        self.log_path = log_path
+        self.lock = threading.Lock()
+        self._reset()
+
+    def _reset(self):
+        self.said_checkpoints = set()
+        self.checkpoint_results = {}
+        self.core_reminded = False
+        self.post_game_logged = False
+        self.hero_id = None
+        self.gold = 0
+
+    def handle(self, state):
+        map_data = state.get("map") or {}
+        game_state = map_data.get("game_state")
+        match_id = map_data.get("matchid")
+        if match_id is not None:
+            match_id = str(match_id)
+
+        with self.lock:
+            new_match = match_id is not None and match_id != getattr(self, "match_id", None)
+            new_pre_game = game_state == PRE_GAME and getattr(self, "game_state", None) not in (None, PRE_GAME)
+            if new_match or new_pre_game:
+                self._reset()
+            if match_id is not None:
+                self.match_id = match_id
+            self.game_state = game_state
+
+            hero_name = (state.get("hero") or {}).get("name", "").removeprefix("npc_dota_hero_")
+            hero_id = HERO_IDS.get(hero_name)
+            if hero_id is None:
+                return
+            self.hero_id = hero_id
+            player = state.get("player") or {}
+            last_hits = int(player.get("last_hits") or 0)
+            self.gold = int(player.get("gold") or 0)
+            items = item_names(state.get("items") or {})
+            clock_time = float(map_data.get("clock_time") or 0)
+            minute_time = clock_time / 60
+
+            lh_bench = (self.bench.get("heroes", {}).get(str(hero_id)) or {}).get("lh") or {}
+            for minute in CHECKPOINTS:
+                if minute in self.said_checkpoints or minute_time < minute:
+                    continue
+                target = round(pro_lh_at(lh_bench, minute, 1))
+                norm = round(pro_lh_at(lh_bench, minute, 0))
+                self.said_checkpoints.add(minute)
+                self.checkpoint_results[minute] = {"last_hits": last_hits, "target": target, "norm": norm}
+                if last_hits >= target:
+                    phrase = "%s минут. Крипов %d — это уровень лучших, так держать." % (
+                        MINUTE_NAMES[minute], last_hits)
+                else:
+                    phrase = "%s минут. Крипов %d, цель %d." % (MINUTE_NAMES[minute], last_hits, target)
+                self.say(phrase)
+
+            hero_bench = self.bench.get("heroes", {}).get(str(hero_id)) or {}
+            core = (self.config.get("heroes", {}).get(str(hero_id)) or {}).get("core")
+            timing = (hero_bench.get("timing") or {}).get(core)
+            if (not self.core_reminded and timing is not None and minute_time >= timing + CORE_GRACE_MIN
+                    and core not in items):
+                self.core_reminded = True
+                self.say("%s опаздывает: у профи он к %d-й минуте." % (
+                    ITEM_NAMES.get(core, core), round(timing)))
+
+            if game_state == POST_GAME and not self.post_game_logged:
+                self.post_game_logged = True
+                self._log_match()
+
+    def _log_match(self):
+        if not self.log_path:
+            return
+        hero = (self.config.get("heroes", {}).get(str(self.hero_id)) or {}).get("name", str(self.hero_id))
+        results = " | ".join(
+            "%d мин: %d/%d" % (minute, self.checkpoint_results[minute]["last_hits"],
+                               self.checkpoint_results[minute]["target"])
+            for minute in CHECKPOINTS if minute in self.checkpoint_results
+        ) or "контрольных точек нет"
+        os.makedirs(os.path.dirname(self.log_path), exist_ok=True)
+        trim_log(self.log_path)
+        with open(self.log_path, "a", encoding="utf-8") as f:
+            f.write("матч %s | герой %s | %s\n" % (self.match_id or "—", hero, results))
+
+
+def handle_request(client_ip, body, coach):
+    if client_ip != "127.0.0.1" or len(body) > MAX_BODY:
+        return False
+    try:
+        state = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    if not isinstance(state, dict):
+        return False
+    coach.handle(state)
+    return True
+
+
+class GSIHandler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            length = -1
+        if self.client_address[0] == "127.0.0.1" and 0 <= length <= MAX_BODY:
+            body = self.rfile.read(length)
+            handle_request(self.client_address[0], body, self.server.coach)
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, format, *args):
+        pass
+
+
+def test_sequence():
+    coach = Coach(say=print, log_path=None)
+    for minute in range(32):
+        coach.handle({
+            "map": {
+                "clock_time": minute * 60,
+                "game_state": PRE_GAME if minute == 0 else "DOTA_GAMERULES_STATE_GAME_IN_PROGRESS",
+                "matchid": "test",
+            },
+            "hero": {"name": "npc_dota_hero_spectre"},
+            "player": {"last_hits": round(minute * 4.5), "gold": minute * 400},
+            "items": {},
+        })
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Голосовой тренер Dota 2 GSI")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--test", action="store_true", help="прогнать встроенную последовательность без сервера и голоса")
+    group.add_argument("--say", metavar="TEXT", help="проверить голос Microsoft Irina")
+    args = parser.parse_args()
+    if args.test:
+        test_sequence()
+        return
+    voice = VoiceQueue()
+    if args.say is not None:
+        voice.say(args.say)
+        voice.close()
+        return
+    coach = Coach(say=voice.say)
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), GSIHandler)
+    server.coach = coach
+    print("GSI-тренер слушает http://127.0.0.1:%d/" % PORT)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+        voice.close()
+
+
+if __name__ == "__main__":
+    main()
