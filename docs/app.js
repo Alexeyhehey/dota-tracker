@@ -640,7 +640,7 @@ function viewDraft(q) {
     matchups.append(add(h("div", "tbl-wrap"), table));
 
     const active = Object.entries(S.draft.counters || {}).map(([cat, cfg]) => ({
-      cfg, enemies: enemies.filter((eid) => ((S.draft.cats || {})[cat] || []).includes(eid)),
+      cfg, enemies: enemies.filter((eid) => ((S.draft.cats || {})[cat] || []).map(String).includes(String(eid))),
     })).filter((x) => x.enemies.length >= x.cfg.min);
     const items = h("section", "panel");
     items.append(h("h2", null, "Предметы"));

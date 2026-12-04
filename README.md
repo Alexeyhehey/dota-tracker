@@ -11,6 +11,9 @@
 - **Правила** — `tracker/rules.py`: жёсткие флаги без модели (крипы против нормы профи, тайминг ключевого предмета и сапог, смерти, GPM против личной нормы, уклонение/невидимость/контроль/лечение у врагов без ответа) и playbook конкретных действий на каждое правило. Меняешь правило — поднимай `RULES_VERSION`.
 - **Разбор моделью и A/B** — `tracker/ai.py`: бесплатная модель (Groq gpt-oss-120b, запасная Gemini flash-lite) получает только факты катки и флаги. Ответ проверяется кодом без модели-судьи: JSON и схема, ruleId только из флагов, числа только из фактов, длина, тон, приоритет, конкретность, без «воды». Варианты задаются в `prompts/experiment.json` (сейчас e1: A — только правила, B — правила + playbook). Новое изменение анализа = новый эксперимент с новым id.
 - **Голос Алекса** — кнопки на странице катки открывают issue `vote <match> <A|B|=>`; Actions засчитывает только issue владельца и закрывает их.
+- **Разбор через 15 минут** — `tracker/watch.py` (задача планировщика `DotaTrackerWatch`, каждые 10 мин): видит новую катку, заказывает разбор реплея, ждёт его (до 45 мин), пересобирает катку (`collect.py --refetch`), разбирает моделью и пушит.
+- **Драфт** — `tracker/draft.py build` пишет `docs/data/draft.json` (матчапы профи + мои игры); страница «Драфт» и `python tracker/draft.py mars kunkka cm axe lion [--hero jugg]` дают рейтинг моих героев, опасных врагов, контрпредметы и советы.
+- **Тренер в игре** — `tracker/coach.py` слушает Dota GSI на 127.0.0.1:3010 и голосом (Microsoft Irina) говорит крипы на 5–30-й минуте против профи и опоздание ключевого предмета. Нужны `gsi/gamestate_integration_tracker.cfg` в `game/dota/cfg/gamestate_integration/` и параметр запуска `-gamestateintegration`. Проверка: `coach.py --test`, `coach.py --say "текст"`.
 - **Где идёт разбор** — ключи моделей есть на ПК Алекса: задача планировщика `DotaTrackerAI` запускает `tracker/local_ai.py` (pull → ai → push, без окон). Если положить `GROQ_API_KEY` (и/или `GEMINI_API_KEY`) в Settings → Secrets → Actions, разбор пойдёт и в облаке, без включённого ПК.
 
 ## Для агентов (экономия токенов)
@@ -22,7 +25,7 @@ python tracker/dota.py match <id>        # флаги и разбор A/B одн
 python tracker/dota.py refresh           # обновить данные и разбор
 ```
 
-То же для любого агента через MCP (stdio, без зависимостей) — инструменты `dota_brief`, `dota_hero`, `dota_match`, `dota_refresh`:
+То же для любого агента через MCP (stdio, без зависимостей) — инструменты `dota_brief`, `dota_hero`, `dota_match`, `dota_draft`, `dota_refresh`:
 
 ```
 claude mcp add -s user dota -- python C:/dev/dota-tracker/tracker/mcp_server.py

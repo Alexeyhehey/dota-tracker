@@ -25,6 +25,11 @@ TOOLS = [
     {"name": "dota_match",
      "description": "Одна катка: флаги жёстких правил и разборы моделью A/B с оценкой проверки.",
      "inputSchema": {"type": "object", "properties": {"match_id": {"type": "integer"}}, "required": ["match_id"]}},
+    {"name": "dota_draft",
+     "description": "Драфт: против этих вражеских героев — кого из моих брать (рейтинг), кто опасен (мои игры и профи), что собирать и советы. Имена по-английски, можно префикс или прозвище (pa, cm, lc, wr, am, sf).",
+     "inputSchema": {"type": "object", "properties": {"enemies": {"type": "string", "description": "До 5 имён через пробел, например: mars kunkka cm axe lion"},
+                                                      "hero": {"type": "string", "description": "Свой герой, если уже выбран (spectre, jugg, lc, pa)"}},
+                     "required": ["enemies"]}},
     {"name": "dota_refresh",
      "description": "Забрать новые катки из OpenDota, пересчитать флаги и разобрать до 5 новых каток моделью. Долго (до 3 мин); нужно только после свежих игр.",
      "inputSchema": {"type": "object", "properties": {}}},
@@ -37,6 +42,15 @@ def run_tool(name, a):
                            text=True, encoding="utf-8", timeout=600, cwd=os.path.dirname(HERE))
         return (r.stdout[-3000:] + ("\n" + r.stderr[-800:] if r.returncode else "")).strip()
     buf = io.StringIO()
+    if name == "dota_draft":
+        import draft
+        argv = a["enemies"].split()[:5] + (["--hero", a["hero"]] if a.get("hero") else [])
+        try:
+            with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                draft.main(argv)
+        except SystemExit:
+            pass
+        return buf.getvalue().strip() or "нет данных"
     with contextlib.redirect_stdout(buf):
         if name == "dota_brief":
             dota.brief(a.get("hero_id"))

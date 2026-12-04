@@ -27,7 +27,7 @@ jobs:
           python-version: "3.12"
       - name: Матчи и правила
         if: github.event_name != 'issues'
-        run: python tracker/collect.py
+        run: python tracker/collect.py && python tracker/draft.py build
       - name: Голоса
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
