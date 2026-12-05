@@ -43,31 +43,33 @@ class OverlayTest(unittest.TestCase):
     def test_cs_pace_against_pro_median(self):
         self.m.handle(state(10, 50))
         lines = self.m.frame()["lines"]
-        self.assertIn(("Крипы 50 · темп цели 48 (+2)", overlay.GOOD), lines)
-        self.assertIn("К 15:00 нужно 88 (ещё 38) — медиана профи", self.texts())
+        self.assertIn(("Крипы 50 / 48 (+2)", overlay.GOOD), lines)
+        self.assertFalse(any(t.startswith("К 15:00") for t in self.texts()))
 
-    def test_checkpoint_toast_expires(self):
+    def test_no_toast_during_game(self):
         self.m.handle(state(10, 40))
-        self.assertTrue(any(t.startswith("» Десять минут") for t in self.texts()))
+        self.assertFalse(any(t.startswith("»") for t in self.texts()))
+        self.assertIsNone(self.m.frame()["toast"])
         self.clock.t += overlay.TOAST_SEC + 1
         self.m.handle(state(11, 44))
         self.assertFalse(any(t.startswith("»") for t in self.texts()))
 
     def test_core_timer_late_and_done(self):
         self.m.handle(state(15, 70))
-        self.assertIn("Radiance: профи к 18:12, осталось 3:12", self.texts())
+        self.assertIn("Radiance через 3:12", self.texts())
         self.m.handle(state(20, 90))
-        self.assertIn(("Radiance опаздывает на 1:48", overlay.BAD), self.m.frame()["lines"])
+        self.assertIn(("Radiance опоздал на 1:48", overlay.BAD), self.m.frame()["lines"])
         self.m.handle(state(21, 95, items={"slot2": {"name": "item_radiance"}}))
-        self.assertIn("Radiance ✓ 21:00 (профи 18:12)", self.texts())
+        self.assertIn("Radiance ✓ 21:00", self.texts())
 
-    def test_last_game_goal_at_start_then_tips(self):
-        self.m.handle(state(1, 3))
-        self.assertIn("Цель с прошлой катки: Не умирай", self.texts())
+    def test_last_game_goal_only_before_first_minute_and_no_tips(self):
+        self.m.handle(state(0, 3))
+        self.assertIn("Цель на игру: Не умирай", self.texts())
         self.m.handle(state(25, 150, deaths=5, alive=False))
         t = self.texts()
-        self.assertIn("Смертей 5 из лимита 4", t)
-        self.assertTrue(any(x.startswith("Совет: ") for x in t))
+        self.assertIn("Смертей 5 — лимит 4", t)
+        self.assertFalse(any(x.startswith("Совет: ") for x in t))
+        self.assertFalse(any(x.startswith("Цель") for x in t))
 
     def test_post_game_summary_then_hide(self):
         self.m.handle(state(10, 50))
@@ -99,7 +101,7 @@ class StructuredFrameTest(unittest.TestCase):
     def test_header_and_cs_block(self):
         self.m.handle(state(10, 50))
         f = self.m.frame()
-        self.assertEqual(f["header"], {"hero": "Спектр", "clock": "10:00"})
+        self.assertEqual(f["header"], {"hero": "Spectre", "clock": "10:00"})
         cs = f["cs"]
         self.assertEqual((cs["lh"], cs["pace"], cs["diff"], cs["color"]), (50, 48, 2, overlay.GOOD))
         nxt = cs["next"]
@@ -136,12 +138,12 @@ class StructuredFrameTest(unittest.TestCase):
         it = self.m.frame()["item"]
         self.assertEqual((it["state"], it["time"], it["color"]), ("done", "21:00", overlay.WARN))
 
-    def test_deaths_toast_and_note(self):
+    def test_deaths_block_only_from_limit_and_no_toast(self):
         self.m.handle(state(10, 40, deaths=2))
         f = self.m.frame()
-        self.assertEqual(f["deaths"], {"count": 2, "limit": 4, "color": overlay.GOOD})
-        self.assertTrue(f["toast"].startswith("Десять минут"))
-        self.assertEqual(f["note"]["kind"], "tip")
+        self.assertIsNone(f["deaths"])
+        self.assertIsNone(f["toast"])
+        self.assertIsNone(f["note"])
         self.m.handle(state(11, 44, deaths=4))
         self.assertEqual(self.m.frame()["deaths"]["color"], overlay.WARN)
         self.m.handle(state(12, 50, deaths=5))
@@ -164,7 +166,7 @@ class StructuredFrameTest(unittest.TestCase):
         self.m.handle(state(10, 50, deaths=1))
         f = self.m.frame()
         self.assertEqual(f["lines"], overlay.frame_lines(f))
-        self.assertEqual(f["lines"][0], ("Спектр · 10:00", overlay.MUTED))
+        self.assertEqual(f["lines"][0], ("Spectre · 10:00", overlay.MUTED))
 
 
 class SelfUpdateTest(unittest.TestCase):
