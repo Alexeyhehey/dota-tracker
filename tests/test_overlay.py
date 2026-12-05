@@ -90,6 +90,34 @@ class OverlayTest(unittest.TestCase):
         self.m.handle(state(40, 200, game_state=overlay.POST_GAME))
         self.assertFalse(self.m.frame()["visible"])
 
+    def test_publishes_once_when_game_ends(self):
+        published = []
+        self.m.publisher = published.append
+        self.m.handle(state(10, 50, match="9120506981"))
+        self.assertEqual([], published)
+        self.m.handle(state(40, 200, game_state=overlay.POST_GAME, match="9120506981"))
+        self.clock.t += 5
+        self.m.handle(state(40, 201, game_state=overlay.POST_GAME, match="9120506981"))
+        self.assertEqual(["9120506981"], published)
+
+    def test_no_publish_for_demo_or_empty_match(self):
+        published = []
+        self.m.publisher = published.append
+        for match in ("", "0", "demo"):
+            self.m.handle(state(40, 200, game_state=overlay.POST_GAME, match=match))
+        demo = state(40, 200, game_state=overlay.POST_GAME, match="77")
+        demo["map"]["name"] = "hero_demo_main"
+        self.m.handle(demo)
+        self.assertEqual([], published)
+
+    def test_publisher_error_does_not_break_overlay(self):
+        def boom(match_id):
+            raise OSError("нет pythonw")
+        self.m.publisher = boom
+        with unittest.mock.patch.object(overlay, "LOG_PATH", os.path.join(tempfile.mkdtemp(), "o.log")):
+            self.m.handle(state(40, 200, game_state=overlay.POST_GAME, match="5"))
+        self.assertTrue(any(t.startswith("Игра окончена") for t in self.texts()))
+
     def test_unknown_hero_shows_plain_cs(self):
         st = state(10, 30)
         st["hero"]["name"] = "npc_dota_hero_axe"

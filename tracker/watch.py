@@ -1,5 +1,11 @@
 """Наблюдатель новых каток: заказывает разбор, обновляет данные и публикует их.
-Запускается планировщиком каждые 10 минут через pythonw, без окон. Лог: .cache/watch.log"""
+Запускается планировщиком каждые 10 минут через pythonw, без окон. Лог: .cache/watch.log
+
+Новая катка публикуется сразу, без ждущего разбора (К/С/У, добивания, GPM, предметы, нетворс), и ещё раз —
+когда OpenDota её разберёт (тайминги, источники золота, разобранные предметы).
+
+python tracker/watch.py --after-game ID  — запускает оверлей в конце катки: ждёт, пока катка появится в OpenDota
+(обычно 1–3 минуты), и сразу публикует её. Так катка на сайте через ~5 минут после игры, а не через 10–60."""
 import json
 import os
 import subprocess
@@ -14,6 +20,10 @@ CONFIG = os.path.join(ROOT, "config.json")
 STATE = os.path.join(ROOT, ".cache", "watch.json")
 LOG = os.path.join(ROOT, ".cache", "watch.log")
 POLL_TIMEOUT_MIN = 45
+AFTER_GAME_STEP_SEC = 30   # как часто --after-game спрашивает OpenDota
+AFTER_GAME_LIMIT_MIN = 20  # дольше не ждём: дальше катку подхватит плановый запуск
+LOCK = os.path.join(ROOT, ".cache", "watch.lock")
+LOCK_STALE_SEC = 15 * 60
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 
@@ -49,6 +59,38 @@ def save_state(state):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(state, f, ensure_ascii=False, separators=(",", ":"))
     os.replace(tmp, STATE)
+
+
+class Lock:
+    """Один публикующий процесс за раз: плановый запуск и --after-game не должны одновременно гонять git."""
+
+    def __init__(self, wait_sec=300, sleep=time.sleep):
+        self.wait_sec = wait_sec
+        self.sleep = sleep
+
+    def __enter__(self):
+        os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+        deadline = time.time() + self.wait_sec
+        while True:
+            try:
+                os.close(os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - os.path.getmtime(LOCK) > LOCK_STALE_SEC:
+                        os.remove(LOCK)  # упавший процесс оставил замок
+                        continue
+                except OSError:
+                    continue
+                if time.time() >= deadline:
+                    raise RuntimeError("занято другим запуском наблюдателя")
+                self.sleep(5)
+
+    def __exit__(self, *exc):
+        try:
+            os.remove(LOCK)
+        except OSError:
+            pass
 
 
 def discover(cfg, state, first_run, now):
@@ -151,16 +193,75 @@ def main():
     ready, ready_errors = find_ready(state, now)
     errors.extend(ready_errors)
     actions = ["заказаны " + ",".join(map(str, new))] if new else []
-    if ready:
+    # Новые публикуем сразу (без разбора) и оставляем ждать разбора; готовые — окончательно.
+    publish = sorted(set(new) | set(ready))
+    if publish:
         try:
-            actions.extend(process_ready(ready))
+            with Lock():
+                actions.extend(process_ready(publish))
             for mid in ready:
                 state["pending"].pop(str(mid), None)
             save_state(state)
         except Exception as e:  # noqa: BLE001
-            errors.append("обработка %s: %s" % (",".join(map(str, ready)), e))
-    write_log(len(new), len(state["pending"]), actions, errors, bool(ready))
+            errors.append("обработка %s: %s" % (",".join(map(str, publish)), e))
+    write_log(len(new), len(state["pending"]), actions, errors, bool(publish))
+
+
+def appeared(cfg, match_id):
+    """Есть ли катка в списке матчей игрока в OpenDota — по этому списку её подхватывает collect.py."""
+    for player in cfg["players"]:
+        rows = od.get("players/%d/matches?significant=0&limit=5" % player["account_id"])
+        if any(row.get("match_id") == match_id for row in rows):
+            return True
+    return False
+
+
+def after_game(match_id, sleep=time.sleep):
+    """Конец катки: заказать её у OpenDota, дождаться появления и сразу опубликовать. Пишет итог в лог."""
+    with open(CONFIG, encoding="utf-8") as f:
+        cfg = json.load(f)
+    state, _ = load_state()
+    prev_last = state["last"]
+    # Плановый запуск не должен публиковать её второй раз, но после разбора — должен: держим в pending.
+    state["last"] = max(state["last"], match_id)
+    state["pending"].setdefault(str(match_id), int(time.time()))
+    save_state(state)
+    errors, actions = [], []
+    started = time.time()
+    requested = found = False
+    while True:
+        try:
+            if not requested:
+                od.post("request/%d" % match_id)  # Steam мог ещё не отдать катку — тогда повторим
+                requested = True
+            found = appeared(cfg, match_id)
+        except Exception as e:  # noqa: BLE001
+            errors = ["OpenDota: %s" % e]
+        if found or time.time() - started > AFTER_GAME_LIMIT_MIN * 60:
+            break
+        sleep(AFTER_GAME_STEP_SEC)
+    if found:
+        errors = []
+        try:
+            with Lock(sleep=sleep):
+                actions = process_ready([match_id])
+            actions.insert(0, "после игры за %d с" % (time.time() - started))
+        except Exception as e:  # noqa: BLE001
+            errors.append("обработка %d: %s" % (match_id, e))
+    else:
+        errors.append("катка %d не появилась в OpenDota за %d мин (лобби с ботами туда не попадают)"
+                      % (match_id, AFTER_GAME_LIMIT_MIN))
+        state, _ = load_state()  # вернуть как было: если катка всё же появится, её найдёт плановый запуск
+        state["pending"].pop(str(match_id), None)
+        if state["last"] == match_id:
+            state["last"] = prev_last
+        save_state(state)
+    write_log(0, len(load_state()[0]["pending"]), actions, errors, found)
+    return found
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 3 and sys.argv[1] == "--after-game":
+        after_game(int(sys.argv[2]))
+    else:
+        main()

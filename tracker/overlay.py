@@ -86,6 +86,16 @@ def is_demo_map(map_data):
     return name.startswith("hero_demo") or bool(map_data.get("customgamename"))
 
 
+def publish_after_game(match_id):
+    """Сразу после конца катки: отдельный тихий процесс tracker/watch.py --after-game ждёт катку в OpenDota
+    и публикует её на сайт (обычно 2–4 минуты). Оверлей не ждёт и не грузится: Popen и всё."""
+    import subprocess
+    no_window = 0x08000000 if os.name == "nt" else 0
+    subprocess.Popen([sys.executable, os.path.join(ROOT, "tracker", "watch.py"), "--after-game", str(match_id)],
+                     cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     creationflags=no_window, close_fds=True)
+
+
 def log_error(where, exc):
     """Ошибка в цикле (GSI или окно): в .cache/overlay.log, не чаще раза в минуту на место, файл не растёт.
     Цикл при этом продолжает работать; под pythonw stderr нет, а спам в лог на каждый пакет ни к чему."""
@@ -222,8 +232,10 @@ class OverlayModel:
     """Чистая логика оверлея: принимает состояние GSI, отдаёт кадр — список строк (текст, цвет). Без окна, тестируется."""
 
     def __init__(self, config=None, bench=None, levels=None, item_ru=None, last_goals=None, clock=time.monotonic,
-                 const=None, draft_data=None, sample_path=SAMPLE_PATH, screen_draft=None):
+                 const=None, draft_data=None, sample_path=SAMPLE_PATH, screen_draft=None, publisher=None):
         self.clock = clock
+        self.publisher = publisher    # publish_after_game в настоящем запуске; в тестах и демо — None
+        self._published = set()       # матчи, для которых публикация уже запущена
         self.heroes = Heroes(load_const() if const is None else const)
         self.draft_data = draft_data
         self.screen_draft = screen_draft
@@ -284,8 +296,20 @@ class OverlayModel:
             self.seen_at = self.clock()
             if (state.get("map") or {}).get("game_state") == POST_GAME and self.post_game_at is None:
                 self.post_game_at = self.clock()
+                self._publish(map_data, match_id)
             self._track_core(state)
             self._key = key  # только после успешной обработки: упавший пакет не заглушит такой же следующий
+
+    def _publish(self, map_data, match_id):
+        """Катка закончилась: один раз на матч запустить публикацию на сайт. Демо, свои игры и пустой matchid — нет."""
+        if (self.publisher is None or not match_id.isdigit() or not int(match_id) or match_id in self._published
+                or is_demo_map(map_data)):
+            return
+        self._published.add(match_id)
+        try:
+            self.publisher(match_id)
+        except Exception as exc:  # noqa: BLE001 — не запустилось: сайт обновит плановый наблюдатель
+            log_error("publish", exc)
 
     def _new_match(self, match_id):
         self.match_id = match_id
@@ -1496,6 +1520,7 @@ def main():
     font = args.font or cfg.get("font", 12)
     alpha = cfg.get("alpha", 1.0)           # 1.0 — непрозрачно; в config.json стоит 0.87 (фон просвечивает)
     capture = cfg.get("capture", True) is not False  # false — не снимать экран ради пиков врагов
+    publish = cfg.get("publish", True) is not False  # false — не публиковать катку на сайт сразу после игры
 
     if args.bench:
         bench(recognized=True)
@@ -1514,7 +1539,8 @@ def main():
     if not args.demo and os.name == "nt" and capture:
         from screen_draft import ScreenDraft
         screen_draft = ScreenDraft()
-    model = OverlayModel(screen_draft=screen_draft)
+    publisher = publish_after_game if publish and not args.demo else None
+    model = OverlayModel(screen_draft=screen_draft, publisher=publisher)
     win = OverlayWindow(model, x=x, y=y, font_size=font, alpha=alpha, autoreload=not args.demo)
     if args.demo:
         def feed():
