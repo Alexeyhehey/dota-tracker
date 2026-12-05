@@ -215,21 +215,23 @@ ABSORBED_ITEMS = {"ultimate_scepter", "ultimate_scepter_2", "aghanims_shard", "m
 
 def disassembled(purchase_log, final, I):
     """Исчезнувшие снаряжения и возможные связи по покупкам компонентов."""
-    buys = sorted((x["time"], x["key"]) for x in purchase_log
-                  if x.get("key") in I and isinstance(x.get("time"), (int, float)))
-    last_purchase = {key: when for when, key in buys}
+    buys = [(x["time"], x["key"]) for x in purchase_log
+            if x.get("key") in I and isinstance(x.get("time"), (int, float))]
+    buys.sort(key=lambda purchase: purchase[0])  # порядок событий внутри одной секунды остаётся как в реплее
+    last_purchase = {key: index for index, (_, key) in enumerate(buys)}
     parts = {key: _parts(key, I) for key in last_purchase}
     out = []
-    for key, when in last_purchase.items():
+    for key, index in last_purchase.items():
         if key in final or key in ABSORBED_ITEMS or (I[key].get("cost") or 0) < 2000 or not parts[key]:
             continue
-        later = [(t, item) for t, item in buys if t > when and item in final]
-        if any(key in parts[item] for _, item in later):
+        when = buys[index][0]
+        later = [(j, t, item) for j, (t, item) in enumerate(buys) if j > index and item in final]
+        if any(key in parts[item] for _, _, item in later):
             continue  # апгрейд X вошёл в итоговый Y
         suggested = None
-        for t, item in later:
-            common = parts[key] & parts[item]
-            if any(not any(when < tc <= t and kc == component for tc, kc in buys) for component in common):
+        for j, t, item in later:
+            rebought = {component for _, component in buys[index + 1:j]}
+            if (parts[key] & parts[item]) - rebought:
                 suggested = (t, item)
                 break
         t, item = suggested or (None, None)

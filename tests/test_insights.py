@@ -40,6 +40,12 @@ class DisassembleTest(unittest.TestCase):
         log = [buy(12, "yasha"), buy(18, "manta")]
         self.assertEqual(collect.disassembled(log, {"manta"}, I), [])
 
+    def test_upgrade_in_same_second_uses_purchase_order(self):
+        items = {**I, "dragon_lance": {"cost": 2000, "components": ["blade_of_alacrity"]},
+                 "abyssal_blade": {"cost": 5000, "components": ["dragon_lance"]}}
+        log = [buy(42.1, "dragon_lance"), buy(42.1, "abyssal_blade")]
+        self.assertEqual(collect.disassembled(log, {"abyssal_blade"}, items), [])
+
     def test_sold_item_without_rebuild(self):
         log = [buy(20, "black_king_bar")]
         self.assertEqual(collect.disassembled(log, set(), I),
