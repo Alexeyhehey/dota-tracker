@@ -133,6 +133,7 @@ def compact(d, row, I, by_id):
             buys[k] = round(max(x["time"], 0) / 60, 1)
     enemies = [p for p in d["players"] if (p["player_slot"] < 128) != rad]
     allies = [p for p in d["players"] if (p["player_slot"] < 128) == rad and p is not me]
+    final = {by_id.get(me.get(f)) for f in INVENTORY_FIELDS} - {None}
     rec = lite(row, by_id)
     rec.pop("lite")
     rec.update({
@@ -144,8 +145,69 @@ def compact(d, row, I, by_id):
         "buys": buys, "en": [p["hero_id"] for p in enemies], "al": [p["hero_id"] for p in allies],
         "eni": {str(p["hero_id"]): [by_id[p["item_%d" % i]] for i in range(6) if p.get("item_%d" % i) in by_id]
                 for p in enemies},
+        "nw": me.get("net_worth"), "gsrc": gold_sources(me), "ec": enemy_carry(enemies),
+        "dis": disassembled(me.get("purchase_log") or [], final, I),
     })
     return rec
+
+
+INVENTORY_FIELDS = ["item_%d" % i for i in range(6)] + ["backpack_%d" % i for i in range(3)] + ["item_neutral"]
+# Причины золота Dota (EDOTA_GoldModifyReason): 12 — убийство героя, 13 — крипы на линии, 14 — нейтралы;
+# отрицательные (смерть 1, выкуп 2) не считаем.
+GOLD_KILL, GOLD_FARM = {"12"}, {"13", "14"}
+
+
+def gold_sources(me):
+    """Сколько золота за матч от убийств героев, от фарма и прочего (OpenDota gold_reasons, только в разобранных)."""
+    reasons = me.get("gold_reasons")
+    if not isinstance(reasons, dict) or not reasons:
+        return None
+    out = {"kill": 0, "farm": 0, "other": 0}
+    for k, v in reasons.items():
+        if not isinstance(v, (int, float)) or v <= 0:
+            continue
+        out["kill" if str(k) in GOLD_KILL else "farm" if str(k) in GOLD_FARM else "other"] += int(v)
+    return out
+
+
+def enemy_carry(enemies):
+    """Вражеский керри = враг с наибольшим нетворсом в конце игры (его крипы, золото, ряд крипов по 5 минут)."""
+    rich = [p for p in enemies if p.get("net_worth") is not None]
+    if not rich:
+        return None
+    p = max(rich, key=lambda x: x["net_worth"])
+    lh_t = p.get("lh_t") or []
+    return {"hero": p["hero_id"], "lh": p.get("last_hits"), "nw": p["net_worth"], "gpm": p.get("gold_per_min"),
+            "k": p.get("kills"), "d": p.get("deaths"), "lh5": [lh_t[i] for i in range(5, len(lh_t), 5)]}
+
+
+def _parts(key, I, depth=0):
+    """Все компоненты предмета, вглубь (рецепты не в счёт)."""
+    out = set()
+    for c in (I.get(key) or {}).get("components") or []:
+        if not c.startswith("recipe_") and depth < 4:
+            out |= {c} | _parts(c, I, depth + 1)
+    return out
+
+
+def disassembled(purchase_log, final, I):
+    """Крупные предметы, которых нет в конце игры: куплен X, позже собран Y из общей с X части, а X нет в
+    инвентаре — значит X разобран в Y (минута — когда собран Y; сама разборка была между покупками).
+    Нет такого Y — предмет продан или разобран без пересборки ("to": None). OpenDota разборки не пишет, это вывод."""
+    buys = [(x.get("time", 0), x.get("key")) for x in purchase_log if x.get("key") in I]
+    out, seen = [], set()
+    for t, key in buys:
+        if key in seen or key in final or (I[key].get("cost") or 0) < 2000 or not I[key].get("components"):
+            continue
+        seen.add(key)
+        if any(key in _parts(k2, I) for _t2, k2 in buys if k2 in final):
+            continue  # вошёл в предмет старше (Yasha → Manta, Dragon Lance → Abyssal): это апгрейд, не разборка
+        mine = _parts(key, I)
+        later = next((k2 for t2, k2 in buys if t2 > t and k2 != key and k2 in final and _parts(k2, I) & mine), None)
+        t2 = next((t2 for t2, k2 in buys if t2 > t and k2 == later), None) if later else None
+        out.append({"from": key, "bought": round(max(t, 0) / 60, 1), "to": later,
+                    "min": round(t2 / 60, 1) if t2 is not None else None})
+    return out
 
 
 STAR_MMR = 154  # ширина одной звезды медали до Divine включительно
@@ -328,6 +390,8 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None):
         prev = hist.setdefault(hid, [])
         base = int(statistics.median(prev[-20:])) if len(prev) >= 5 else None
         tmp = dict(m, en_names=[H.get(e, {}).get("key") for e in m.get("en") or []])
+        if m.get("ec"):
+            tmp["ec"] = dict(m["ec"], key=H.get(m["ec"]["hero"], {}).get("key"))
         m["flags"] = rules.flags(tmp, cfg["heroes"][hid], (bench.get("heroes") or {}).get(hid), base,
                                  lambda k: hname(next((i for i, h in H.items() if h["key"] == k), k)), iname)
         m["rv"] = rules.RULES_VERSION

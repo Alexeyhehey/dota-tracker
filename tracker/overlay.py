@@ -110,6 +110,7 @@ def relevant_key(state):
     return (m.get("matchid"), m.get("game_state"), m.get("clock_time"),
             h.get("name"), h.get("alive"), h.get("buyback_cost"),
             p.get("last_hits"), p.get("deaths"), p.get("gold"), p.get("team_name"),
+            p.get("gold_from_hero_kills"), p.get("gold_from_creep_kills"),
             frozenset(item_names(state.get("items") or {})),  # только названия: заряды и кулдауны кадру не нужны
             state.get("draft"))
 
@@ -479,6 +480,9 @@ class OverlayModel:
         elif minute > 0:
             f["cs"] = {"lh": lh, "pace": None, "diff": None, "color": TEXT, "per_min": lh / minute, "next": None}
 
+        if f["cs"] is not None:
+            f["cs"]["gold"] = gold_split(player, minute)
+
         hero_cfg = (self.config.get("heroes") or {}).get(str(hero_id)) or {}
         core = hero_cfg.get("core")
         timing = (hero_bench.get("timing") or {}).get(core)
@@ -616,6 +620,24 @@ def alert_text(minute, hero, player, hero_cfg):
     return None
 
 
+def gold_split(player, minute):
+    """GPM от убийств героев и от фарма (крипы + лес) по полям GSI player.gold_from_*; до 2-й минуты — None."""
+    if minute < 2:
+        return None
+    try:
+        kill = int(player.get("gold_from_hero_kills") or 0)
+        farm = int(player.get("gold_from_creep_kills") or 0)
+    except (TypeError, ValueError):
+        return None
+    if kill + farm <= 0:
+        return None
+    return {"kill": round(kill / minute), "farm": round(farm / minute)}
+
+
+def gold_text(g):
+    return "GPM фарм %d · убийства %d" % (g["farm"], g["kill"]) if g else ""
+
+
 def cs_words(diff):
     return "в норме" if diff == 0 else ("запас %d" % diff if diff > 0 else "не хватает %d" % -diff)
 
@@ -629,6 +651,8 @@ def live_texts(f):
     if f["header"]:
         out["clock"] = (f["header"]["clock"], None)
     cs = f["cs"]
+    if cs:
+        out["cs_gold"] = (gold_text(cs.get("gold")), None)
     if cs and cs["pace"] is None:
         out["cs_now"] = (str(cs["lh"]), None)
     elif cs:
@@ -690,6 +714,8 @@ def frame_lines(f):
         lines.append(("Крипы %d / %d (%s)" % (cs["lh"], cs["pace"], signed(cs["diff"])), cs["color"]))
     elif cs:
         lines.append(("Крипы %d · %.1f в минуту" % (cs["lh"], cs["per_min"]), TEXT))
+    if cs and cs.get("gold"):
+        lines.append((gold_text(cs["gold"]), MUTED))
     it = f["item"]
     if it:
         lines.append(("%s %s" % (it["name"], item_status(it)), it["color"]))
@@ -1003,6 +1029,8 @@ class OverlayWindow:
         s, W = self.scale, self.width
         label_f, small_f, big_f = self.font(8, semi=True), self.font(10, semi=True), self.font(26, semi=True)
         self._text(pad, y, "КРИПЫ", label_f, DIM)
+        # справа на той же строке: GPM от фарма и от убийств (слово Алекса 05.12) — меняется через itemconfigure
+        self._live["cs_gold"] = self._text(W - pad, y, gold_text(cs.get("gold")), label_f, DIM, anchor="ne")
         y += self.line_h(label_f) + round(1 * s)
         color = COLORS[cs["color"]]
         if cs["pace"] is None:
