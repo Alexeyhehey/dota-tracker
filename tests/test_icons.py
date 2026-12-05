@@ -70,7 +70,7 @@ class IconStoreTest(unittest.TestCase):
         path = store.path("heroes/spectre")
         self.assertTrue(path and os.path.isfile(path))
         self.assertEqual(store.version, 1)
-        self.assertEqual(self.calls, [icons.CDN + "/apps/dota2/images/dota_react/heroes/spectre.png"])
+        self.assertEqual(self.calls, [icons.CDN + "/apps/dota2/images/dota_react/heroes/icons/spectre.png"])
 
     def test_item_and_hero_keys(self):
         store = self.store(lambda url: PNG)
