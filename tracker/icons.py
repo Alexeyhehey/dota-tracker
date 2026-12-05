@@ -70,7 +70,8 @@ class IconStore:
         self.paths = {}  # ключ иконки -> путь на CDN
         for hid, row in (const.get("heroes") or {}).items():
             if isinstance(row, list) and len(row) >= 2:
-                self.paths["heroes/" + img_stem(row[1])] = row[1]
+                # маленькая иконка героя с миникарты (32×32), а не портрет 256×144: проще и чётче в панели
+                self.paths["heroes/" + img_stem(row[1])] = row[1].replace("/heroes/", "/heroes/icons/", 1)
         for key, row in (const.get("items") or {}).items():
             if isinstance(row, list) and len(row) >= 2:
                 self.paths["items/" + key] = row[1]
