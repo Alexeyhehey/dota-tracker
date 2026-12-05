@@ -61,7 +61,6 @@ POST_GAME_SEC = 30    # после конца игры окно ещё виси�
 
 RENDER_MS = 250       # цикл опроса модели; окно перерисовывается только при изменении кадра
 TOPMOST_CHECK_SEC = 5  # как часто проверять topmost (поднимаем, только если флаг пропал или Дота выше)
-CAPTURE_UNTIL_SEC = 60  # экран для пиков врагов снимаем до 1:00 игрового времени, дальше — никогда в этом матче
 RELOAD_CHECK_SEC = 60  # как часто смотреть, не обновился ли код оверлея
 LOG_PATH = os.path.join(ROOT, ".cache", "overlay.log")
 LOG_EVERY_SEC = 60    # одна и та же ошибка цикла пишется в лог не чаще раза в минуту
@@ -313,12 +312,9 @@ class OverlayModel:
             return
         map_data = state.get("map") or {}
         game_state = map_data.get("game_state")
-        try:
-            clock_time = float(map_data.get("clock_time") or 0)
-        except (TypeError, ValueError):
-            clock_time = 0
-        # Снимок экрана нагружает DWM (см. screen_draft.py), поэтому только пока идёт драфт и до 1:00 игры.
-        # Дальше — finish(): до следующего матча съёмка не включится, даже если состояние «откатится».
+        # Снимок экрана (GetDC(NULL)+BitBlt) заставляет DWM синхронно отдать кадр из видеопамяти: замер 05.12 —
+        # фризы Доты 50–370 мс каждые ~2 с, пока шла съёмка. Поэтому снимаем только в выборе героев и стратегии,
+        # пока герой не под управлением; с PRE_GAME — finish(): до следующего матча съёмка не включится.
         if self._capture_closed == match_id:
             return
         if is_demo_map(map_data):
@@ -326,11 +322,10 @@ class OverlayModel:
             self._capture_closed = match_id
             getattr(self.screen_draft, "finish", self.screen_draft.stop)()
             return
-        if game_state in (HERO_SELECTION, STRATEGY_TIME, PRE_GAME) or (
-                game_state == IN_GAME and clock_time < CAPTURE_UNTIL_SEC):
+        if game_state in (HERO_SELECTION, STRATEGY_TIME):
             team = (state.get("player") or {}).get("team_name")
             self.screen_draft.start(match_id=match_id, own_team=team)
-        elif game_state in (IN_GAME, POST_GAME):
+        elif game_state in (PRE_GAME, IN_GAME, POST_GAME):
             self._capture_closed = match_id
             getattr(self.screen_draft, "finish", self.screen_draft.stop)()
         else:
