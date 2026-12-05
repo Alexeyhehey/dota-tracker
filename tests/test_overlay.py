@@ -317,17 +317,15 @@ class FakeScreenDraft:
         self.finished = 0
         self.resets = []
 
-    def start(self, match_id=None, own_team=None):
+    def start(self, match_id=None, own_team=None, *, pregame=False, deadline=None):
         self.started.append((match_id, own_team))
+        self.extended = getattr(self, "extended", 0) + int(pregame)
 
     def stop(self):
         self.stopped += 1
 
     def finish(self):
         self.finished += 1
-
-    def extend(self):
-        self.extended = getattr(self, "extended", 0) + 1
 
     def reset(self, match_id=None):
         self.resets.append(match_id)
@@ -364,7 +362,7 @@ class ScreenDraftPanelTest(unittest.TestCase):
     def test_pregame_extends_capture_and_horn_finishes_it(self):
         m = self.model()
         for gs in (overlay.HERO_SELECTION, overlay.PRE_GAME):
-            st = state(0, game_state=gs, match="5")
+            st = state(-1 if gs == overlay.PRE_GAME else 0, game_state=gs, match="5")
             st["player"]["team_name"] = "dire"
             m.handle(st)
         self.assertEqual(self.screen.extended, 1)
@@ -429,6 +427,29 @@ class ScreenDraftPanelTest(unittest.TestCase):
         m.handle(state(0, game_state=overlay.HERO_SELECTION, match="21"))  # новый матч — снова можно
         self.assertEqual(self.screen.started[-1][0], "21")
 
+    def test_pregame_without_clock_waits_for_fresh_countdown(self):
+        m = self.model()
+        unknown = state(0, game_state=overlay.PRE_GAME, match="20")
+        unknown["map"].pop("clock_time")
+        m.handle(unknown)
+        self.assertFalse(self.screen.started)
+        self.assertEqual(self.screen.finished, 0)
+        m.handle(state(-1, game_state=overlay.PRE_GAME, match="20"))
+        self.assertEqual(len(self.screen.started), 1)
+
+    def test_delayed_draft_packet_does_not_reopen_capture(self):
+        model = self.model()
+        current = state(1, game_state=overlay.IN_GAME, match="20")
+        current["provider"] = {"timestamp": 100}
+        model.handle(current)
+        old = state(0, game_state=overlay.HERO_SELECTION, match="19")
+        old["provider"] = {"timestamp": 99}
+        model.handle(old)
+        ambiguous = state(0, game_state=overlay.HERO_SELECTION, match="20")
+        model.handle(ambiguous)
+        self.assertEqual(self.screen.started, [])
+        self.assertEqual(model.match_id, "20")
+
     def test_capture_reopens_on_new_draft_with_same_or_empty_matchid(self):
         for mid in ("0", ""):
             self.screen = FakeScreenDraft(dire=["sven"])
@@ -455,13 +476,43 @@ class ScreenDraftPanelTest(unittest.TestCase):
 
 
 class SelfUpdateTest(unittest.TestCase):
+    def test_stale_match_does_not_allow_reload(self):
+        clock = Clock()
+        model = overlay.OverlayModel(clock=clock, sample_path=None, levels={})
+        self.assertTrue(model.idle())
+        model.handle(state(8))
+        clock.t += overlay.STALE_SEC + 1
+        self.assertFalse(model.frame()["visible"])
+        self.assertFalse(model.idle())
+        model.handle(state(20, game_state=overlay.POST_GAME))
+        self.assertFalse(model.idle())
+        clock.t += overlay.POST_GAME_SEC
+        self.assertTrue(model.idle())
+
+    def test_data_snapshot_rejects_corruption_and_mid_read_updates(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[1]
+        baseline = overlay.watched_data(root)
+        self.assertTrue(overlay.data_ready(baseline))
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "ai.json"
+            copy.write_text("{}", encoding="utf-8")
+            data = {path if path.name != "ai.json" else copy: stamp for path, stamp in baseline.items()}
+            data[copy] = copy.stat().st_mtime_ns
+            self.assertFalse(overlay.data_ready(data))
+            copy.write_text('{"matches":{}}', encoding="utf-8")
+            data[copy] = copy.stat().st_mtime_ns
+            self.assertTrue(overlay.data_ready(data))
+            copy.write_text("{", encoding="utf-8")
+            self.assertFalse(overlay.data_ready(data))
+
     def test_restart_only_when_changed_and_hidden(self):
         old = {name: 1.0 for name in overlay.WATCHED_FILES}
         new = {**old, "coach.py": 2.0}
-        self.assertTrue(overlay.should_restart(old, new, window_hidden=True))
-        self.assertFalse(overlay.should_restart(old, new, window_hidden=False))  # в игре не перезапускаем
-        self.assertFalse(overlay.should_restart(old, dict(old), window_hidden=True))
-        self.assertFalse(overlay.should_restart(old, dict(old), window_hidden=False))
+        self.assertTrue(overlay.should_restart(old, new, idle=True))
+        self.assertFalse(overlay.should_restart(old, new, idle=False))  # в игре не перезапускаем
+        self.assertFalse(overlay.should_restart(old, dict(old), idle=True))
+        self.assertFalse(overlay.should_restart(old, dict(old), idle=False))
 
     def test_deleted_or_new_file_counts_as_change(self):
         old = {name: 1.0 for name in overlay.WATCHED_FILES}

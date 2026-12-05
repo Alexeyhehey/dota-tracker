@@ -140,5 +140,55 @@ class BmpTest(unittest.TestCase):
             self.assertEqual(sd.read_bmp(path), image)
 
 
+@unittest.skipUnless(os.name == "nt", "путь Win32")
+class WinCaptureTest(unittest.TestCase):
+    def fake_api(self, *, foreground=1, covering=False):
+        from unittest.mock import Mock
+        from ctypes import Structure, c_long
+        class Rect(Structure):
+            _fields_ = [(field, c_long) for field in ("left", "top", "right", "bottom")]
+
+        class Point(Structure):
+            _fields_ = [("x", c_long), ("y", c_long)]
+
+        class Info(Structure):
+            _fields_ = [(field, c_long) for field in ("biSize", "biWidth", "biHeight", "biPlanes", "biBitCount")]
+
+        def bounds(_, pointer):
+            pointer._obj.right = 1000
+            pointer._obj.bottom = 800
+            return 1
+
+        user32, gdi32 = Mock(), Mock()
+        user32.FindWindowW.return_value = 1
+        user32.GetForegroundWindow.return_value = foreground
+        user32.IsIconic.return_value = False
+        user32.GetClientRect.side_effect = bounds
+        user32.ClientToScreen.return_value = True
+        user32.GetWindow.side_effect = [2, 0] if covering else [0]
+        user32.IsWindowVisible.return_value = True
+        user32.GetWindowRect.side_effect = bounds
+        gdi32.SelectObject.side_effect = [1, 2]
+        gdi32.GetDIBits.side_effect = lambda dc, bitmap, start, height, buf, info, usage: height
+        return user32, gdi32, Rect, Point, Info
+
+    def test_skips_background_or_covered_window_without_acquiring_screen_dc(self):
+        from unittest.mock import patch
+        for api in (self.fake_api(foreground=2), self.fake_api(covering=True)):
+            with patch.object(sd, "_gdi", return_value=api):
+                self.assertIsNone(sd._capture_topbar((0.25, 0.5, 0.5)))
+            api[0].GetDC.assert_not_called()
+
+    def test_deselects_bitmap_before_getdibits(self):
+        from unittest.mock import patch
+        api = self.fake_api()
+        with patch.object(sd, "_gdi", return_value=api):
+            image = sd._capture_topbar((0.25, 0.5, 0.5))
+        self.assertEqual((image.width, image.height), (250, 28))
+        calls = [call[0] for call in api[1].mock_calls]
+        selections = [i for i, method in enumerate(calls) if method == "SelectObject"]
+        self.assertLess(selections[1], calls.index("GetDIBits"))
+
+
 if __name__ == "__main__":
     unittest.main()

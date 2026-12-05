@@ -5,9 +5,8 @@
 Меняешь правило — поднимай RULES_VERSION, чтобы A/B сравнивал честно.
 """
 
-RULES_VERSION = "r4"  # r2: R-CSTOTAL для неразобранных реплеев; r3: подписи «медиана профи / лучшая четверть профи»,
+RULES_VERSION = "r5"  # r2: R-CSTOTAL для неразобранных реплеев; r3: подписи «медиана профи / лучшая четверть профи»,
                       # ступенчатая цель по крипам (cs_goal); r4: R-GOLDSRC, R-CARRY, R-DISASSEMBLE (05.12)
-KILL_GOLD_WARN = 0.35  # доля золота от убийств, выше которой керри скорее дрался, чем фармил
 
 # Внутренние имена героев OpenDota (npc_dota_hero_<имя>) — они не меняются при переименованиях.
 EVASION_HEROES = {"phantom_assassin", "windrunner", "brewmaster"}
@@ -107,7 +106,7 @@ def flags(m, hcfg, bench, baseline_gpm, hname, iname):
     mine = set(m.get("items") or []) | set((m.get("buys") or {}).keys())
     enemies = m.get("en_names") or []
     enemy_items = set(i for its in (m.get("eni") or {}).values() for i in its)
-    dur_min = m["dur"] / 60
+    dur_min = (m.get("dur") or 0) / 60
 
     if not m.get("parsed"):
         add("R-NODATA", INFO, "Реплей не разобран: нет крипов по минутам и таймингов предметов.")
@@ -150,15 +149,15 @@ def flags(m, hcfg, bench, baseline_gpm, hname, iname):
                 add(rid, GOOD, "%s на %s-й минуте — быстрее профи (%s)." % (iname(key), fmt(t), fmt(med)),
                     item=key, minute=t, pro_median=med)
 
-    d = m["d"]
+    d = m.get("d")
     dw = ((bench or {}).get("deaths") or {})
-    if d >= 7:
+    if d is not None and d >= 7:
         tail = " У профи на этом герое: %s в победах, %s в поражениях." % (fmt(dw["win"]), fmt(dw["loss"])) if dw else ""
         add("R-DEATHS", BAD, "%d %s.%s" % (d, deaths_word(d), tail), deaths=d, **({"pro_win": dw["win"], "pro_loss": dw["loss"]} if dw else {}))
-    elif d <= 3 and dur_min >= 20:
+    elif d is not None and d <= 3 and dur_min >= 20:
         add("R-DEATHS", GOOD, "Всего %d %s — так и выигрываются игры." % (d, deaths_word(d)), deaths=d)
 
-    if baseline_gpm:
+    if baseline_gpm and m.get("gpm") is not None:
         diff = (m["gpm"] - baseline_gpm) / baseline_gpm
         if diff >= 0.10:
             add("R-GPM", GOOD, "GPM %d — на %d %% выше твоей нормы (%d)." % (m["gpm"], round(diff * 100), baseline_gpm),
@@ -180,7 +179,7 @@ def flags(m, hcfg, bench, baseline_gpm, hname, iname):
             add("R-INVIS", WARN, "У врага невидимость (%s), а Dust или Gem не покупал." % who, threat=who)
 
     dis = [hname(h) for h in enemies if h in DISABLERS]
-    if len(dis) >= 3 and "black_king_bar" not in mine and d >= 6:
+    if len(dis) >= 3 and "black_king_bar" not in mine and d is not None and d >= 6:
         add("R-CONTROL", WARN, "У врага %d героев с сильным контролем (%s), BKB не было, смертей %d."
             % (len(dis), ", ".join(dis), d), disablers=len(dis), deaths=d)
 
@@ -192,29 +191,26 @@ def flags(m, hcfg, bench, baseline_gpm, hname, iname):
             kill_gpm, farm_gpm = round(gs["kill"] / dur_min), round(gs["farm"] / dur_min)
             text = "Золото: %d %% от убийств героев (%d GPM), фарм крипов и леса — %d GPM." % (
                 round(share * 100), kill_gpm, farm_gpm)
-            if share >= KILL_GOLD_WARN:
-                text += " Больше дрался, чем фармил: между драками иди в лес и на линии."
-            add("R-GOLDSRC", WARN if share >= KILL_GOLD_WARN else INFO, text,
+            add("R-GOLDSRC", INFO, text,
                 kill_gpm=kill_gpm, farm_gpm=farm_gpm, kill_share=round(share * 100))
 
     ec = m.get("ec")
     if ec and ec.get("lh") is not None and m.get("lh") is not None and ec.get("nw") and m.get("nw"):
         name = hname(ec.get("key") or ec["hero"])
-        behind = m["nw"] < ec["nw"]
-        text = "Вражеский керри %s: %d крипов, нетворс %s — у тебя %d крипов, %s." % (
+        text = "Лидер врагов по нетворсу, %s: %d крипов, нетворс %s — у тебя %d крипов, %s." % (
             name, ec["lh"], kfmt(ec["nw"]), m["lh"], kfmt(m["nw"]))
         a, b = lh_at(m, 10), lh_at(ec, 10)
         if a is not None and b is not None:
             text += " К 10-й минуте: %d против %d." % (a, b)
-        add("R-CARRY", WARN if behind else GOOD, text, enemy=ec["hero"], enemy_lh=ec["lh"], enemy_nw=ec["nw"],
+        add("R-CARRY", INFO, text, enemy=ec["hero"], enemy_lh=ec["lh"], enemy_nw=ec["nw"],
             lh=m["lh"], nw=m["nw"])
 
     for x in m.get("dis") or []:
         if x.get("to"):
-            text = "%s (куплен на %d-й) разобран в %s — собран на %d-й минуте." % (
+            text = "%s (куплен на %d-й): его компонент мог войти в %s на %d-й минуте." % (
                 iname(x["from"]), round(x["bought"]), iname(x["to"]), round(x["min"]))
         else:
-            text = "%s (куплен на %d-й) к концу игры продан или разобран." % (iname(x["from"]), round(x["bought"]))
+            text = "%s (куплен на %d-й) отсутствует в итоговом инвентаре." % (iname(x["from"]), round(x["bought"]))
         add("R-DISASSEMBLE", INFO, text, item=x["from"], into=x.get("to"), minute=x.get("min"))
 
     heal = [h for h in enemies if h in HEALERS]
