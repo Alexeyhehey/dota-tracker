@@ -8,6 +8,7 @@ import json
 import os
 import statistics
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -32,10 +33,17 @@ def load(path, default):
 
 
 def save(path, data):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
-    os.replace(tmp, path)
+    directory = os.path.dirname(os.path.abspath(path))
+    with tempfile.NamedTemporaryFile(dir=directory, suffix=".tmp", mode="w", encoding="utf-8", delete=False) as file:
+        tmp = file.name
+        try:
+            json.dump(data, file, ensure_ascii=False, separators=(",", ":"))
+            file.close()
+            os.replace(tmp, path)
+        finally:
+            file.close()
+            if os.path.exists(tmp):
+                os.unlink(tmp)
 
 
 def constants():

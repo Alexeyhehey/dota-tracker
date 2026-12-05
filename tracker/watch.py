@@ -2,35 +2,19 @@
 Запускается планировщиком каждые 10 минут через pythonw, без окон. Лог: .cache/watch.log"""
 import json
 import os
-import subprocess
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import od  # noqa: E402
+import publish  # noqa: E402
+from collect import save  # noqa: E402
 
 ROOT = od.ROOT
 CONFIG = os.path.join(ROOT, "config.json")
 STATE = os.path.join(ROOT, ".cache", "watch.json")
 LOG = os.path.join(ROOT, ".cache", "watch.log")
 POLL_TIMEOUT_MIN = 45
-NO_WINDOW = 0x08000000 if os.name == "nt" else 0
-
-
-def run(cmd, timeout):
-    return subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", creationflags=NO_WINDOW, timeout=timeout)
-
-
-def git(*args):
-    return run(["git"] + list(args), 120)
-
-
-def checked(result, name):
-    if result.returncode:
-        out = ((result.stdout or "") + (result.stderr or "")).strip()
-        raise RuntimeError("%s: %s" % (name, out[-500:] or "код %d" % result.returncode))
-    return result
 
 
 def load_state():
@@ -45,10 +29,7 @@ def load_state():
 
 def save_state(state):
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
-    tmp = STATE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(state, f, ensure_ascii=False, separators=(",", ":"))
-    os.replace(tmp, STATE)
+    save(STATE, state)
 
 
 def discover(cfg, state, first_run):
@@ -107,30 +88,19 @@ def find_ready(state, now):
 
 def process_ready(ids):
     ids_arg = ",".join(str(mid) for mid in ids)
-    actions = []
-    checked(git("pull", "--rebase", "--autostash"), "git pull")
-    checked(run([sys.executable, "tracker/collect.py", "--refetch", ids_arg], 600), "collect")
-    actions.append("collect " + ids_arg)
-    if os.environ.get("GROQ_API_KEY") or os.environ.get("GEMINI_API_KEY"):
-        checked(run([sys.executable, "tracker/ai.py", "--limit", "3"], 600), "ai")
-        actions.append("ai")
-    checked(git("add", "docs/data"), "git add")
-    diff = git("diff", "--cached", "--quiet", "--", "docs/data")
-    if diff.returncode not in (0, 1):
-        checked(diff, "git diff")
-    if diff.returncode == 1:
-        checked(git("commit", "--only", "-m", "watch: катка " + ids_arg, "--", "docs/data"), "git commit")
-        actions.append("commit " + ids_arg)
-    else:
-        actions.append("изменений нет")
-    # При прошлом неудачном push рабочие файлы уже могут совпадать с локальным коммитом.
-    push = git("push")
-    if push.returncode:
-        checked(git("pull", "--rebase", "--autostash"), "git pull после push")
-        push = git("push")
-    checked(push, "git push")
-    actions.append("push")
-    return actions
+    def generate(checkout):
+        env = {**os.environ, "PYTHONIOENCODING": "utf-8", "DOTA_OD_CACHE": od.CACHE}
+        publish.checked(publish.run(checkout, [sys.executable, "tracker/collect.py", "--refetch", ids_arg], 600,
+                                    env=env), "collect")
+        actions = ["collect " + ids_arg]
+        if os.environ.get("GROQ_API_KEY") or os.environ.get("GEMINI_API_KEY"):
+            publish.checked(publish.run(checkout, [sys.executable, "tracker/ai.py", "--limit", "3"], 600,
+                                        env=env), "ai")
+            actions.append("ai")
+        return actions
+
+    actions = publish.publish(ROOT, ["docs/data"], "watch: катка " + ids_arg, generate)
+    return actions + ["данные опубликованы"]
 
 
 def write_log(new_count, waiting, actions, errors, had_ready):
@@ -152,7 +122,7 @@ def write_log(new_count, waiting, actions, errors, had_ready):
             f.write(tail)
 
 
-def main():
+def poll():
     with open(CONFIG, encoding="utf-8") as f:
         cfg = json.load(f)
     state, first_run = load_state()
@@ -172,6 +142,16 @@ def main():
         except Exception as e:  # noqa: BLE001
             errors.append("обработка %s: %s" % (",".join(map(str, ready)), e))
     write_log(len(new), len(state["pending"]), actions, errors, bool(ready))
+
+
+def main():
+    try:
+        with publish.update_lock(ROOT):
+            poll()
+    except publish.Busy:
+        return
+    except Exception as exc:  # задача запускается без консоли
+        write_log(0, 0, [], [exc], False)
 
 
 if __name__ == "__main__":

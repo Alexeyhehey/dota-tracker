@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from pathlib import Path
+
 from tracker import watch
 
 NOW = 1_800_000_000
@@ -19,6 +21,7 @@ class WatchTest(unittest.TestCase):
             "CONFIG": os.path.join(self.tmp.name, "config.json"),
             "STATE": os.path.join(self.tmp.name, ".cache", "watch.json"),
             "LOG": os.path.join(self.tmp.name, ".cache", "watch.log"),
+            "ROOT": self.tmp.name,
         }
         for name, path in paths.items():
             patcher = patch.object(watch, name, path)
@@ -46,18 +49,23 @@ class WatchTest(unittest.TestCase):
                 return detail or {}
             raise AssertionError(path)
 
-        def fake_run(cmd, **kwargs):
+        def fake_run(checkout, cmd, *args, **kwargs):
             self.commands.append((cmd, kwargs))
-            code = int(changes) if cmd[:3] == ["git", "diff", "--cached"] else 0
-            if cmd[:2] == ["git", "push"]:
-                code = push_code
-            return subprocess.CompletedProcess(cmd, code, stdout="", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        def fake_publish(root, paths, message, generate):
+            actions = generate(Path(self.tmp.name))
+            if changes:
+                self.commands.append((["publish", message, *paths], {}))
+            if push_code:
+                raise RuntimeError("git push")
+            return actions
 
         get = Mock(side_effect=fake_get)
         post = Mock(side_effect=request_error)
         run = Mock(side_effect=fake_run)
         with patch.object(watch.od, "get", get), patch.object(watch.od, "post", post), \
-                patch.object(watch.subprocess, "run", run):
+                patch.object(watch.publish, "run", run), patch.object(watch.publish, "publish", side_effect=fake_publish):
             watch.main()
         return get, post, run
 
@@ -99,8 +107,7 @@ class WatchTest(unittest.TestCase):
                        state={"last": 101, "pending": {"101": NOW}})
         self.assertEqual(self.state()["pending"], {"101": NOW})
         self.run_watch([], detail={"version": 1})
-        self.assertTrue(any(cmd[:2] == ["git", "push"] for cmd, _ in self.commands))
-        self.assertFalse(any(cmd[:2] == ["git", "commit"] for cmd, _ in self.commands))
+        self.assert_collect(101)
         self.assertEqual(self.state()["pending"], {})
 
     def test_other_hero_is_not_requested(self):
@@ -117,7 +124,7 @@ class WatchTest(unittest.TestCase):
             state={"last": 101, "pending": {"101": NOW - 60}},
         )
         self.assert_collect(101)
-        self.assertTrue(any(cmd == ["git", "commit", "--only", "-m", "watch: катка 101", "--", "docs/data"] for cmd, _ in self.commands))
+        self.assertTrue(any(cmd == ["publish", "watch: катка 101", "docs/data"] for cmd, _ in self.commands))
         self.assertEqual({}, self.state()["pending"])
 
     def test_no_git_changes_means_no_commit(self):
@@ -126,7 +133,7 @@ class WatchTest(unittest.TestCase):
             state={"last": 101, "pending": {"101": NOW - 60}},
         )
         self.assert_collect(101)
-        self.assertFalse(any(cmd[:2] == ["git", "commit"] for cmd, _ in self.commands))
+        self.assertFalse(any(cmd[0] == "publish" for cmd, _ in self.commands))
         self.assertEqual({}, self.state()["pending"])
 
     def test_timeout_after_45_minutes(self):

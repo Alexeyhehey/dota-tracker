@@ -98,9 +98,15 @@ if __name__ == "__main__":
         match(sys.argv[2])
     elif cmd == "refresh":
         sys.path.insert(0, os.path.join(ROOT, "tracker"))
-        import collect
-        collect.main()
         import ai
-        sys.argv = ["ai.py", "--limit", "5"]
-        ai.main()
-        brief()
+        import collect
+        import publish
+
+        try:
+            with publish.update_lock(ROOT):
+                collect.main()
+                sys.argv = ["ai.py", "--limit", "5"]
+                ai.main()
+                brief()
+        except publish.Busy as exc:
+            raise SystemExit(str(exc)) from None
