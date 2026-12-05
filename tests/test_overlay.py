@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+import unittest.mock
 
 from tracker import collect, draft, overlay
 
@@ -389,6 +390,28 @@ class ScreenDraftPanelTest(unittest.TestCase):
         m.handle(state(0, game_state=overlay.HERO_SELECTION, match="21"))  # новый матч — снова можно
         self.assertEqual(self.screen.started[-1][0], "21")
 
+    def test_capture_reopens_on_new_draft_with_same_or_empty_matchid(self):
+        for mid in ("0", ""):
+            self.screen = FakeScreenDraft(dire=["sven"])
+            m = self.model()
+            m.handle(state(0, game_state=overlay.HERO_SELECTION, match=mid))
+            m.handle(state(2, game_state=overlay.IN_GAME, match=mid))
+            m.handle(state(30, game_state=overlay.POST_GAME, match=mid))
+            self.assertEqual(self.screen.finished, 1)
+            before = len(self.screen.started)
+            m.handle(state(0, game_state=overlay.HERO_SELECTION, match=mid))  # следующая игра с тем же id
+            self.assertEqual(len(self.screen.started), before + 1, mid)
+            self.assertEqual(self.screen.resets[-1] or "", mid)
+
+    def test_failed_packet_does_not_mute_identical_next_one(self):
+        m = self.model()
+        st = state(0, game_state=overlay.HERO_SELECTION, match="30")
+        with unittest.mock.patch.object(m.coach, "handle", side_effect=RuntimeError("кривой пакет")):
+            m.handle(st)
+        self.assertIsNone(m.state)
+        m.handle(st)
+        self.assertIs(m.state, st)
+
 
 class SelfUpdateTest(unittest.TestCase):
     def test_restart_only_when_changed_and_hidden(self):
@@ -461,10 +484,6 @@ class MmrTest(unittest.TestCase):
         self.assertEqual(collect.lobby_mmr([{"rank_tier": 44}] * 4), 2848)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class AlertTest(unittest.TestCase):
     CARRY = {"lane_role": 1}
 
@@ -527,3 +546,7 @@ class DraftExtrasTest(unittest.TestCase):
         d = m.frame()["draft"]
         self.assertIsNone(d["pick"])
         self.assertTrue(d["threat"] is None or d["threat"].startswith("Главная угроза — "))
+
+
+if __name__ == "__main__":
+    unittest.main()

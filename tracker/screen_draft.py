@@ -45,6 +45,8 @@ CONFIRM = 2             # столько снимков подряд с 5 вра
 REGION_MARGIN = 0.01    # запас вокруг слотов при съёмке части полосы, доля ширины
 MAX_PORTRAIT_BYTES = 512 * 1024
 RETRY_SEC = 600
+MISSING_CHECK_SEC = 60  # как часто заново смотреть недостающие портреты (сами докачки — не чаще RETRY_SEC)
+SAVE_FEATURES_SEC = 30  # кэш признаков на диск — не чаще (пока идёт докачка) или сразу, как очередь опустела
 FEATURES_FILE = "features.json"  # признаки эталонов рядом с портретами, чтобы не декодировать PNG при каждом запуске
 FEATURES_VERSION = "1"  # дополняется размером образца и кадрированием ниже: сменились — кэш признаков пересчитается
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
@@ -457,6 +459,9 @@ class PortraitStore:
         self.version = 0          # растёт после каждой докачки: признаки эталонов пересчитываются только тогда
         self._features = None     # (версия, {key: признаки})
         self._feature_cache = None
+        self._missing_at = None   # когда последний раз собирали признаки при недостающих портретах
+        self._unsaved = False     # кэш признаков изменился, но ещё не записан
+        self._saved_at = None
 
     def file_for(self, key):
         return os.path.join(self.cache_dir, key + ".png")
@@ -542,19 +547,23 @@ class PortraitStore:
     def features(self):
         """{key: признаки эталона} для recognize(). Декодировать PNG на чистом Python дорого (~80 мс на портрет),
         поэтому признаки хранятся на диске (FEATURES_FILE, по размеру и mtime файла) и в памяти до следующей
-        докачки. Отсутствующие портреты ставятся в фоновую очередь."""
-        if self._features is not None and self._features[0] == self.version:
+        докачки. Отсутствующие портреты ставятся в фоновую очередь — и снова (не чаще RETRY_SEC на портрет), если докачка не удалась
+        (иначе после неудачи без сети портрет не появился бы до перезапуска оверлея)."""
+        cached = self._features is not None and self._features[0] == self.version
+        if cached and (self._missing_at is None or self.clock() - self._missing_at < MISSING_CHECK_SEC):
+            self._flush_feature_cache()
             return self._features[1]
         version = self.version
         if self._feature_cache is None:
             self._feature_cache = self._load_feature_cache()
-        cache, out, dirty = self._feature_cache, {}, False
+        cache, out, missing = self._feature_cache, {}, False
         for key in self.paths:
             path = self.file_for(key)
             try:
                 st = os.stat(path)
             except OSError:
                 self._schedule(key)
+                missing = True
                 continue
             stamp = [st.st_size, int(st.st_mtime)]
             row = cache.get(key)
@@ -570,14 +579,25 @@ class PortraitStore:
                 except OSError:
                     pass
                 self.failed[key] = self.clock()
+                missing = True
                 continue
             cache[key] = [stamp, [round(v, 5) for v in feats]]
             out[key] = tuple(cache[key][1])
-            dirty = True
-        if dirty:
-            self._save_feature_cache(cache)
+            self._unsaved = True
+        self._missing_at = self.clock() if missing else None
+        self._flush_feature_cache()
         self._features = (version, out)
         return out
+
+    def _flush_feature_cache(self):
+        """Пока докачиваются портреты, весь кэш (~0,5–1 МБ JSON) пишется не чаще раза в SAVE_FEATURES_SEC."""
+        if not self._unsaved:
+            return
+        now = self.clock()
+        if self.pending and self._saved_at is not None and now - self._saved_at < SAVE_FEATURES_SEC:
+            return
+        self._save_feature_cache(self._feature_cache)
+        self._unsaved, self._saved_at = False, now
 
     def _load_feature_cache(self):
         try:
@@ -776,6 +796,7 @@ class ScreenDraft:
         self.lock = threading.Lock()
         self.thread = None
         self.stop_event = None
+        self._retiring = None      # поток, которому сказали stop(), но он ещё доделывает снимок
 
     def _new_match(self, match_id):
         self.match_id = str(match_id or "")
@@ -804,6 +825,9 @@ class ScreenDraft:
             if not self.threaded:
                 self.running = True
             elif not (self.thread and self.thread.is_alive()):
+                if self._retiring is not None and self._retiring.is_alive():
+                    return  # старый поток ещё в step(): второй не заводим, следующий пакет GSI попробует снова
+                self._retiring = None
                 self.stop_event = threading.Event()
                 self.thread = threading.Thread(target=self._run, args=(self.stop_event,), name="screen-draft",
                                                daemon=True)
@@ -815,6 +839,8 @@ class ScreenDraft:
         """Остановить съёмку (поток сам выйдет после текущего снимка; не ждём его — вызов из потока GSI)."""
         with self.lock:
             event = self.stop_event
+            if self.thread is not None:
+                self._retiring = self.thread
             self.thread, self.stop_event, self.running = None, None, False
         if event:
             event.set()
@@ -898,17 +924,6 @@ class ScreenDraft:
         with self.lock:
             if self.stop_event is stop_event:
                 self.thread, self.stop_event = None, None
-
-
-def _idle_priority():
-    """Поток распознавания — с приоритетом «простой»: Дота всегда получает процессор первой."""
-    if os.name == "nt":
-        try:
-            k32 = ctypes.windll.kernel32
-            k32.GetCurrentThread.restype = ctypes.c_void_p
-            k32.SetThreadPriority(ctypes.c_void_p(k32.GetCurrentThread()), -15)  # THREAD_PRIORITY_IDLE
-        except (AttributeError, OSError):
-            pass
 
 
 def main(argv=None):

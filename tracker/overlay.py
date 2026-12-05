@@ -12,8 +12,8 @@ Integration (Valve сама шлёт JSON на 127.0.0.1), файлов трек
 
 Производительность (06.12, главное — не мешать FPS Доты). Окно поверх borderless-игры композитит DWM, поэтому
 всё, что заставляет DWM пересобирать картинку, делаем как можно реже:
-- topmost ставим один раз при показе; раз в TOPMOST_CHECK_SEC только читаем флаг WS_EX_TOPMOST и восстанавливаем
-  его, лишь если он пропал (раньше -topmost + lift() каждые 2 с дёргали z-order);
+- topmost ставим один раз при показе; раз в TOPMOST_CHECK_SEC только читаем флаг WS_EX_TOPMOST и порядок окон и
+  поднимаем оверлей, лишь если флаг пропал или окно Доты оказалось выше (раньше -topmost + lift() каждые 2 с);
 - окно непрозрачное (alpha 1.0), углы — цвет-ключом; плавного появления нет: каждый шаг alpha перекомпоновывает
   layered-окно. Полупрозрачность можно включить в config.json (overlay.alpha), но меняется она только при запуске;
 - кадр перерисовывается, только когда он изменился; часы, таймер предмета, крипы и текст плашки меняются
@@ -59,7 +59,7 @@ TIP_SEC = 45          # смена совета
 POST_GAME_SEC = 30    # после конца игры окно ещё висит столько секунд
 
 RENDER_MS = 250       # цикл опроса модели; окно перерисовывается только при изменении кадра
-TOPMOST_CHECK_SEC = 5  # как часто читать флаг topmost (восстанавливаем, только если пропал)
+TOPMOST_CHECK_SEC = 5  # как часто проверять topmost (поднимаем, только если флаг пропал или Дота выше)
 CAPTURE_UNTIL_SEC = 60  # экран для пиков врагов снимаем до 1:00 игрового времени, дальше — никогда в этом матче
 RELOAD_CHECK_SEC = 60  # как часто смотреть, не обновился ли код оверлея
 LOG_PATH = os.path.join(ROOT, ".cache", "overlay.log")
@@ -240,6 +240,7 @@ class OverlayModel:
         self._key = None          # relevant_key последнего обработанного пакета
         self._frame_cache = (None, None)
         self._capture_closed = None  # матч, для которого окно съёмки экрана уже закрыто
+        self._game_state = None      # последнее непустое map.game_state
         self._nocache = 0
 
     def _toast(self, text):
@@ -258,18 +259,17 @@ class OverlayModel:
             if key == self._key:
                 self.seen_at = self.clock()
                 return
-            self._key = key
             self.version += 1
-            match_id = str((state.get("map") or {}).get("matchid") or "")
-            if match_id and match_id != self.match_id:
-                self.match_id = match_id
-                self.core_done_at = None
-                self.post_game_at = None
-                self.toasts = []
-                self.sample_match = None
-                self.sample_has_draft = False
-                if self.screen_draft is not None:
-                    self.screen_draft.reset(match_id)
+            map_data = state.get("map") or {}
+            match_id = str(map_data.get("matchid") or "")
+            game_state = map_data.get("game_state")
+            # Новая игра: сменился matchid или снова начался выбор героев (лобби/боты шлют один и тот же или пустой
+            # matchid — без этого съёмка экрана, закрытая в прошлой игре, не включилась бы).
+            redraft = (game_state == HERO_SELECTION and self._game_state not in (None, HERO_SELECTION))
+            if (match_id and match_id != self.match_id) or redraft:
+                self._new_match(match_id or self.match_id)
+            if game_state:
+                self._game_state = game_state
             self._update_screen_draft(state, match_id)
             self._save_draft_sample(state, match_id)
             self.coach.handle(state)
@@ -278,6 +278,18 @@ class OverlayModel:
             if (state.get("map") or {}).get("game_state") == POST_GAME and self.post_game_at is None:
                 self.post_game_at = self.clock()
             self._track_core(state)
+            self._key = key  # только после успешной обработки: упавший пакет не заглушит такой же следующий
+
+    def _new_match(self, match_id):
+        self.match_id = match_id
+        self.core_done_at = None
+        self.post_game_at = None
+        self.toasts = []
+        self.sample_match = None
+        self.sample_has_draft = False
+        self._capture_closed = None
+        if self.screen_draft is not None:
+            self.screen_draft.reset(match_id)
 
     def _track_core(self, state):
         """Минута сборки ключевого предмета (раньше считалось в frame(), теперь — один раз на пакет)."""
@@ -758,6 +770,28 @@ def win_is_topmost(hwnd):
     return bool(ctypes.windll.user32.GetWindowLongW(hwnd, -20) & 0x00000008)  # GWL_EXSTYLE, WS_EX_TOPMOST
 
 
+def win_dota_above(hwnd, limit=512):
+    """Windows: окно Доты выше оверлея в z-order (borderless-игра может встать над ним внутри слоя topmost, флаг
+    WS_EX_TOPMOST при этом остаётся). Только чтение порядка окон (GetWindow), DWM не трогает."""
+    import ctypes
+    user32 = ctypes.windll.user32
+    user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+    user32.FindWindowW.restype = ctypes.c_void_p
+    user32.GetWindow.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+    user32.GetWindow.restype = ctypes.c_void_p
+    dota = user32.FindWindowW(None, "Dota 2")
+    if not dota:
+        return False
+    current = hwnd
+    for _ in range(limit):
+        current = user32.GetWindow(current, 3)  # GW_HWNDPREV — окно выше
+        if not current:
+            return False
+        if current == dota:
+            return True
+    return False
+
+
 def win_set_topmost(hwnd):
     """Windows: поставить окно в слой topmost без активации, перемещения и изменения размера."""
     import ctypes
@@ -1176,7 +1210,7 @@ class OverlayWindow:
             self.root.withdraw()
 
     def _ensure_topmost(self, force=False):
-        """topmost — при показе; дальше только если флаг правда пропал (чтение стиля, без SetWindowPos)."""
+        """topmost — при показе; дальше только если флаг пропал или Дота встала выше (чтение, без SetWindowPos)."""
         self.next_topmost_check = time.monotonic() + TOPMOST_CHECK_SEC
         if os.name != "nt":
             if force:
@@ -1185,7 +1219,7 @@ class OverlayWindow:
         try:
             if self._hwnd is None:
                 self._hwnd = wrapper_hwnd(self.root)
-            if force or not win_is_topmost(self._hwnd):
+            if force or not win_is_topmost(self._hwnd) or win_dota_above(self._hwnd):
                 win_set_topmost(self._hwnd)
                 if not force:
                     self.stats["topmost_fix"] += 1
