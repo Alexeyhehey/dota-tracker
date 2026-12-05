@@ -200,9 +200,10 @@ def analyze_match(match, exp, facts, prompts, published, pending, *, force=False
     arms = exp["arms"]
     result = {}
     for name in arms:
-        last = pending.get(name) or published.get(name) or {}
-        if last.get("input") == version:
-            result[name] = last
+        for candidate in (pending.get(name), published.get(name)):
+            if candidate and candidate.get("input") == version:
+                result[name] = candidate
+                break
     attempted = False
     for name, arm in arms.items():
         previous = result.get(name, {})
