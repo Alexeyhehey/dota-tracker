@@ -56,7 +56,7 @@ BG, BORDER, HAIRLINE, TRACK = "#0f1318", "#2a323d", "#232a33", "#222a34"
 GOLD, DIM, KEY_COLOR = "#e0b75a", "#9aa5b3", "#010203"
 PANEL_WIDTH = 320     # px при масштабе шрифта 12 (значение по умолчанию)
 HERO_RU = {67: "Spectre", 8: "Juggernaut", 104: "Legion Commander", 44: "Phantom Assassin"}
-ICON_H = {"header": 20, "item": 20, "enemy": 30}  # высота иконок в px при масштабе 12
+ICON_H = {"header": 24, "item": 22, "enemy": 26}  # высота иконок в px при масштабе 12
 HERO_KEY_RE = re.compile(r"[a-z][a-z0-9_]*")
 
 
