@@ -246,7 +246,7 @@ class DraftPanelTest(unittest.TestCase):
         self.m.handle(st)
         f = self.m.frame()
         self.assertEqual(f["header"]["clock"], "выбор героев")
-        self.assertEqual(f["draft"], {"known": False, "tips": [], "enemies": []})
+        self.assertEqual(f["draft"], {"known": False, "source": "screen", "tips": [], "enemies": []})
         self.assertEqual(f["note"]["text"], "Не умирай")
         self.assertIn((overlay.NO_DRAFT_TEXT, overlay.MUTED), f["lines"])
 
@@ -305,6 +305,67 @@ class DraftPanelTest(unittest.TestCase):
         self.assertLessEqual(os.path.getsize(self.sample), overlay.SAMPLE_MAX)
         with open(self.sample, encoding="utf-8") as fh:
             self.assertTrue(json.load(fh)["truncated"])
+
+
+class FakeScreenDraft:
+    def __init__(self, radiant=None, dire=None):
+        self.data = {"radiant": radiant or [], "dire": dire or [], "confident": bool(radiant or dire)}
+        self.started = []
+        self.stopped = 0
+        self.resets = []
+
+    def start(self, match_id=None, own_team=None):
+        self.started.append((match_id, own_team))
+
+    def stop(self):
+        self.stopped += 1
+
+    def reset(self, match_id=None):
+        self.resets.append(match_id)
+
+    def picks(self):
+        return self.data
+
+
+class ScreenDraftPanelTest(unittest.TestCase):
+    def setUp(self):
+        self.clock = Clock()
+        self.screen = FakeScreenDraft(dire=["sven", "lion", "riki"])
+
+    def model(self):
+        return overlay.OverlayModel(config=CONFIG, bench=BENCH, levels={}, item_ru={}, last_goals={},
+                                    clock=self.clock, const=CONST, draft_data=DRAFT_DATA, sample_path=None,
+                                    screen_draft=self.screen)
+
+    def test_gsi_draft_has_priority_over_screen(self):
+        self.screen.data["dire"] = ["axe"]
+        m = self.model()
+        m.handle(draft_state(overlay.HERO_SELECTION, ["sven", "lion"]))
+        d = m.frame()["draft"]
+        self.assertEqual(d["source"], "gsi")
+        self.assertEqual([e["icon"] for e in d["enemies"]], ["heroes/sven", "heroes/lion"])
+
+    def test_three_screen_enemies_already_produce_three_tips(self):
+        m = self.model()
+        st = state(0, game_state=overlay.HERO_SELECTION)
+        st["player"]["team_name"] = "radiant"
+        m.handle(st)
+        d = m.frame()["draft"]
+        self.assertEqual(d["source"], "screen")
+        self.assertEqual([e["name"] for e in d["enemies"]], ["Sven", "Lion", "Riki"])
+        self.assertEqual(len(d["tips"]), 3)
+
+    def test_capture_lifecycle_and_early_game_panel(self):
+        m = self.model()
+        st = state(1, game_state=overlay.IN_GAME, match="10")
+        st["player"]["team_name"] = "radiant"
+        m.handle(st)
+        self.assertEqual(self.screen.resets, ["10"])
+        self.assertEqual(self.screen.started, [("10", "radiant")])
+        self.assertEqual(m.frame()["draft"]["source"], "screen")
+        m.handle(state(2, game_state=overlay.IN_GAME, match="10"))
+        self.assertEqual(self.screen.stopped, 1)
+        self.assertIsNone(m.frame()["draft"])
 
 
 class SelfUpdateTest(unittest.TestCase):

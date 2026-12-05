@@ -2,7 +2,8 @@
 
 Безопасность (VAC): оверлей — отдельное окно Windows поверх игры. Он НЕ читает память Dota, НЕ встраивается в её
 процесс, НЕ меняет файлы игры и НЕ нажимает клавиши. Данные приходят только из официального Game State
-Integration (Valve сама шлёт JSON на 127.0.0.1) и из файлов трекера. Окно прозрачно для мыши и не забирает фокус.
+Integration (Valve сама шлёт JSON на 127.0.0.1), файлов трекера и снимка верхней панели экрана. Окно прозрачно
+для мыши и не забирает фокус.
 Чтобы окно было видно поверх игры, Dota должна идти в режиме «Окно без рамки» (borderless).
 
 Окно рисуется на tkinter Canvas: скруглённая панель, крупная метрика крипов с полоской до контрольной минуты, строка
@@ -47,7 +48,7 @@ RENDER_MS = 100       # цикл опроса модели; окно перер�
 FADE_MS = 200         # плавное появление и исчезновение
 FADE_STEP_MS = 16
 RELOAD_CHECK_SEC = 60  # как часто смотреть, не обновился ли код оверлея
-WATCHED_FILES = ("overlay.py", "coach.py", "rules.py", "draft.py", "icons.py")
+WATCHED_FILES = ("overlay.py", "coach.py", "rules.py", "draft.py", "icons.py", "screen_draft.py")
 
 GOOD, BAD, WARN, TEXT, MUTED = "good", "bad", "warn", "text", "muted"
 COLORS = {GOOD: "#6fdc8c", BAD: "#ff6b6b", WARN: "#ffca5c", TEXT: "#eef1f5", MUTED: "#b4bcc8"}
@@ -148,14 +149,30 @@ def enemy_picks(state, heroes, own_key=None):
     return _team_picks(teams.get("team3" if own == "team2" else "team2"), heroes)
 
 
+def screen_enemy_picks(state, screen_draft):
+    """Противоположная player.team_name сторона из снимка; неизвестная команда или ошибка захвата — []."""
+    if screen_draft is None:
+        return []
+    own = str((state.get("player") or {}).get("team_name") or "").casefold()
+    enemy = {"radiant": "dire", "dire": "radiant"}.get(own)
+    if enemy is None:
+        return []
+    try:
+        picks = screen_draft.picks()
+        return list((picks or {}).get(enemy) or [])[:5]
+    except Exception:  # noqa: BLE001 — экранный fallback не должен ломать GSI-оверлей
+        return []
+
+
 class OverlayModel:
     """Чистая логика оверлея: принимает состояние GSI, отдаёт кадр — список строк (текст, цвет). Без окна, тестируется."""
 
     def __init__(self, config=None, bench=None, levels=None, item_ru=None, last_goals=None, clock=time.monotonic,
-                 const=None, draft_data=None, sample_path=SAMPLE_PATH):
+                 const=None, draft_data=None, sample_path=SAMPLE_PATH, screen_draft=None):
         self.clock = clock
         self.heroes = Heroes(load_const() if const is None else const)
         self.draft_data = draft_data
+        self.screen_draft = screen_draft
         self.sample_path = sample_path
         self.sample_match = None
         self.sample_has_draft = False
@@ -186,12 +203,32 @@ class OverlayModel:
                 self.toasts = []
                 self.sample_match = None
                 self.sample_has_draft = False
+                if self.screen_draft is not None:
+                    self.screen_draft.reset(match_id)
+            self._update_screen_draft(state, match_id)
             self._save_draft_sample(state, match_id)
             self.coach.handle(state)
             self.state = state
             self.seen_at = self.clock()
             if (state.get("map") or {}).get("game_state") == POST_GAME and self.post_game_at is None:
                 self.post_game_at = self.clock()
+
+    def _update_screen_draft(self, state, match_id):
+        if self.screen_draft is None:
+            return
+        map_data = state.get("map") or {}
+        game_state = map_data.get("game_state")
+        try:
+            clock_time = float(map_data.get("clock_time") or 0)
+        except (TypeError, ValueError):
+            clock_time = 0
+        active = (game_state in (HERO_SELECTION, STRATEGY_TIME, PRE_GAME)
+                  or (game_state == IN_GAME and clock_time < 120))
+        if active:
+            team = (state.get("player") or {}).get("team_name")
+            self.screen_draft.start(match_id=match_id, own_team=team)
+        else:
+            self.screen_draft.stop()
 
     def _save_draft_sample(self, state, match_id):
         """Первый пакет выбора героев / стратегии каждого матча — как есть в .cache/gsi_draft_sample.json (перезапись,
@@ -322,9 +359,15 @@ class OverlayModel:
             # всплывающие фразы и советы во время игры убраны по просьбе Алекса (05.12): только 1–2 главных числа
 
             enemies = []
-            if game_state in DRAFT_STATES:
+            early_screen = game_state == IN_GAME and minute < 2 and self.screen_draft is not None
+            if game_state in DRAFT_STATES or early_screen:
                 enemies = enemy_picks(st, self.heroes, hero_raw)
-                f["draft"] = {"known": bool(enemies), "tips": self._tips(enemies, hero_id) if enemies else [],
+                source = "gsi"
+                if not enemies:
+                    enemies = screen_enemy_picks(st, self.screen_draft)
+                    source = "screen"
+                f["draft"] = {"known": bool(enemies), "source": source,
+                              "tips": self._tips(enemies, hero_id) if enemies else [],
                               "enemies": [{"name": self.heroes.name_for_key(k) or k.replace("_", " ").title(),
                                            "icon": "heroes/" + k if k in self.heroes.by_key else None}
                                           for k in enemies]}
@@ -845,7 +888,11 @@ def main():
             print(json.dumps([t for t, _ in model.frame()["lines"]], ensure_ascii=False))
         return
 
-    model = OverlayModel()
+    screen_draft = None
+    if not args.demo and os.name == "nt":
+        from screen_draft import ScreenDraft
+        screen_draft = ScreenDraft()
+    model = OverlayModel(screen_draft=screen_draft)
     win = OverlayWindow(model, x=x, y=y, font_size=font, autoreload=not args.demo)
     if args.demo:
         def feed():
