@@ -258,11 +258,13 @@ def best_match(candidate, references):
     return rows[0][1], rows[0][0], margin
 
 
-def _scan(strip, references, layout):
+def _scan(strip, references, layout, sides=("radiant", "dire")):
     prepared = _prepare(references)
     picks = {"radiant": [], "dire": []}
     count, total = 0, 0.0
     for index, slot in enumerate(layout_slots(layout)):
+        if ("radiant" if index < 5 else "dire") not in sides:
+            continue  # свою сторону не распознаём: вдвое меньше работы
         candidate = crop(strip, slot)
         if candidate is None or _deviation(candidate) < EMPTY_DEVIATION:
             continue
@@ -275,13 +277,13 @@ def _scan(strip, references, layout):
     return result, count, total
 
 
-def recognize(strip, references, layout=None):
+def recognize(strip, references, layout=None, sides=("radiant", "dire")):
     """Пробует обе раскладки (экран выбора и игра) с калибровочным сдвигом; побеждает больше уверенных слотов."""
     layout = layout or {"dx": 0.0, "scale": 1.0}
     prepared = _prepare(references)
     best = None
     for name in LAYOUTS:
-        result, count, total = _scan(strip, prepared, dict(layout, name=name))
+        result, count, total = _scan(strip, prepared, dict(layout, name=name), sides)
         if best is None or (-count, total) < best[0]:
             best = ((-count, total), result)
     return best[1]
@@ -660,9 +662,11 @@ class ScreenDraft:
         # он стоит ~2 минуты процессора. Признаки эталонов считаем один раз на набор картинок.
         if self._prepared is None or self._prepared[0] != len(references):
             self._prepared = (len(references), _prepare(references))
-        return recognize(image, self._prepared[1], self.layout)
+        enemy = {"radiant": "dire", "dire": "radiant"}.get(self.own_team)
+        return recognize(image, self._prepared[1], self.layout, (enemy,) if enemy else ("radiant", "dire"))
 
     def _run(self, stop_event):
+        _idle_priority()
         while not stop_event.is_set():
             with self.lock:
                 if self.asleep:
@@ -684,6 +688,17 @@ class ScreenDraft:
                 if self.complete_count >= 2:
                     self.asleep = True
             stop_event.wait(max(0.0, CAPTURE_SEC - (time.monotonic() - started)))
+
+
+def _idle_priority():
+    """Поток распознавания — с приоритетом «простой»: Дота всегда получает процессор первой."""
+    if os.name == "nt":
+        try:
+            k32 = ctypes.windll.kernel32
+            k32.GetCurrentThread.restype = ctypes.c_void_p
+            k32.SetThreadPriority(ctypes.c_void_p(k32.GetCurrentThread()), -15)  # THREAD_PRIORITY_IDLE
+        except (AttributeError, OSError):
+            pass
 
 
 def main(argv=None):

@@ -927,6 +927,14 @@ def main():
             print(json.dumps([t for t, _ in model.frame()["lines"]], ensure_ascii=False))
         return
 
+    if os.name == "nt":  # оверлей уступает процессор Доте: класс приоритета «ниже среднего»
+        try:
+            import ctypes
+            k32 = ctypes.windll.kernel32
+            k32.GetCurrentProcess.restype = ctypes.c_void_p
+            k32.SetPriorityClass(ctypes.c_void_p(k32.GetCurrentProcess()), 0x00004000)
+        except (AttributeError, OSError):
+            pass
     screen_draft = None
     if not args.demo and os.name == "nt":
         from screen_draft import ScreenDraft
