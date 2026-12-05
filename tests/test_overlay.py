@@ -343,6 +343,27 @@ class ScreenDraftPanelTest(unittest.TestCase):
                                     clock=self.clock, const=CONST, draft_data=DRAFT_DATA, sample_path=None,
                                     screen_draft=self.screen)
 
+    def test_hero_demo_never_captures_or_shows_enemies(self):
+        # 05.12: в демо героя пустые слоты верхней полосы распознавались как Ogre Magi / Razor / Spirit Breaker
+        m = self.model()
+        st = state(0, game_state=overlay.HERO_SELECTION, match="0")
+        st["player"]["team_name"] = "radiant"
+        st["map"].update(name="hero_demo_frostivus", customgamename="D:\\dota 2 beta\\game\\dota_addons\\hero_demo")
+        m.handle(st)
+        self.assertEqual(self.screen.started, [])
+        self.assertEqual(m.frame()["draft"] and m.frame()["draft"].get("enemies") or [], [])
+        st2 = state(0, game_state=overlay.IN_GAME, match="0")
+        st2["player"]["team_name"] = "radiant"
+        st2["map"].update(name="hero_demo_frostivus")
+        m.handle(st2)
+        self.assertEqual(self.screen.started, [])
+
+    def test_demo_map_detection(self):
+        self.assertTrue(overlay.is_demo_map({"name": "hero_demo_frostivus"}))
+        self.assertTrue(overlay.is_demo_map({"name": "start", "customgamename": "x\\dota_addons\\arcade"}))
+        self.assertFalse(overlay.is_demo_map({"name": "start", "customgamename": ""}))
+        self.assertFalse(overlay.is_demo_map({}))
+
     def test_gsi_draft_has_priority_over_screen(self):
         self.screen.data["dire"] = ["axe"]
         m = self.model()

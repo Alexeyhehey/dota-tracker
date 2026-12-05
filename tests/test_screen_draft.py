@@ -64,7 +64,7 @@ def synthetic_strip(refs, layout=None):
         x1, y1 = round((x + w) * strip.width), round((y + h) * strip.height)
         # во внутренней части слота видна та же часть портрета, что вырезает REF_CROP
         small = sd.resize_rgb(sd.crop(refs["hero%02d" % index], sd.REF_CROP), x1 - x0, y1 - y0)
-        darkened = bytes(round(value * 0.7) for value in small.rgb)
+        darkened = bytes(round(value * 0.8) for value in small.rgb)  # слегка темнее эталона, как в верхней полосе
         for row in range(y1 - y0):
             start = ((y0 + row) * strip.width + x0) * 3
             pixels[start:start + len(darkened) // (y1 - y0)] = darkened[row * (x1 - x0) * 3:(row + 1) * (x1 - x0) * 3]
@@ -110,6 +110,13 @@ class RecognitionTest(unittest.TestCase):
         dark = {"hero%02d" % i: sd.Image(256, 144, bytes(v % 9 for v in self.refs["hero%02d" % i].rgb))
                 for i in range(10)}
         result = sd.recognize(synthetic_strip(dark), self.refs)
+        self.assertEqual(result, {"radiant": [], "dire": [], "confident": False})
+
+    def test_grey_low_contrast_slots_count_as_empty(self):
+        # пустые слоты демо 05.12: разброс яркости 2.6–22.8 (здесь ~15), настоящие портреты — от 30.5
+        grey = {"hero%02d" % i: sd.Image(256, 144, bytes(30 + v % 120 for v in self.refs["hero%02d" % i].rgb))
+                for i in range(10)}
+        result = sd.recognize(synthetic_strip(grey), self.refs)
         self.assertEqual(result, {"radiant": [], "dire": [], "confident": False})
 
     def test_calibrate_finds_two_percent_shift_and_saves_layout(self):
