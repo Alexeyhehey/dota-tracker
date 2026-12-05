@@ -21,7 +21,23 @@ COUNTERS = {
     "invis": {"items": ["dust", "ward_sentry", "gem"], "why": "невидимость", "rule": "R-INVIS", "min": 1},
     "control": {"items": ["black_king_bar"], "why": "много контроля", "rule": "R-CONTROL", "min": 3},
     "heal": {"items": ["skadi", "spirit_vessel"], "why": "лечение", "rule": "R-HEAL", "min": 1},
+    "phys": {"items": ["butterfly", "assault", "shivas_guard"], "why": "физический урон", "rule": "R-PHYS", "min": 2},
+    "lock": {"items": ["sphere"], "why": "одиночный контроль", "rule": "R-LINKEN", "min": 2},
 }
+CATEGORY_SETS = {
+    "evasion": rules.EVASION_HEROES,
+    "invis": rules.INVIS_HEROES,
+    "control": rules.DISABLERS,
+    "heal": rules.HEALERS,
+    "phys": rules.PHYSICAL_HEROES,
+    "lock": rules.SINGLE_TARGET_DISABLES,
+}
+COUNTER_RULES = tuple(c["rule"] for c in COUNTERS.values())
+
+
+def categories(by_key):
+    """Категории врагов {cat: [id героев]} из наборов rules; by_key — {ключ OpenDota: id}."""
+    return {cat: sorted(by_key[key] for key in keys if key in by_key) for cat, keys in CATEGORY_SETS.items()}
 
 
 def build():
@@ -49,16 +65,10 @@ def build():
                 stats[1] += int(bool(match.get("win")))
 
     by_key = {hero["key"]: int(hid) for hid, hero in H.items()}
-    category_keys = {
-        "evasion": rules.EVASION_HEROES,
-        "invis": rules.INVIS_HEROES,
-        "control": rules.DISABLERS,
-        "heal": rules.HEALERS,
-    }
-    cats = {cat: sorted(by_key[key] for key in keys if key in by_key) for cat, keys in category_keys.items()}
+    cats = categories(by_key)
     playbook = {
         rule: {hid: list(tips) for hid, tips in rules.PLAYBOOK[rule].items() if hid == "*" or hid in cfg["heroes"]}
-        for rule in ("R-EVASION", "R-INVIS", "R-CONTROL", "R-HEAL")
+        for rule in COUNTER_RULES
     }
     out = {
         "updated": int(time.time()),
@@ -153,6 +163,112 @@ def advise(enemy_ids, hero_id=None, data=None):
                 seen_tips.add(tip)
 
     return {"ranking": ranking, "hero": selected, "enemies": enemy_out, "items": items, "tips": tips}
+
+
+# ---------- три совета на игру для оверлея (по пику врагов) ----------
+
+ITEM_SHORT = {
+    "black_king_bar": "BKB", "sphere": "Linken's", "butterfly": "Butterfly", "assault": "Assault Cuirass",
+    "shivas_guard": "Shiva's", "skadi": "Skadi", "spirit_vessel": "Spirit Vessel", "monkey_king_bar": "MKB",
+    "bloodthorn": "Bloodthorn", "dust": "Dust", "gem": "Gem", "ward_sentry": "Sentry",
+}
+# что собирать в первую очередь; невидимость — последней (её закрывает строка «план», если есть другие контры)
+BUILD_PRIORITY = ("R-CONTROL", "R-PHYS", "R-LINKEN", "R-EVASION", "R-HEAL", "R-INVIS")
+BUILD_PICK = {  # какой предмет из набора называть в подсказке
+    "R-PHYS": ["butterfly", "assault"], "R-HEAL": ["skadi", "spirit_vessel"], "R-INVIS": ["dust", "gem"],
+    "R-EVASION": ["monkey_king_bar"], "R-CONTROL": ["black_king_bar"], "R-LINKEN": ["sphere"],
+}
+BUILD_WHY = {"R-CONTROL": "контроль", "R-PHYS": "физ. урон", "R-LINKEN": "стан в цель", "R-EVASION": "уклонение",
+             "R-HEAL": "лечение", "R-INVIS": "невидимость"}
+FIGHT_HERO = {  # когда включаться, если врагов с сильным контролем меньше трёх
+    "67": "Haunt — когда враги прожали станы", "104": "Duel — по цели без Linken's и сейва",
+    "44": "Phantom Strike — после станов", "8": "Blade Fury — после станов врага",
+}
+PLAN_HERO = {"104": "Blink к 15-й минуте, дальше драки"}  # герой, который не фармит до ключевого предмета
+
+
+def hero_key(name):
+    """'npc_dota_hero_Spectre' и 'spectre' → 'spectre'."""
+    return str(name or "").strip().casefold().removeprefix("npc_dota_hero_")
+
+
+def load_draft():
+    with open(OUTPUT, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def current_data(data):
+    """Данные драфта с категориями и контрпредметами из актуальных rules (draft.json мог собраться раньше)."""
+    by_key = {hero[1]: int(hid) for hid, hero in data["heroes"].items()}
+    out = dict(data)
+    out["cats"] = categories(by_key)
+    out["counters"] = copy.deepcopy(COUNTERS)
+    return out
+
+
+def _title(key):
+    return key.replace("_", " ").title()
+
+
+def _names(keys, heroes):
+    names = [heroes.get(k) or _title(k) for k in keys]
+    return ", ".join(names[:3]) + (" и ещё %d" % (len(names) - 3) if len(names) > 3 else "")
+
+
+def draft_tips(enemy_names, hero_id=None, data=None):
+    """Три коротких совета на игру по вражескому пику: [сборка, план, когда включаться в драки]. Без сети, детерминированно.
+
+    enemy_names — ключи OpenDota («sven», «npc_dota_hero_sven»); hero_id — мой герой (None — герой ещё не выбран)."""
+    data = current_data(load_draft() if data is None else data)
+    keys = []
+    for name in enemy_names:
+        k = hero_key(name)
+        if k and k not in keys:
+            keys.append(k)
+    by_key = {hero[1]: int(hid) for hid, hero in data["heroes"].items()}
+    heroes = {hero[1]: hero[0] for hero in data["heroes"].values()}
+    mine = str(hero_id) if hero_id is not None and str(hero_id) in data["core"] else None
+    ids = [by_key[k] for k in keys if k in by_key]
+    advice = advise(ids, hero_id=mine or next(iter(data["core"])), data=data)
+    cat_of = {c["rule"]: cat for cat, c in COUNTERS.items()}
+    active = {row["rule"]: row for row in advice["items"][1:]}
+
+    def who(rule):
+        return [k for k in keys if k in CATEGORY_SETS[cat_of[rule]]]
+
+    # (а) сборка: две главные контры; если других нет, но есть невидимка — Dust и Gem
+    order = [r for r in BUILD_PRIORITY if r in active]
+    picks = [r for r in order if r != "R-INVIS"][:2] or order[:1]
+    core_key = data["core"][mine]["core"] if mine else None
+    if picks == ["R-INVIS"]:
+        build = "Dust и Gem — против невидимости"
+    elif picks:
+        items = [ITEM_SHORT[BUILD_PICK[r][0]] for r in picks]
+        build = "%s (%s)" % (", затем ".join(items), BUILD_WHY[picks[0]])
+    else:
+        build = "Без особых контр: %s по плану" % (item_label(core_key) if core_key else "ключевой предмет")
+
+    # (б) стратегия: план героя + поправка на состав врагов
+    plan = PLAN_HERO.get(mine) or ("Фарм до %s" % item_label(core_key) if core_key else "Фарми и следи за картой")
+    invis, disablers = who("R-INVIS"), [k for k in keys if k in rules.DISABLERS]
+    if invis and picks != ["R-INVIS"]:
+        plan += ", Dust с собой (%s)" % _names(invis[:2], heroes)
+    elif len(disablers) >= 3:
+        plan += ", без BKB не ходи один"
+
+    # (в) когда включаться
+    if len(disablers) >= 3:
+        fight = ("Haunt — только с BKB, после станов" if mine == "67"
+                 else "В драку — только с BKB, после станов")
+    elif disablers:
+        fight = FIGHT_HERO.get(mine) or "Входи, когда враг прожал стан"
+    else:
+        fight = "Контроля у врага мало: входи первым"
+    return [build, plan, fight]
+
+
+def item_label(key):
+    return ITEM_SHORT.get(key) or {"bfury": "Battle Fury"}.get(key) or _title(key)
 
 
 # короткие прозвища игроков → key OpenDota

@@ -1,12 +1,22 @@
+import json
 import os
 import tempfile
 import unittest
 
-from tracker import collect, overlay
+from tracker import collect, draft, overlay
 
 BENCH = {"heroes": {"67": {"lh": {"10": [48, 57, 64], "20": [128, 152, 167], "30": [240, 283, 312]},
                            "timing": {"radiance": 18.2}}}}
 CONFIG = {"heroes": {"67": {"core": "radiance"}}, "goals": {"deaths_max": 4}}
+CONST = {"heroes": {"67": ["Spectre", "/apps/dota2/images/dota_react/heroes/spectre.png"],
+                    "18": ["Sven", "/apps/dota2/images/dota_react/heroes/sven.png"],
+                    "26": ["Lion", "/apps/dota2/images/dota_react/heroes/lion.png"],
+                    "32": ["Riki", "/apps/dota2/images/dota_react/heroes/riki.png"],
+                    "2": ["Axe", "/apps/dota2/images/dota_react/heroes/axe.png"]}, "items": {}}
+HEROES = {"67": ["Spectre", "spectre"], "18": ["Sven", "sven"], "26": ["Lion", "lion"], "32": ["Riki", "riki"],
+          "2": ["Axe", "axe"], "5": ["Crystal Maiden", "crystal_maiden"]}
+DRAFT_DATA = {"heroes": HEROES, "pro": {}, "me": {}, "playbook": {}, "cats": {}, "counters": {},
+              "core": {"67": {"boots": "power_treads", "core": "radiance", "key_items": []}}}
 
 
 class Clock:
@@ -28,7 +38,7 @@ class OverlayTest(unittest.TestCase):
         self.clock = Clock()
         self.m = overlay.OverlayModel(config=CONFIG, bench=BENCH, levels={67: {"10": 0, "20": 0, "30": 0}},
                                       item_ru={"radiance": "Radiance"}, last_goals={67: "Не умирай"},
-                                      clock=self.clock)
+                                      clock=self.clock, const=CONST, draft_data=DRAFT_DATA, sample_path=None)
 
     def texts(self):
         return [t for t, _ in self.m.frame()["lines"]]
@@ -91,7 +101,7 @@ class StructuredFrameTest(unittest.TestCase):
         self.clock = Clock()
         self.m = overlay.OverlayModel(config=CONFIG, bench=BENCH, levels={67: {"10": 0, "20": 0, "30": 0}},
                                       item_ru={"radiance": "Radiance"}, last_goals={67: "Не умирай"},
-                                      clock=self.clock)
+                                      clock=self.clock, const=CONST, draft_data=DRAFT_DATA, sample_path=None)
 
     def test_hidden_frame_has_all_keys(self):
         f = self.m.frame()
@@ -101,7 +111,7 @@ class StructuredFrameTest(unittest.TestCase):
     def test_header_and_cs_block(self):
         self.m.handle(state(10, 50))
         f = self.m.frame()
-        self.assertEqual(f["header"], {"hero": "Spectre", "clock": "10:00"})
+        self.assertEqual(f["header"], {"hero": "Spectre", "hero_icon": "heroes/spectre", "clock": "10:00"})
         cs = f["cs"]
         self.assertEqual((cs["lh"], cs["pace"], cs["diff"], cs["color"]), (50, 48, 2, overlay.GOOD))
         nxt = cs["next"]
@@ -130,7 +140,7 @@ class StructuredFrameTest(unittest.TestCase):
     def test_item_states(self):
         self.m.handle(state(15, 70))
         self.assertEqual(self.m.frame()["item"], {"name": "Radiance", "state": "wait", "time": "3:12",
-                                                  "pro": "18:12", "color": overlay.TEXT})
+                                                  "pro": "18:12", "color": overlay.TEXT, "icon": "items/radiance"})
         self.m.handle(state(20, 90))
         it = self.m.frame()["item"]
         self.assertEqual((it["state"], it["time"], it["color"]), ("late", "1:48", overlay.BAD))
@@ -169,9 +179,137 @@ class StructuredFrameTest(unittest.TestCase):
         self.assertEqual(f["lines"][0], ("Spectre · 10:00", overlay.MUTED))
 
 
+def draft_state(gs, enemy_picks, team="radiant", hero="spectre", match="9", own_picks=None):
+    st = state(0, game_state=gs, match=match)
+    st["hero"]["name"] = "npc_dota_hero_" + hero if hero else ""
+    st["player"]["team_name"] = team
+    enemy_team = {"home_team": False}
+    for i, p in enumerate(enemy_picks):
+        enemy_team.update(p if isinstance(p, dict) else {"pick%d_class" % i: p, "pick%d_id" % i: 0})
+    st["draft"] = {"activeteam": 2, "pick": True, "team2": {"home_team": True, "pick0_id": 67,
+                                                            "pick0_class": "npc_dota_hero_spectre"},
+                   "team3": enemy_team}
+    if team == "dire":
+        st["draft"]["team2"], st["draft"]["team3"] = st["draft"]["team3"], st["draft"]["team2"]
+    return st
+
+
+class DraftPanelTest(unittest.TestCase):
+    def setUp(self):
+        self.clock = Clock()
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.sample = os.path.join(self.dir.name, "cache", "gsi_draft_sample.json")
+        self.m = overlay.OverlayModel(config=CONFIG, bench=BENCH, levels={67: {"10": 0, "20": 0, "30": 0}},
+                                      item_ru={"radiance": "Radiance"}, last_goals={67: "Не умирай"},
+                                      clock=self.clock, const=CONST, draft_data=DRAFT_DATA, sample_path=self.sample)
+        self.heroes = self.m.heroes
+
+    def test_enemy_picks_by_class_and_by_id(self):
+        st = draft_state(overlay.HERO_SELECTION, ["npc_dota_hero_sven", "lion", {"pick2_id": 32}])
+        self.assertEqual(overlay.enemy_picks(st, self.heroes), ["sven", "lion", "riki"])
+
+    def test_enemy_picks_dire_side(self):
+        st = draft_state(overlay.HERO_SELECTION, ["sven"], team="dire")
+        # свои пики радиант-блок: мы dire, значит враг — team2 (здесь это блок с sven после обмена)
+        self.assertEqual(overlay.enemy_picks(st, self.heroes), ["sven"])
+        self.assertEqual(overlay.enemy_picks({**st, "player": {"team_name": "radiant"}}, self.heroes), ["spectre"])
+
+    def test_enemy_picks_own_team_from_hero_when_team_name_missing(self):
+        st = draft_state(overlay.HERO_SELECTION, ["sven"])
+        del st["player"]["team_name"]
+        self.assertEqual(overlay.enemy_picks(st, self.heroes, own_key="spectre"), ["sven"])
+        self.assertEqual(overlay.enemy_picks(st, self.heroes), [])  # без команды и героя — не гадаем
+
+    def test_enemy_picks_defensive(self):
+        for bad in (None, [], "x", {"team2": 5, "team3": None}, {"team3": {"pick0_class": 7, "pick1_id": "abc",
+                                                                          "pick2_class": "", "pick2_id": 0,
+                                                                          "pick3_class": "../x y"}}):
+            st = {"player": {"team_name": "radiant"}, "draft": bad}
+            self.assertEqual(overlay.enemy_picks(st, self.heroes), [])
+
+    def test_frame_with_enemies_has_icons_and_three_tips(self):
+        self.m.handle(draft_state(overlay.STRATEGY_TIME, ["sven", "lion", "riki"]))
+        f = self.m.frame()
+        self.assertTrue(f["visible"])
+        self.assertEqual(f["header"]["clock"], "стратегия")
+        d = f["draft"]
+        self.assertTrue(d["known"])
+        self.assertEqual([e["icon"] for e in d["enemies"]], ["heroes/sven", "heroes/lion", "heroes/riki"])
+        self.assertEqual([e["name"] for e in d["enemies"]], ["Sven", "Lion", "Riki"])
+        self.assertEqual(len(d["tips"]), 3)
+        self.assertIsNone(f["note"])  # цель на игру заменена советами
+        self.assertIn(("Враги: Sven, Lion, Riki", overlay.MUTED), f["lines"])
+
+    def test_frame_without_enemy_data_shows_goal_and_muted_line(self):
+        st = state(0, game_state=overlay.HERO_SELECTION)
+        self.m.handle(st)
+        f = self.m.frame()
+        self.assertEqual(f["header"]["clock"], "выбор героев")
+        self.assertEqual(f["draft"], {"known": False, "tips": [], "enemies": []})
+        self.assertEqual(f["note"]["text"], "Не умирай")
+        self.assertIn((overlay.NO_DRAFT_TEXT, overlay.MUTED), f["lines"])
+
+    def test_panel_stays_in_pre_game_and_goes_with_horn(self):
+        self.m.handle(draft_state(overlay.PRE_GAME, ["sven"]))
+        self.assertTrue(self.m.frame()["draft"]["known"])
+        self.m.handle(state(1, 3, game_state=overlay.IN_GAME))
+        self.assertIsNone(self.m.frame()["draft"])
+
+    def test_unknown_own_hero_in_hero_selection(self):
+        self.m.handle(draft_state(overlay.HERO_SELECTION, ["sven", "lion"], hero=None))
+        f = self.m.frame()
+        self.assertEqual((f["header"]["hero"], f["header"]["hero_icon"]), ("Dota", None))
+        self.assertEqual(len(f["draft"]["tips"]), 3)
+
+    def test_hero_outside_hardcoded_list_gets_name_and_icon_from_const(self):
+        st = state(10, 30)
+        st["hero"]["name"] = "npc_dota_hero_axe"
+        self.m.handle(st)
+        h = self.m.frame()["header"]
+        self.assertEqual((h["hero"], h["hero_icon"]), ("Axe", "heroes/axe"))
+        st["hero"]["name"] = "npc_dota_hero_nobody"
+        self.m.handle(st)
+        h = self.m.frame()["header"]
+        self.assertEqual((h["hero"], h["hero_icon"]), ("Nobody", None))
+
+    def test_missing_draft_data_still_shows_enemies(self):
+        m = overlay.OverlayModel(config=CONFIG, bench=BENCH, item_ru={}, last_goals={}, clock=self.clock,
+                                 const=CONST, draft_data={}, sample_path=None)
+        m.handle(draft_state(overlay.STRATEGY_TIME, ["sven"]))
+        d = m.frame()["draft"]
+        self.assertEqual((d["known"], d["tips"]), (True, []))
+
+    def test_sample_written_once_per_match_and_overwritten_when_draft_appears(self):
+        self.m.handle(state(0, game_state=overlay.HERO_SELECTION, match="1"))
+        with open(self.sample, encoding="utf-8") as fh:
+            self.assertNotIn("draft", json.load(fh))
+        os.remove(self.sample)
+        self.m.handle(state(0, game_state=overlay.HERO_SELECTION, match="1"))
+        self.assertFalse(os.path.exists(self.sample))  # повторно в том же матче без draft — не пишем
+        self.m.handle(draft_state(overlay.STRATEGY_TIME, ["sven"], match="1"))
+        with open(self.sample, encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh)["draft"]["team3"]["pick0_class"], "sven")
+        os.remove(self.sample)
+        self.m.handle(draft_state(overlay.STRATEGY_TIME, ["lion"], match="1"))
+        self.assertFalse(os.path.exists(self.sample))
+        self.m.handle(draft_state(overlay.HERO_SELECTION, ["lion"], match="2"))  # новый матч
+        self.assertTrue(os.path.exists(self.sample))
+
+    def test_sample_not_written_in_game_and_size_capped(self):
+        self.m.handle(state(5, 20, match="3"))
+        self.assertFalse(os.path.exists(self.sample))
+        big = draft_state(overlay.HERO_SELECTION, ["sven"], match="4")
+        big["junk"] = "я" * (overlay.SAMPLE_MAX * 2)
+        self.m.handle(big)
+        self.assertLessEqual(os.path.getsize(self.sample), overlay.SAMPLE_MAX)
+        with open(self.sample, encoding="utf-8") as fh:
+            self.assertTrue(json.load(fh)["truncated"])
+
+
 class SelfUpdateTest(unittest.TestCase):
     def test_restart_only_when_changed_and_hidden(self):
-        old = {"overlay.py": 1.0, "coach.py": 1.0, "rules.py": 1.0}
+        old = {name: 1.0 for name in overlay.WATCHED_FILES}
         new = {**old, "coach.py": 2.0}
         self.assertTrue(overlay.should_restart(old, new, window_hidden=True))
         self.assertFalse(overlay.should_restart(old, new, window_hidden=False))  # в игре не перезапускаем
@@ -179,8 +317,10 @@ class SelfUpdateTest(unittest.TestCase):
         self.assertFalse(overlay.should_restart(old, dict(old), window_hidden=False))
 
     def test_deleted_or_new_file_counts_as_change(self):
-        old = {"overlay.py": 1.0, "coach.py": 1.0, "rules.py": 1.0}
+        old = {name: 1.0 for name in overlay.WATCHED_FILES}
         self.assertTrue(overlay.should_restart(old, {**old, "rules.py": None}, True))
+        self.assertIn("draft.py", old)
+        self.assertIn("icons.py", old)
 
     def test_watched_mtimes_and_compile_check(self):
         with tempfile.TemporaryDirectory() as d:

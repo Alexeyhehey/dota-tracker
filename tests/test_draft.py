@@ -135,7 +135,72 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(built["me"]["10"], {"3": [2, 1], "4": [1, 1]})
         self.assertEqual(built["pro"]["10"], {"3": [7, 4]})
         self.assertEqual(built["cats"]["evasion"], [3])
-        self.assertEqual(set(built["playbook"]), {"R-EVASION", "R-INVIS", "R-CONTROL", "R-HEAL"})
+        self.assertEqual(set(built["playbook"]), set(draft.COUNTER_RULES))
+
+
+class DraftTipsTest(unittest.TestCase):
+    """Три совета оверлея на реальном docs/data/draft.json (он лежит в репозитории)."""
+
+    def tips(self, enemies, hero=67):
+        return draft.draft_tips(enemies, hero)
+
+    def test_always_three_short_strings(self):
+        for enemies, hero in (([], None), (["sven"], 67), (["riki", "lion", "zzz_unknown"], 8), (["axe"], 12345)):
+            tips = self.tips(enemies, hero)
+            self.assertEqual(len(tips), 3)
+            self.assertTrue(all(isinstance(t, str) and 5 < len(t) <= 60 for t in tips), tips)
+
+    def test_spectre_vs_control_and_invis(self):
+        build, plan, fight = self.tips(["sven", "lion", "riki", "dark_seer", "huskar"])
+        self.assertIn("BKB", build)
+        self.assertIn("Linken's", build)
+        self.assertIn("Radiance", plan)
+        self.assertIn("Dust", plan)
+        self.assertIn("Riki", plan)
+        self.assertIn("BKB", fight)
+        self.assertIn("Haunt", fight)
+
+    def test_other_hero_does_not_get_haunt(self):
+        fight = self.tips(["sven", "lion", "dark_seer"], 8)[2]
+        self.assertIn("BKB", fight)
+        self.assertNotIn("Haunt", fight)
+
+    def test_physical_damage_needs_two_heroes(self):
+        self.assertIn("Butterfly", self.tips(["sven", "juggernaut", "crystal_maiden"])[0])
+        self.assertNotIn("Butterfly", self.tips(["sven", "crystal_maiden"])[0])
+
+    def test_invis_only_goes_to_build_and_plan_keeps_farm(self):
+        build, plan, fight = self.tips(["riki"])
+        self.assertIn("Dust", build)
+        self.assertNotIn("Dust", plan)
+        self.assertIn("Radiance", plan)
+        self.assertIn("первым", fight)  # врагов с контролем нет
+
+    def test_no_counters_falls_back_to_plan(self):
+        build, plan, fight = self.tips(["crystal_maiden"], 8)
+        self.assertEqual(build, "Без особых контр: Battle Fury по плану")
+        self.assertEqual(plan, "Фарм до Battle Fury")
+
+    def test_hero_specific_fight_line_with_few_disablers(self):
+        self.assertIn("Phantom Strike", self.tips(["lion"], 44)[2])
+        self.assertIn("Duel", self.tips(["lion"], 104)[2])
+
+    def test_accepts_gsi_class_names_and_dedupes(self):
+        self.assertEqual(self.tips(["npc_dota_hero_sven", "SVEN", "sven"]), self.tips(["sven"]))
+
+    def test_new_sets_and_counters_exist(self):
+        self.assertTrue({"sven", "phantom_assassin", "sniper"} <= draft.rules.PHYSICAL_HEROES)
+        self.assertEqual(draft.COUNTERS["phys"]["min"], 2)
+        self.assertEqual(draft.COUNTERS["phys"]["items"], ["butterfly", "assault", "shivas_guard"])
+        data = draft.current_data(draft.load_draft())
+        self.assertTrue(data["cats"]["phys"] and data["cats"]["lock"])
+
+    def test_committed_draft_json_has_new_counter_rules(self):
+        data = draft.load_draft()
+        for cat in ("phys", "lock"):
+            self.assertIn(cat, data["counters"])
+            self.assertTrue(data["cats"][cat])
+        self.assertIn("R-PHYS", data["playbook"])
 
 
 if __name__ == "__main__":
