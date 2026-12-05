@@ -296,3 +296,18 @@ class WindowPatchTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StagePlanTest(unittest.TestCase):
+    def test_stage_timer_patches_and_stage_change_redraws(self):
+        from tracker import overlay
+        stages = [{"until": 18, "mode": "пассивно", "goal": "a", "items": ["radiance"]},
+                  {"until": None, "mode": "агрессивно", "goal": "b", "items": ["manta"]}]
+        base = overlay.hidden_frame()
+        base.update(visible=True, header={"hero": "Spectre", "hero_icon": None, "clock": "10:00"})
+        f1 = dict(base, stage=overlay.stage_frame(stages, 19, set(), {"radiance": 18.2}, {}))
+        f2 = dict(base, stage=overlay.stage_frame(stages, 20, set(), {"radiance": 18.2}, {}))
+        f3 = dict(base, stage=overlay.stage_frame(stages, 20, {"radiance"}, {"manta": 24.8}, {}))
+        self.assertEqual(overlay.render_plan(f1, f2), "patch")
+        self.assertIn("stage_next", overlay.live_texts(f2))
+        self.assertEqual(overlay.render_plan(f2, f3), "full")

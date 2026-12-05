@@ -315,11 +315,13 @@ def _best_by_features(needle, references):
     return best_key, best, second - best
 
 
-def _scan(strip, references, layout):
+def _scan(strip, references, layout, sides=("radiant", "dire")):
     prepared = _prepare(references)
     picks = {"radiant": [], "dire": []}
     count, total = 0, 0.0
     for index, slot in enumerate(layout_slots(layout)):
+        if ("radiant" if index < 5 else "dire") not in sides:
+            continue  # свою сторону не распознаём: вдвое меньше работы
         candidate = crop(strip, slot)
         if candidate is None:
             continue
@@ -335,13 +337,13 @@ def _scan(strip, references, layout):
     return result, count, total
 
 
-def recognize(strip, references, layout=None):
+def recognize(strip, references, layout=None, sides=("radiant", "dire")):
     """Пробует обе раскладки (экран выбора и игра) с калибровочным сдвигом; побеждает больше уверенных слотов."""
     layout = layout or {"dx": 0.0, "scale": 1.0}
     prepared = _prepare(references)
     best = None
     for name in LAYOUTS:
-        result, count, total = _scan(strip, prepared, dict(layout, name=name))
+        result, count, total = _scan(strip, prepared, dict(layout, name=name), sides)
         if best is None or (-count, total) < best[0]:
             best = ((-count, total), result)
     return best[1]
@@ -853,7 +855,8 @@ class ScreenDraft:
         references = self._references()
         if not references:
             return _empty()
-        return recognize(image, references, self.layout)
+        enemy = {"radiant": "dire", "dire": "radiant"}.get(self.own_team)  # только вражеская сторона: в 2 раза дешевле
+        return recognize(image, references, self.layout, (enemy,) if enemy else ("radiant", "dire"))
 
     def step(self):
         """Один снимок и распознавание. False — съёмка для этого матча закончена (или запрещена)."""
@@ -895,6 +898,17 @@ class ScreenDraft:
         with self.lock:
             if self.stop_event is stop_event:
                 self.thread, self.stop_event = None, None
+
+
+def _idle_priority():
+    """Поток распознавания — с приоритетом «простой»: Дота всегда получает процессор первой."""
+    if os.name == "nt":
+        try:
+            k32 = ctypes.windll.kernel32
+            k32.GetCurrentThread.restype = ctypes.c_void_p
+            k32.SetThreadPriority(ctypes.c_void_p(k32.GetCurrentThread()), -15)  # THREAD_PRIORITY_IDLE
+        except (AttributeError, OSError):
+            pass
 
 
 def main(argv=None):

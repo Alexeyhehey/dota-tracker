@@ -456,7 +456,11 @@ class OverlayModel:
         hero_cfg = (self.config.get("heroes") or {}).get(str(hero_id)) or {}
         core = hero_cfg.get("core")
         timing = (hero_bench.get("timing") or {}).get(core)
-        if core and timing is not None:
+        stage = stage_frame(hero_cfg.get("stages"), minute, item_names(st.get("items") or {}),
+                            hero_bench.get("timing") or {}, self.item_ru)
+        if stage:
+            f["stage"] = stage  # три этапа по времени вместо одного ключевого предмета (слово Алекса 05.12)
+        elif core and timing is not None:
             name = self.item_ru.get(core) or core.replace("_", " ").title()
             if self.core_done_at is not None:
                 late = self.core_done_at - timing
@@ -506,8 +510,47 @@ class OverlayModel:
 
 
 def hidden_frame():
-    return {"visible": False, "header": None, "end": None, "cs": None, "item": None, "deaths": None,
+    return {"visible": False, "header": None, "end": None, "cs": None, "item": None, "stage": None, "deaths": None,
             "toast": None, "note": None, "draft": None, "lines": []}
+
+
+def _owned(spec, items):
+    """spec — «maelstrom|mjollnir»: любой из вариантов (улучшения считаются)."""
+    return any(k in items for k in spec.split("|"))
+
+
+def stage_frame(stages, minute, items, timings, item_ru):
+    """Текущий этап из config.json heroes.<id>.stages по игровому времени: [{until, mode, goal, items}], until — минута
+    конца этапа (None у последнего). Отдаёт номер, промежуток, как играть, цель, предметы с отметкой «есть» и следующий
+    недостающий предмет со сроком про (bench timing). Нет этапов или игра не началась — None."""
+    if not stages or minute <= 0:
+        return None
+    idx = next((i for i, s in enumerate(stages) if s.get("until") is None or minute < s["until"]), len(stages) - 1)
+    cur = stages[idx]
+    start = stages[idx - 1].get("until") or 0 if idx else 0
+    span = "%d–%d мин" % (start, cur["until"]) if cur.get("until") is not None else "%d+ мин" % start
+    chips, nxt = [], None
+    # не купленное на прошлых этапах идёт первым: Радиант не отменяется оттого, что наступила 18-я минута
+    carry = [spec for prev in stages[:idx] for spec in prev.get("items") or [] if not _owned(spec, items)]
+    for spec in carry + list(cur.get("items") or []):
+        key = spec.split("|")[0]
+        done = _owned(spec, items)
+        chip = {"key": key, "name": item_ru.get(key) or key.replace("_", " ").title(), "icon": "items/" + key,
+                "done": done}
+        chips.append(chip)
+        if not done and nxt is None:
+            nxt = dict(chip)
+            timing = timings.get(key)
+            if timing is not None:
+                left = timing - minute
+                nxt["status"] = ("у про к " + mmss(timing)) if left >= 0 else ("опоздал на " + mmss(-left))
+                nxt["color"] = TEXT if left >= 0 else BAD
+            else:
+                nxt["status"], nxt["color"] = "следующий", TEXT
+    mode = cur.get("mode") or ""
+    return {"n": idx + 1, "of": len(stages), "span": span, "mode": mode,
+            "mode_color": WARN if mode.startswith("агрес") else GOOD, "goal": cur.get("goal") or "",
+            "items": chips, "next": nxt}
 
 
 def ratio(value, total):
@@ -570,7 +613,18 @@ def live_texts(f):
         out["item_status"] = (item_status(f["item"]), f["item"]["color"])
     if f["toast"]:
         out["toast"] = (f["toast"], None)
+    sg = f.get("stage")
+    if sg and sg["next"]:
+        out["stage_next"] = (sg["next"]["status"], sg["next"]["color"])
     return out
+
+
+def stage_layout(sg):
+    """Этап без тикающего срока «у про к / опоздал на» — тот меняется через itemconfigure."""
+    if not sg:
+        return sg
+    nxt = sg["next"] and {k: v for k, v in sg["next"].items() if k not in ("status", "color")}
+    return dict(sg, next=nxt)
 
 
 def layout_key(f):
@@ -579,7 +633,7 @@ def layout_key(f):
     return (f["visible"], h.get("hero"), h.get("hero_icon"), f["end"],
             None if cs is None else cs["pace"] is None,
             None if it is None else (it["name"], it.get("icon")),
-            f["deaths"], f["toast"] is None, f["note"], f["draft"])
+            f["deaths"], f["toast"] is None, f["note"], f["draft"], stage_layout(f.get("stage")))
 
 
 def render_plan(last, f, icons_same=True):
@@ -613,6 +667,13 @@ def frame_lines(f):
     it = f["item"]
     if it:
         lines.append(("%s %s" % (it["name"], item_status(it)), it["color"]))
+    sg = f.get("stage")
+    if sg:
+        lines.append(("Этап %d/%d · %s · %s" % (sg["n"], sg["of"], sg["span"], sg["mode"]), sg["mode_color"]))
+        lines.append(("Цель: " + sg["goal"], TEXT))
+        lines.append(("Предметы: " + ", ".join(("✓ " if c["done"] else "") + c["name"] for c in sg["items"]), MUTED))
+        if sg["next"]:
+            lines.append(("Дальше %s · %s" % (sg["next"]["name"], sg["next"]["status"]), sg["next"]["color"]))
     d = f["deaths"]
     if d:
         lines.append(("Смертей %d — лимит %d" % (d["count"], d["limit"]), d["color"]))
@@ -847,7 +908,8 @@ class OverlayWindow:
         if f["end"]:
             y = self._draw_end(f["end"], y + gap, pad)
         else:
-            for part, draw in (("cs", self._draw_cs), ("item", self._draw_item), ("deaths", self._draw_deaths),
+            for part, draw in (("cs", self._draw_cs), ("item", self._draw_item), ("stage", self._draw_stage),
+                               ("deaths", self._draw_deaths),
                                ("toast", self._draw_toast), ("note", self._draw_note), ("draft", self._draw_draft)):
                 if f[part]:
                     y = draw(f[part], y + gap, pad)
@@ -916,6 +978,49 @@ class OverlayWindow:
         self._live["item_status"] = self._text(W - pad, y + rh / 2, item_status(it), name_f, COLORS[it["color"]],
                                                anchor="e")
         return y + rh
+
+    def _draw_stage(self, sg, y, pad):
+        """Этап: «ЭТАП 2/3 · 18–30 МИН» и как играть; цель; иконки предметов (есть — зелёная рамка, следующий —
+        золотая); строка «дальше … · срок»."""
+        c, s, W = self.canvas, self.scale, self.width
+        label_f, mode_f, goal_f, next_f = self.font(8, semi=True), self.font(9, semi=True), self.font(9), self.font(10)
+        self._hair(y - round(6 * s), pad)
+        rh = self.line_h(mode_f)
+        self._text(pad, y + rh / 2, ("ЭТАП %d/%d · %s" % (sg["n"], sg["of"], sg["span"])).upper(), label_f, DIM,
+                   anchor="w")
+        self._text(W - pad, y + rh / 2, sg["mode"].upper(), mode_f, COLORS[sg["mode_color"]], anchor="e")
+        y += rh + round(4 * s)
+        if sg["goal"]:
+            tid = self._text(pad, y, sg["goal"], goal_f, COLORS[TEXT], width=W - 2 * pad)
+            y = c.bbox(tid)[3] + round(6 * s)
+        x, row_h = pad, 0
+        nxt_key = sg["next"]["key"] if sg["next"] else None
+        for chip in sg["items"]:
+            img = self._icon(chip["icon"], ICON_H["item"])
+            if not img:
+                continue
+            w, h = img.width(), img.height()
+            c.create_image(x, y, image=img, anchor="nw")
+            ring = COLORS[GOOD] if chip["done"] else GOLD if chip["key"] == nxt_key else None
+            if ring:
+                c.create_rectangle(x - 1, y - 1, x + w, y + h, outline=ring, width=max(1, round(2 * s)))
+            if chip["done"]:
+                self._text(x + w - round(2 * s), y + h - round(1 * s), "✓", self.font(9, semi=True), COLORS[GOOD],
+                           anchor="se")
+            x += w + round(8 * s)
+            row_h = max(row_h, h)
+        if row_h:
+            y += row_h + round(6 * s)
+        if sg["next"]:
+            nf = sg["next"]
+            nh = self.line_h(next_f)
+            self._text(pad, y + nh / 2, "Дальше " + nf["name"], next_f, COLORS[TEXT], anchor="w")
+            self._live["stage_next"] = self._text(W - pad, y + nh / 2, nf["status"], next_f, COLORS[nf["color"]],
+                                                  anchor="e")
+            y += nh
+        else:
+            y -= round(6 * s)
+        return y
 
     def _draw_deaths(self, d, y, pad):
         c, s, W = self.canvas, self.scale, self.width
