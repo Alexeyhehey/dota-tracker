@@ -268,6 +268,37 @@ class OverlayModel:
             self._tips_cache = (key, tips)
         return self._tips_cache[1]
 
+    def _extras(self, enemies, hero_id, picking):
+        """Две строки сверх советов: кого из моих героев брать (пока идёт выбор) и главная угроза моему герою.
+        Без сети и модели: draft.advise по личной и про-статистике матчапов. Нет данных — пустые строки."""
+        key = (tuple(enemies), hero_id, picking)
+        cache = getattr(self, "_extras_cache", (None, None))
+        if cache[0] == key:
+            return cache[1]
+        out = {"pick": None, "threat": None}
+        try:
+            import draft
+            if self.draft_data is None:
+                self.draft_data = draft.load_draft()
+            data = draft.current_data(self.draft_data)
+            by_key = {row[1]: hid for hid, row in data["heroes"].items()}
+            ids = [int(by_key[k]) for k in enemies if k in by_key]
+            mine = str(hero_id) if hero_id is not None and str(hero_id) in data["core"] else None
+            if ids:
+                advice = draft.advise(ids, hero_id=mine, data=data)
+                if picking and advice["ranking"]:
+                    names = [data["heroes"][r["hero"]][0] for r in advice["ranking"][:2]]
+                    out["pick"] = "Бери " + names[0] + (" или " + names[1] if len(names) > 1 else "")
+                if mine and advice["enemies"] and advice["enemies"][0]["danger"]:
+                    e = advice["enemies"][0]
+                    games, wins = e["me"]
+                    mine_txt = " (у тебя %d из %d)" % (wins, games) if games else ""
+                    out["threat"] = "Главная угроза — " + e["name"] + mine_txt
+        except Exception:  # noqa: BLE001 — нет draft.json: просто без этих строк
+            pass
+        self._extras_cache = (key, out)
+        return out
+
     def frame(self):
         """Кадр для окна (dict). visible — показывать ли окно; остальные поля — структура для рисования:
         header {hero, clock}; end {results} (после игры) или cs, item, deaths, toast, note; lines — то же плоским
@@ -368,7 +399,9 @@ class OverlayModel:
                 if not enemies:
                     enemies = screen_enemy_picks(st, self.screen_draft)
                     source = "screen"
+                extras = self._extras(enemies, hero_id, game_state == HERO_SELECTION) if enemies else {}
                 f["draft"] = {"known": bool(enemies), "source": source,
+                              "pick": extras.get("pick"), "threat": extras.get("threat"),
                               "tips": self._tips(enemies, hero_id) if enemies else [],
                               "enemies": [{"name": self.heroes.name_for_key(k) or k.replace("_", " ").title(),
                                            "icon": "heroes/" + k if k in self.heroes.by_key else None}
@@ -450,6 +483,7 @@ def frame_lines(f):
     dr = f["draft"]
     if dr and dr["known"]:
         lines.append(("Враги: " + ", ".join(e["name"] for e in dr["enemies"]), MUTED))
+        lines += [(dr[k], WARN if k == "threat" else GOOD) for k in ("pick", "threat") if dr.get(k)]
         lines += [("%s: %s" % (label.capitalize(), tip), TEXT) for label, tip in zip(DRAFT_LABELS, dr["tips"])]
     elif dr:
         lines.append((NO_DRAFT_TEXT, MUTED))
@@ -765,6 +799,11 @@ class OverlayWindow:
             x += w + gap
             row_h = max(row_h, h)
         y += row_h + round(10 * s)
+        for k, color in (("pick", GOOD), ("threat", WARN)):
+            if d.get(k):
+                line_f = self.font(9, semi=True)
+                tid = self._text(pad, y, d[k], line_f, COLORS[color], width=W - 2 * pad)
+                y = c.bbox(tid)[3] + round(6 * s) if tid else y + self.line_h(line_f) + round(6 * s)
         if not d["tips"]:
             return y - round(10 * s)
         self._hair(y - round(5 * s), pad)

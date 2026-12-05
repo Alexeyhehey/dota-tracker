@@ -246,7 +246,8 @@ class DraftPanelTest(unittest.TestCase):
         self.m.handle(st)
         f = self.m.frame()
         self.assertEqual(f["header"]["clock"], "выбор героев")
-        self.assertEqual(f["draft"], {"known": False, "source": "screen", "tips": [], "enemies": []})
+        self.assertEqual(f["draft"], {"known": False, "source": "screen", "pick": None, "threat": None,
+                                      "tips": [], "enemies": []})
         self.assertEqual(f["note"]["text"], "Не умирай")
         self.assertIn((overlay.NO_DRAFT_TEXT, overlay.MUTED), f["lines"])
 
@@ -469,3 +470,39 @@ class AlertTest(unittest.TestCase):
         st["player"]["gold"] = 400
         m.handle(st)
         self.assertEqual(m.frame()["toast"], "Нет выкупа: не хватает 2000 золота")
+
+class DraftExtrasTest(unittest.TestCase):
+    """«Бери …» на выборе героев и «Главная угроза» после выбора — по draft.advise, без сети."""
+
+    def _model(self, enemies):
+        m = overlay.OverlayModel(sample_path=None)
+
+        class SD:
+            def picks(self):
+                return {"radiant": [], "dire": list(enemies)}
+
+            def start(self, **kw):
+                pass
+
+            def stop(self):
+                pass
+
+            def reset(self, *a):
+                pass
+
+        m.screen_draft = SD()
+        return m
+
+    def test_pick_while_selecting_and_threat_after(self):
+        m = self._model(["phantom_assassin", "crystal_maiden", "viper"])
+        base = {"map": {"matchid": "1", "clock_time": -30}, "player": {"team_name": "radiant"}}
+        m.handle(dict(base, map=dict(base["map"], game_state=overlay.HERO_SELECTION), hero={"name": ""}))
+        d = m.frame()["draft"]
+        if not d["known"] or d["pick"] is None:
+            self.skipTest("нет docs/data/draft.json")
+        self.assertTrue(d["pick"].startswith("Бери "))
+        m.handle(dict(base, map=dict(base["map"], game_state=overlay.STRATEGY_TIME),
+                      hero={"name": "npc_dota_hero_spectre"}))
+        d = m.frame()["draft"]
+        self.assertIsNone(d["pick"])
+        self.assertTrue(d["threat"] is None or d["threat"].startswith("Главная угроза — "))
