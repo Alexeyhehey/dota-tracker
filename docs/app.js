@@ -29,8 +29,9 @@ function fmt(n, d) {
   if (d == null) d = Number.isInteger(n) ? 0 : 1;
   return n.toFixed(d).replace(".", ",");
 }
+const outcomeText = (win) => win == null ? "Исход неизвестен" : win ? "Победа" : "Поражение";
 const pct = (w, g, d = 0) => (g ? fmt((w / g) * 100, d) + " %" : "—");
-const dur = (s) => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+const dur = (s) => s == null ? "—" : Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 const dt = (t, long) =>
   new Date(t * 1000).toLocaleString("ru-RU", long
     ? { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }
@@ -207,13 +208,14 @@ function viewHome() {
   add(f, fact(`${m.w} / ${m.l}`, "победы / поражения в рейтинге с якоря"),
     fact(m.wr30 == null ? "—" : fmt(m.wr30 * 100, 1) + " %", "винрейт последних 30 рейтинговых"),
     fact(m.per_game ? "±" + m.per_game : "—", "MMR за игру"),
-    fact(`${o.wins} / ${o.games}`, "победы / игры за всё время"));
+    fact([o.wins, o.decided ?? o.games].join(" / "), "победы / матчи с известным исходом"));
   card.append(f);
   if (m.note) card.append(h("p", "note", m.note + " (по счёту игр было бы " + fmt(m.est_raw, 0) + ")."));
   if (m.unranked) card.append(h("p", "note", "Неранговых игр после якоря: " + m.unranked + ". Они MMR не меняют."));
-  card.append(h("p", "note", m.games_needed == null
-    ? "При винрейте 50 % и ниже рейтинг не растёт."
-    : "До цели при текущем винрейте: примерно " + fmt(m.games_needed, 0) + " игр."));
+  card.append(h("p", "note", m.games_needed === 0 ? "Цель достигнута."
+    : m.games_needed != null ? "До цели при текущем винрейте: примерно " + fmt(m.games_needed, 0) + " игр."
+    : m.wr30 == null ? "Пока недостаточно данных для прогноза."
+    : "При таком винрейте прогнозируемого прироста нет."));
   root.append(card);
   const sec = h("div", "grid");
   sec.style.marginTop = "16px";
@@ -227,7 +229,7 @@ function viewHome() {
     const dl = h("dl");
     const row = (k, v) => add(dl, h("dt", null, k), h("dd", "num", v));
     row("Игры", d.games);
-    row("Винрейт", pct(d.wins, d.games));
+    row("Винрейт", pct(d.wins, d.decided ?? d.games));
     row("Последние 10", d.last10[1] ? `${d.last10[0]} из ${d.last10[1]} (${pct(d.last10[0], d.last10[1])})` : "—");
     row("GPM, последние 10", fmt(d.avg.last10.gpm, 0));
     row("Целей выполнено", `${ok} из ${d.goals.length}`);
@@ -240,8 +242,8 @@ function viewHome() {
   rec.append(h("h2", null, "Последние 20 игр"));
   const strip = h("div", "strip");
   S.p.matches.slice(0, 20).forEach((x) => {
-    const a = link("#/match/" + x.id, x.win ? "В" : "П", x.win ? "w" : "l");
-    a.title = `${heroName(x.hero)}, ${x.win ? "победа" : "поражение"}, ${dt(x.t)}`;
+    const a = link("#/match/" + x.id, x.win == null ? "?" : x.win ? "В" : "П", x.win == null ? "" : x.win ? "w" : "l");
+    a.title = `${heroName(x.hero)}, ${outcomeText(x.win)}, ${dt(x.t)}`;
     a.setAttribute("aria-label", a.title);
     strip.append(a);
   });
@@ -271,7 +273,7 @@ function viewHero(id) {
   const body = h("div");
   body.style.marginTop = "16px";
   body.append(add(h("div", "hd"), h("h1", null, heroName(id))));
-  body.append(h("p", "muted num", `${d.games} игр, винрейт ${pct(d.wins, d.games)}, последние 10: ${d.last10[0]} из ${d.last10[1]}`));
+  body.append(h("p", "muted num", `${d.games} игр, винрейт ${pct(d.wins, d.decided ?? d.games)}, последние 10: ${d.last10[0]} из ${d.last10[1]}`));
   const gp = h("section", "panel");
   gp.style.marginTop = "16px";
   gp.append(h("h2", null, "Цели"));
@@ -296,8 +298,8 @@ function viewHero(id) {
       .map((i) => ({ x: base + i + 1, label: dshort(ser[i].t) }));
   };
   const pts = (k, unit) => ser.map((s, i) => ({
-    x: base + i + 1, y: s[k], cls: s.win ? "p-win" : "p-loss",
-    title: `${dshort(s.t)}: ${fmt(s[k])}${unit || ""}, ${s.win ? "победа" : "поражение"}`,
+    x: base + i + 1, y: s[k], cls: s.win == null ? "" : s.win ? "p-win" : "p-loss",
+    title: `${dshort(s.t)}: ${fmt(s[k])}${unit || ""}, ${outcomeText(s.win)}`,
   }));
   const charts = h("div", "grid wide");
   charts.style.marginTop = "16px";
@@ -393,7 +395,7 @@ function viewMatches(q) {
     const tr = h("tr", "click");
     tr.addEventListener("click", () => { location.hash = "#/match/" + m.id; });
     add(tr, add(h("td"), link("#/match/" + m.id, dt(m.t))), add(h("td"), heroCell(m.hero)),
-      h("td", m.win ? "win" : "loss", m.win ? "Победа" : "Поражение"),
+      h("td", m.win == null ? "muted" : m.win ? "win" : "loss", outcomeText(m.win)),
       h("td", "r", `${m.k}/${m.d}/${m.a}`), h("td", "r hide-s", dur(m.dur)),
       h("td", "r", `${m.lh} / ${m.dn}`), h("td", "r hide-s", m.gpm),
       add(h("td"), m.ranked ? h("span", "badge rk", "рейтинг") : h("span", "muted", "—")),
@@ -432,7 +434,7 @@ function viewMatch(id) {
   if (!m) return add(h("div"), state("Матч не найден. Вернитесь к списку матчей."), add(h("p", "state"), link("#/matches", "К списку матчей")));
   const root = h("div");
   const hd = h("section", "panel mhead");
-  add(hd, heroCell(m.hero), h("span", "res " + (m.win ? "win" : "loss"), m.win ? "Победа" : "Поражение"),
+  add(hd, heroCell(m.hero), h("span", "res " + (m.win == null ? "muted" : m.win ? "win" : "loss"), outcomeText(m.win)),
     h("span", "muted num", dt(m.t, true)), m.ranked ? h("span", "badge rk", "рейтинг") : h("span", "badge", "обычная"));
   const f = h("div", "facts");
   const fact = (v, t) => add(h("div"), h("b", "num", v), h("span", null, t));
@@ -457,7 +459,7 @@ function viewMatch(id) {
         marks.push({ x, y: bn.lh[k][0], title: `${P50} к ${x}-й: ${bn.lh[k][0]}` });
         marks.push({ x, y: bn.lh[k][1], cls: "r2", title: `${P75} к ${x}-й: ${bn.lh[k][1]}` });
       });
-      const pts = m.lh5.map((y, i) => ({ x: (i + 1) * 5, y, cls: m.win ? "p-win" : "p-loss", title: `${(i + 1) * 5}-я минута: ${y} крипов` }));
+      const pts = m.lh5.map((y, i) => ({ x: (i + 1) * 5, y, cls: m.win == null ? "" : m.win ? "p-win" : "p-loss", title: `${(i + 1) * 5}-я минута: ${y} крипов` }));
       const ticks = pts.map((p) => ({ x: p.x, label: p.x + "'" })).filter((_, i, a) => a.length < 8 || i % 2 === 1 || i === a.length - 1);
       const cs = sec("Крипы по минутам");
       cs.append(lineChart({ points: pts, marks, xTicks: ticks, ma: false, label: "Крипы по минутам", yMin: 0 }),
@@ -470,7 +472,7 @@ function viewMatch(id) {
       const dis = Object.fromEntries((m.dis || []).map((x) => [x.from, x]));
       buys.forEach(([k, t]) => {
         const x = dis[k];
-        const tail = !x ? "" : x.to ? ` → в ${itemName(x.to)} к ${Math.round(x.min)}-й` : " → продан/разобран";
+        const tail = !x ? "" : x.to ? ` · возможный компонент для ${itemName(x.to)} к ${Math.round(x.min)}-й` : " · отсутствует в итоговом инвентаре";
         ic.append(iconFig(k, fmt(t) + " мин" + tail));
       });
       ps.append(ic);

@@ -56,7 +56,7 @@ def build():
         path = os.path.join(DATA, "p%d.json" % player["account_id"])
         for match in load(path, {}).get("matches", []):
             hid = str(match.get("hero"))
-            if match.get("lite") or hid not in me:
+            if match.get("lite") or hid not in me or match.get("win") is None:
                 continue
             for enemy in match.get("en") or []:
                 eid = str(enemy)

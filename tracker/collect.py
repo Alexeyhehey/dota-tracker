@@ -5,6 +5,7 @@ python tracker/collect.py --bench    заодно пересчитать эта�
 python tracker/collect.py --refetch ID[,ID...]  заново загрузить детали указанных матчей
 """
 import json
+import math
 import os
 import statistics
 import sys
@@ -23,6 +24,7 @@ PROJECT = ["hero_id", "kills", "deaths", "assists", "last_hits", "denies", "gold
 TRACK_CHEAP = {"dust", "gem", "ward_sentry", "ward_dispenser", "magic_wand"}
 MEDALS = ["Herald", "Guardian", "Crusader", "Archon", "Legend", "Ancient", "Divine", "Immortal"]
 MAX_FETCH = 150
+DETAIL_VERSION = 2
 
 
 def load(path, default):
@@ -110,9 +112,11 @@ def update_bench(cfg, force=False):
 # ---------- матчи ----------
 
 def lite(row, by_id):
-    win = (row["player_slot"] < 128) == bool(row["radiant_win"])
+    side = row.get("player_slot")
+    outcome = row.get("radiant_win")
+    win = (side < 128) == outcome if isinstance(side, int) and isinstance(outcome, bool) else None
     return {"id": row["match_id"], "t": row["start_time"], "hero": row["hero_id"], "win": win,
-            "dur": row["duration"], "k": row["kills"], "d": row["deaths"], "a": row["assists"],
+            "dur": row.get("duration"), "k": row.get("kills"), "d": row.get("deaths"), "a": row.get("assists"),
             "lh": row.get("last_hits"), "dn": row.get("denies"), "gpm": row.get("gold_per_min"),
             "xpm": row.get("xp_per_min"), "ranked": row.get("lobby_type") == 7,
             "party": row.get("party_size"), "lane_role": row.get("lane_role"),
@@ -128,41 +132,49 @@ def lobby_mmr(players):
 
 
 def compact(d, row, I, by_id):
-    me = next(p for p in d["players"] if p["player_slot"] == row["player_slot"])
+    players = [p for p in d.get("players") or [] if isinstance(p.get("player_slot"), int)]
+    me = next((p for p in players if p["player_slot"] == row.get("player_slot")), None)
+    if me is None:
+        raise ValueError("OpenDota пока не вернул слот игрока")
+    row = {**row, **{k: me[k] for k in PROJECT if row.get(k) is None and me.get(k) is not None}}
+    if row.get("radiant_win") is None and isinstance(d.get("radiant_win"), bool):
+        row["radiant_win"] = d["radiant_win"]
     rad = me["player_slot"] < 128
     lh_t = me.get("lh_t") or []
     buys = {}
     for x in me.get("purchase_log") or []:
-        k = x["key"]
-        if k in buys or k not in I:
+        k, when = x.get("key"), x.get("time")
+        if k in buys or k not in I or not isinstance(when, (int, float)):
             continue
         cost = I[k].get("cost") or 0
-        if (cost >= 1000 and x["time"] > 0) or k in TRACK_CHEAP:
-            buys[k] = round(max(x["time"], 0) / 60, 1)
-    enemies = [p for p in d["players"] if (p["player_slot"] < 128) != rad]
-    allies = [p for p in d["players"] if (p["player_slot"] < 128) == rad and p is not me]
+        if (cost >= 1000 and when > 0) or k in TRACK_CHEAP:
+            buys[k] = round(max(when, 0) / 60, 1)
+    enemies = [p for p in players if (p["player_slot"] < 128) != rad]
+    allies = [p for p in players if (p["player_slot"] < 128) == rad and p is not me]
     final = {by_id.get(me.get(f)) for f in INVENTORY_FIELDS} - {None}
     rec = lite(row, by_id)
     rec.pop("lite")
     rec.update({
         "hd": me.get("hero_damage"), "td": me.get("tower_damage"), "rank": me.get("rank_tier"),
-        "lobby_mmr": lobby_mmr(d["players"]),
-        "parsed": bool(lh_t), "lh5": [lh_t[i] for i in range(5, len(lh_t), 5)],
+        "lobby_mmr": lobby_mmr(players), "dv": DETAIL_VERSION,
+        "parsed": bool(d.get("version") or any(v is not None for v in lh_t)), "lh5": [lh_t[i] for i in range(5, len(lh_t), 5)],
         "dn10": me["dn_t"][10] if len(me.get("dn_t") or []) > 10 else None,
         "lane_eff": me.get("lane_efficiency_pct"), "nt": by_id.get(me.get("item_neutral")),
-        "buys": buys, "en": [p["hero_id"] for p in enemies], "al": [p["hero_id"] for p in allies],
+        "buys": buys, "en": [p["hero_id"] for p in enemies if p.get("hero_id")], "al": [p["hero_id"] for p in allies if p.get("hero_id")],
         "eni": {str(p["hero_id"]): [by_id[p["item_%d" % i]] for i in range(6) if p.get("item_%d" % i) in by_id]
-                for p in enemies},
-        "nw": me.get("net_worth"), "gsrc": gold_sources(me), "ec": enemy_carry(enemies),
-        "dis": disassembled(me.get("purchase_log") or [], final, I),
+                for p in enemies if p.get("hero_id")},
+        "nw": me.get("net_worth"), "gsrc": gold_sources(me), "ec": enemy_networth_leader(enemies),
+        "dis": disassembled(me.get("purchase_log") or [], final, I) if any(
+            me.get(field) is not None for field in INVENTORY_FIELDS[:6]) else [],
     })
     return rec
 
 
 INVENTORY_FIELDS = ["item_%d" % i for i in range(6)] + ["backpack_%d" % i for i in range(3)] + ["item_neutral"]
 # Причины золота Dota (EDOTA_GoldModifyReason): 12 — убийство героя, 13 — крипы на линии, 14 — нейтралы;
-# отрицательные (смерть 1, выкуп 2) не считаем.
+# Смерть, выкуп и продажа предметов не входят в заработок.
 GOLD_KILL, GOLD_FARM = {"12"}, {"13", "14"}
+GOLD_EXCLUDED = {"1", "2", "6"}
 
 
 def gold_sources(me):
@@ -172,15 +184,15 @@ def gold_sources(me):
         return None
     out = {"kill": 0, "farm": 0, "other": 0}
     for k, v in reasons.items():
-        if not isinstance(v, (int, float)) or v <= 0:
+        if str(k) in GOLD_EXCLUDED or not isinstance(v, (int, float)) or v <= 0:
             continue
         out["kill" if str(k) in GOLD_KILL else "farm" if str(k) in GOLD_FARM else "other"] += int(v)
     return out
 
 
-def enemy_carry(enemies):
-    """Вражеский керри = враг с наибольшим нетворсом в конце игры (его крипы, золото, ряд крипов по 5 минут)."""
-    rich = [p for p in enemies if p.get("net_worth") is not None]
+def enemy_networth_leader(enemies):
+    """Враг с наибольшим итоговым нетворсом. Роль игрока из него не выводится."""
+    rich = [p for p in enemies if p.get("hero_id") and isinstance(p.get("net_worth"), (int, float))]
     if not rich:
         return None
     p = max(rich, key=lambda x: x["net_worth"])
@@ -198,23 +210,31 @@ def _parts(key, I, depth=0):
     return out
 
 
+ABSORBED_ITEMS = {"ultimate_scepter", "ultimate_scepter_2", "aghanims_shard", "moon_shard", "consumable_scepter"}
+
+
 def disassembled(purchase_log, final, I):
-    """Крупные предметы, которых нет в конце игры: куплен X, позже собран Y из общей с X части, а X нет в
-    инвентаре — значит X разобран в Y (минута — когда собран Y; сама разборка была между покупками).
-    Нет такого Y — предмет продан или разобран без пересборки ("to": None). OpenDota разборки не пишет, это вывод."""
-    buys = [(x.get("time", 0), x.get("key")) for x in purchase_log if x.get("key") in I]
-    out, seen = [], set()
-    for t, key in buys:
-        if key in seen or key in final or (I[key].get("cost") or 0) < 2000 or not I[key].get("components"):
+    """Исчезнувшие снаряжения и возможные связи по покупкам компонентов."""
+    buys = sorted((x["time"], x["key"]) for x in purchase_log
+                  if x.get("key") in I and isinstance(x.get("time"), (int, float)))
+    last_purchase = {key: when for when, key in buys}
+    parts = {key: _parts(key, I) for key in last_purchase}
+    out = []
+    for key, when in last_purchase.items():
+        if key in final or key in ABSORBED_ITEMS or (I[key].get("cost") or 0) < 2000 or not parts[key]:
             continue
-        seen.add(key)
-        if any(key in _parts(k2, I) for _t2, k2 in buys if k2 in final):
-            continue  # вошёл в предмет старше (Yasha → Manta, Dragon Lance → Abyssal): это апгрейд, не разборка
-        mine = _parts(key, I)
-        later = next((k2 for t2, k2 in buys if t2 > t and k2 != key and k2 in final and _parts(k2, I) & mine), None)
-        t2 = next((t2 for t2, k2 in buys if t2 > t and k2 == later), None) if later else None
-        out.append({"from": key, "bought": round(max(t, 0) / 60, 1), "to": later,
-                    "min": round(t2 / 60, 1) if t2 is not None else None})
+        later = [(t, item) for t, item in buys if t > when and item in final]
+        if any(key in parts[item] for _, item in later):
+            continue  # апгрейд X вошёл в итоговый Y
+        suggested = None
+        for t, item in later:
+            common = parts[key] & parts[item]
+            if any(not any(when < tc <= t and kc == component for tc, kc in buys) for component in common):
+                suggested = (t, item)
+                break
+        t, item = suggested or (None, None)
+        out.append({"from": key, "bought": round(max(when, 0) / 60, 1), "to": item,
+                    "min": round(t / 60, 1) if t is not None else None})
     return out
 
 
@@ -222,11 +242,13 @@ STAR_MMR = 154  # ширина одной звезды медали до Divine 
 
 
 def rt_range(rt):
-    """Диапазон MMR медали по rank_tier OpenDota (например 44 = Legend IV). Immortal — только нижняя граница."""
-    if not rt:
+    """Диапазон MMR медали по rank_tier OpenDota (например 44 = Archon IV). Immortal — только нижняя граница."""
+    if not isinstance(rt, int):
         return None, None
-    t, s = divmod(int(rt), 10)
-    if t >= 8:
+    t, s = divmod(rt, 10)
+    if not 1 <= t <= 8:
+        return None, None
+    if t == 8:
         return 35 * STAR_MMR, None
     s = max(1, min(5, s or 1))
     floor = ((t - 1) * 5 + (s - 1)) * STAR_MMR
@@ -247,12 +269,12 @@ def mmr_block(p, matches, prof):
     лобби в последних рейтинговых играх (у OpenDota это rank_tier игроков матча)."""
     rt = prof.get("rank_tier") or 0
     medal = None
-    if rt:
-        t, s = divmod(rt, 10)
-        medal = "%s %s" % (MEDALS[t - 1], ["I", "II", "III", "IV", "V"][s - 1]) if t < 8 and s else MEDALS[t - 1]
     floor, ceil = rt_range(rt)
+    if floor is not None:
+        t, s = divmod(rt, 10)
+        medal = "%s %s" % (MEDALS[t - 1], ["I", "II", "III", "IV", "V"][s - 1]) if t < 8 and 1 <= s <= 5 else MEDALS[t - 1]
     since = [m for m in matches if m["t"] >= p["anchor_time"]]
-    ranked = [m for m in since if m["ranked"]]
+    ranked = [m for m in since if m["ranked"] and m.get("win") is not None]
     w = sum(m["win"] for m in ranked)
     lo = len(ranked) - w
     raw = p["mmr_anchor"] + p["mmr_per_game"] * (w - lo)
@@ -261,15 +283,16 @@ def mmr_block(p, matches, prof):
         est, note = floor, "оценка ниже медали %s — подняли до её нижней границы" % medal
     elif ceil is not None and raw > ceil:
         est, note = ceil, "оценка выше медали %s — опустили до её верхней границы" % medal
-    last = [m for m in sorted(matches, key=lambda m: -m["t"]) if m["ranked"]][:30]
+    last = [m for m in sorted(matches, key=lambda m: -m["t"]) if m["ranked"] and m.get("win") is not None][:30]
     wr = sum(m["win"] for m in last) / len(last) if last else None
-    need = None
-    if wr and wr > 0.5:
-        need = round((p["mmr_target"] - est) / p["mmr_per_game"] / (2 * wr - 1))
+    remaining = max(0, p["mmr_target"] - est)
+    need = 0 if remaining == 0 else None
+    if remaining and wr and wr > 0.5 and p["mmr_per_game"] > 0:
+        need = math.ceil(remaining / p["mmr_per_game"] / (2 * wr - 1))
     lobby = [m["lobby_mmr"] for m in sorted(matches, key=lambda m: -m["t"])
              if m["ranked"] and m.get("lobby_mmr")][:10]
     return {"anchor": p["mmr_anchor"], "anchor_time": p["anchor_time"], "est": est, "est_raw": raw, "note": note,
-            "w": w, "l": lo, "unranked": len(since) - len(ranked),
+            "w": w, "l": lo, "unranked": sum(not m["ranked"] for m in since),
             "target": p["mmr_target"], "per_game": p["mmr_per_game"], "medal": medal, "medal_floor": floor,
             "medal_ceil": ceil, "lobby_mmr": round(sum(lobby) / len(lobby)) if lobby else None,
             "lobby_n": len(lobby),
@@ -293,6 +316,8 @@ def hero_block(hid, hc, ms, bench_h, I):
     stats = lambda s: {k: avg([x[k] for x in s]) for k in keys}
     items = {}
     for m in ms:
+        if m.get("win") is None:
+            continue
         b = m.get("buys") or {}
         for k in set(m.get("items") or []) | set(b):
             it = I.get(k) or {}
@@ -306,6 +331,8 @@ def hero_block(hid, hc, ms, bench_h, I):
     items = sorted(([k, g, w, avg(t)] for k, (g, w, t) in items.items()), key=lambda x: -x[1])[:16]
     mu = {}
     for m in ms:
+        if m.get("win") is None:
+            continue
         for e in m.get("en") or []:
             g = mu.setdefault(e, [0, 0])
             g[0] += 1
@@ -339,8 +366,9 @@ def hero_block(hid, hc, ms, bench_h, I):
                   "value": avg([s["d"] for s in last5_all]), "more": False})
     for g in goals:
         g["ok"] = None if g["value"] is None else (g["value"] >= g["target"] if g["more"] else g["value"] <= g["target"])
-    last10 = ms[-10:]
-    return {"games": len(ms), "wins": sum(m["win"] for m in ms),
+    decided = [m for m in ms if m.get("win") is not None]
+    last10 = decided[-10:]
+    return {"games": len(ms), "decided": len(decided), "wins": sum(m["win"] for m in decided),
             "last10": [sum(m["win"] for m in last10), len(last10)],
             "avg": {"all": stats(series), "last10": stats(series[-10:])},
             "series": series, "items": items, "matchups": mu, "goals": goals}
@@ -352,34 +380,54 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None):
     path = os.path.join(DATA, "p%d.json" % aid)
     old = load(path, {})
     store = {m["id"]: m for m in old.get("matches", [])}
-    state = old.get("state") or {"req": {}}
+    state = old.get("state") or {}
+    state.setdefault("req", {})
     q = "players/%d/matches?significant=0&" % aid + "&".join("project=" + f for f in PROJECT)
-    rows = od.get(q)
+    rows = {row["match_id"]: row for row in od.get(q)
+            if all(row.get(key) is not None for key in ("match_id", "hero_id", "start_time", "player_slot"))}
+    # recentMatches и список матчей могут обновиться в разное время.
+    details = {}
+    refetched = set()
+    for mid in sorted(refetch - rows.keys()):
+        try:
+            detail = od.get("matches/%d" % mid)
+        except Exception as exc:
+            print("пропуск", mid, exc)
+            continue
+        me = next((entry for entry in detail.get("players") or [] if entry.get("account_id") == aid), None)
+        if me and me.get("hero_id") and detail.get("start_time") is not None:
+            rows[mid] = {**me, "match_id": mid, **{key: detail.get(key)
+                         for key in ("start_time", "duration", "radiant_win", "lobby_type")}}
+            details[mid] = detail
     now = time.time()
     fetched = 0
-    for row in rows:
-        mid = row["match_id"]
-        hid = str(row["hero_id"])
+    for mid, row in sorted(rows.items(), key=lambda pair: (pair[0] not in refetch, -pair[0])):
+        hid = str(row.get("hero_id"))
         age = (now - row["start_time"]) / 86400
         rec = store.get(mid)
-        if hid not in cfg["heroes"] or age > cfg["detail_days"]:
-            if rec is None:
-                store[mid] = lite(row, by_id)
+        if rec is None or rec.get("lite"):
+            store[mid] = lite(row, by_id)
+        migrate = rec and not rec.get("lite") and rec.get("dv") != DETAIL_VERSION
+        if mid not in refetch and (hid not in cfg["heroes"] or (age > cfg["detail_days"] and not migrate)):
             continue
         recent = age <= cfg["parse_request_days"]
-        need = mid in refetch or rec is None or rec.get("lite") or (
+        need = mid in refetch or rec is None or rec.get("lite") or migrate or (
             not rec.get("parsed") and recent and now - rec.get("fetched", 0) > 3 * 3600)
-        if not need or fetched >= MAX_FETCH:
+        if not need or (mid not in refetch and fetched >= MAX_FETCH):
             continue
+        fetched += 1
         try:
-            rec = compact(od.get("matches/%d" % mid), row, I, by_id)
-        except Exception as e:  # noqa: BLE001
+            updated = compact(details.get(mid) or od.get("matches/%d" % mid), row, I, by_id)
+        except Exception as e:  # noqa: BLE001 — сохраняем lite и пробуем следующий матч
             print("пропуск", mid, e)
             continue
-        rec["fetched"] = int(now)
-        store[mid] = rec
-        fetched += 1
-        if not rec["parsed"] and recent and str(mid) not in state["req"]:
+        if rec and rec.get("parsed") and not updated["parsed"]:
+            continue
+        updated["fetched"] = int(now)
+        store[mid] = updated
+        if mid in refetch:
+            refetched.add(mid)
+        if not updated["parsed"] and recent and str(mid) not in state["req"]:
             try:
                 od.post("request/%d" % mid)
                 state["req"][str(mid)] = int(now)
@@ -392,9 +440,9 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None):
     iname = lambda k: I.get(k, {}).get("dname", k)
     hist = {}
     for m in matches:
-        if m.get("lite"):
-            continue
         hid = str(m["hero"])
+        if m.get("lite") or hid not in cfg["heroes"]:
+            continue
         prev = hist.setdefault(hid, [])
         base = int(statistics.median(prev[-20:])) if len(prev) >= 5 else None
         tmp = dict(m, en_names=[H.get(e, {}).get("key") for e in m.get("en") or []])
@@ -403,20 +451,22 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None):
         m["flags"] = rules.flags(tmp, cfg["heroes"][hid], (bench.get("heroes") or {}).get(hid), base,
                                  lambda k: hname(next((i for i, h in H.items() if h["key"] == k), k)), iname)
         m["rv"] = rules.RULES_VERSION
-        prev.append(m["gpm"])
+        if m.get("gpm") is not None:
+            prev.append(m["gpm"])
 
     prof = od.get("players/%d" % aid)
     heroes = {hid: hero_block(hid, hc, [m for m in matches if str(m["hero"]) == hid and not m.get("lite")],
                               (bench.get("heroes") or {}).get(hid), I)
               for hid, hc in cfg["heroes"].items()}
     out = {"account_id": aid, "name": p["name"], "updated": int(now), "rules_version": rules.RULES_VERSION,
-           "overview": {"games": len(matches), "wins": sum(m["win"] for m in matches),
+           "overview": {"games": len(matches), "decided": sum(m.get("win") is not None for m in matches),
+                        "wins": sum(m.get("win") is True for m in matches),
                         "mmr": mmr_block(p, matches, prof)},
            "heroes": heroes, "matches": matches[::-1], "state": state}
     save(path, out)
     print("игрок %d: матчей %d, загружено деталей %d, разобрано %d" % (
         aid, len(matches), fetched, sum(1 for m in matches if m.get("parsed"))))
-    return out
+    return out, refetched
 
 
 def main():
@@ -434,8 +484,10 @@ def main():
         print("эталоны не обновлены:", e)
         bench = load(os.path.join(DATA, "bench.json"), {})
     used_h, used_i, players = set(), set(), []
+    loaded = set()
     for p in cfg["players"]:
-        out = collect_player(p, cfg, H, I, by_id, bench, refetch)
+        out, done = collect_player(p, cfg, H, I, by_id, bench, refetch)
+        loaded.update(done)
         players.append({"account_id": p["account_id"], "name": p["name"]})
         for m in out["matches"]:
             used_h.update([m["hero"]] + (m.get("en") or []) + (m.get("al") or []))
@@ -444,6 +496,8 @@ def main():
                 used_i.update(its)
         for hb in out["heroes"].values():
             used_i.update(x[0] for x in hb["items"])
+    if missing := refetch - loaded:
+        raise RuntimeError("не удалось получить запрошенные матчи: " + ", ".join(map(str, sorted(missing))))
     for hc in cfg["heroes"].values():
         used_i.update(hc["key_items"])
     const = {"heroes": {str(h): [H[h]["name"], H[h]["img"]] for h in used_h if h in H},

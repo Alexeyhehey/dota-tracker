@@ -14,7 +14,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rules  # noqa: E402
-from collect import DATA, ROOT, load, save  # noqa: E402
+from collect import DATA, ROOT, avg, load, save  # noqa: E402
 
 PROVIDERS = {
     "groq": ("https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY"),
@@ -63,11 +63,15 @@ def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False):
     core = hcfg["core"]
     prev = [s for s in hero_series if s["t"] < m["t"]][-10:]
     base = {}
-    if prev:
-        base["gpm_last10"] = round(sum(s["gpm"] for s in prev) / len(prev))
-        base["deaths_last10"] = round(sum(s["d"] for s in prev) / len(prev), 1)
+    gpm = avg(s.get("gpm") for s in prev)
+    deaths = avg(s.get("d") for s in prev)
+    if gpm is not None:
+        base["gpm_last10"] = round(gpm)
+    if deaths is not None:
+        base["deaths_last10"] = deaths
     f = {"match_id": m["id"], "hero": hn(m["hero"]), "role": "pos1" if hcfg["lane_role"] == 1 else "pos3",
-         "result": "победа" if m["win"] else "поражение", "minutes": round(m["dur"] / 60),
+         "result": {True: "победа", False: "поражение"}.get(m.get("win"), "неизвестен"),
+         "minutes": round(m["dur"] / 60) if m.get("dur") is not None else None,
          "kills": m["k"], "deaths": m["d"], "assists": m["a"], "gpm": m["gpm"], "last_hits": m["lh"],
          "replay_parsed": bool(m.get("parsed"))}
     for mm in (10, 20, 30):
@@ -153,8 +157,8 @@ def validate(raw, facts):
     concrete = lambda t: bool(NUM_RE.search(t)) or any(a in t for a in ANCHORS) or any(n in t for n in names if len(n) > 2)
     c["concrete"] = int(all(concrete(g["actionRu"].lower()) for g in goals))
     c["no_vague"] = int(not any(v in g["actionRu"].lower() for g in goals for v in VAGUE))
-    wrong = "поражени" if facts["result"] == "победа" else "побед"
-    c["result"] = int(wrong not in out["summaryRu"].lower())
+    wrong = {"победа": ("поражени",), "поражение": ("побед",)}.get(facts["result"], ("поражени", "побед"))
+    c["result"] = int(not any(word in out["summaryRu"].lower() for word in wrong))
     c["why_number"] = int(all(NUM_RE.search(g["whyRu"]) for g in goals))
     return c, out
 
@@ -218,8 +222,12 @@ def main():
                 continue
             if done >= limit:
                 break
-            facts = facts_for(m, cfg["heroes"][hid], bench.get(hid), pdata["heroes"][hid]["series"],
-                              const.get("heroes", {}), const.get("items", {}), with_playbook=True)
+            try:
+                facts = facts_for(m, cfg["heroes"][hid], bench.get(hid), pdata["heroes"][hid]["series"],
+                                  const.get("heroes", {}), const.get("items", {}), with_playbook=True)
+            except (KeyError, TypeError, ValueError) as exc:
+                print("  %s: неполные данные для разбора: %s" % (m["id"], exc))
+                continue
             res = {}
             for name, arm in exp["arms"].items():
                 try:
