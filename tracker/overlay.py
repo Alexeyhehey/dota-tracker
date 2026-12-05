@@ -80,6 +80,12 @@ HERO_KEY_RE = re.compile(r"[a-z][a-z0-9_]*")
 _last_logged = {}
 
 
+def is_demo_map(map_data):
+    """Демо героя (hero_demo*) или пользовательская игра (customgamename задан): драфта врагов нет."""
+    name = str(map_data.get("name") or "")
+    return name.startswith("hero_demo") or bool(map_data.get("customgamename"))
+
+
 def log_error(where, exc):
     """Ошибка в цикле (GSI или окно): в .cache/overlay.log, не чаще раза в минуту на место, файл не растёт.
     Цикл при этом продолжает работать; под pythonw stderr нет, а спам в лог на каждый пакет ни к чему."""
@@ -198,7 +204,7 @@ def enemy_picks(state, heroes, own_key=None):
 
 def screen_enemy_picks(state, screen_draft):
     """Противоположная player.team_name сторона из снимка; неизвестная команда или ошибка захвата — []."""
-    if screen_draft is None:
+    if screen_draft is None or is_demo_map(state.get("map") or {}):
         return []
     own = str((state.get("player") or {}).get("team_name") or "").casefold()
     enemy = {"radiant": "dire", "dire": "radiant"}.get(own)
@@ -313,6 +319,11 @@ class OverlayModel:
         # Снимок экрана нагружает DWM (см. screen_draft.py), поэтому только пока идёт драфт и до 1:00 игры.
         # Дальше — finish(): до следующего матча съёмка не включится, даже если состояние «откатится».
         if self._capture_closed == match_id:
+            return
+        if is_demo_map(map_data):
+            # Демо героя и пользовательские игры: врагов в верхней полосе нет, пустые слоты дают ложные пики
+            self._capture_closed = match_id
+            getattr(self.screen_draft, "finish", self.screen_draft.stop)()
             return
         if game_state in (HERO_SELECTION, STRATEGY_TIME, PRE_GAME) or (
                 game_state == IN_GAME and clock_time < CAPTURE_UNTIL_SEC):
@@ -1342,7 +1353,7 @@ def _bench_strip(sd, refs, keys, width=2560, height=100):
             continue
         x0, y0, x1, y1 = round(x * width), round(y * height), round((x + w) * width), round((y + h) * height)
         small = sd.resize_rgb(sd.crop(refs[keys[index]], sd.REF_CROP), x1 - x0, y1 - y0)
-        dark, rw = bytes(round(v * 0.7) for v in small.rgb), (x1 - x0) * 3
+        dark, rw = bytes(round(v * 0.8) for v in small.rgb), (x1 - x0) * 3
         for row in range(y1 - y0):
             start = ((y0 + row) * width + x0) * 3
             pixels[start:start + rw] = dark[row * rw:(row + 1) * rw]
