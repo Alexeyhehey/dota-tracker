@@ -102,10 +102,10 @@ def process_ready(ids):
         publish.checked(publish.run(checkout, [sys.executable, "tracker/collect.py", "--refetch", ids_arg], 600,
                                     env=env), "collect")
         actions = ["collect " + ids_arg]
-        if os.environ.get("GROQ_API_KEY") or os.environ.get("GEMINI_API_KEY"):
-            publish.checked(publish.run(checkout, [sys.executable, "tracker/ai.py", "--limit", "3"], 600,
-                                        env=env), "ai")
-            actions.append("ai")
+        # С ключами — разбор моделью; без ключей ai.py только пишет ai_inputs.json для разбора на сайте.
+        publish.checked(publish.run(checkout, [sys.executable, "tracker/ai.py", "--limit", "3"], 600,
+                                    env=env), "ai")
+        actions.append("ai" if os.environ.get("GROQ_API_KEY") or os.environ.get("GEMINI_API_KEY") else "ai_inputs")
         return actions
 
     actions = publish.publish(ROOT, ["docs/data"], "watch: катка " + ids_arg, generate)

@@ -244,3 +244,13 @@ tr.click:hover td { background: var(--panel-2); }
 @media (prefers-reduced-motion: no-preference) {
   .draft-rating-bar > i { transition: width .4s ease-out; }
 }
+
+.keyform { margin-top: 10px; border: 1px dashed var(--line); border-radius: var(--r); padding: 12px; background: var(--panel-2); }
+.keyform .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.keyform input[type=password] { flex: 1 1 220px; min-width: 0; }
+.keyform select, .keyform input[type=password], .keyform button { font: inherit; padding: 6px 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg); color: inherit; }
+.keyform button { cursor: pointer; color: var(--accent); }
+.keyform button:disabled { opacity: .5; cursor: wait; }
+.keyform button.ghost { color: var(--muted, inherit); }
+.keyform label { display: flex; gap: 6px; align-items: center; }
