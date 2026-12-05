@@ -23,6 +23,21 @@ PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 KEY_RE = re.compile(r"(heroes|items)/[a-z0-9_]+")
 
 
+def lower_thread_priority():
+    """Windows: текущий фоновый поток — с приоритетом LOWEST, чтобы уступал игре. Не IDLE: поток держит GIL,
+    и с IDLE окно оверлея могло бы ждать его при занятом процессоре. Не Windows — ничего."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        k32.GetCurrentThread.restype = ctypes.c_void_p
+        k32.SetThreadPriority.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        k32.SetThreadPriority(k32.GetCurrentThread(), -2)  # THREAD_PRIORITY_LOWEST
+    except (AttributeError, OSError):
+        pass
+
+
 def load_const(path=None):
     try:
         with open(path or CONST_PATH, encoding="utf-8") as f:
@@ -126,6 +141,7 @@ class IconStore:
                 self.worker.start()
 
     def _run(self):
+        lower_thread_priority()
         while True:
             try:
                 key = self.queue.get(timeout=30)

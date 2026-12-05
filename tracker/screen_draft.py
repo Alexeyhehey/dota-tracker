@@ -2,6 +2,12 @@
 
 Никакого доступа к процессу игры: ctypes лишь копирует пиксели видимого окна через GDI. Портреты Valve
 скачиваются по одному в фоне и кэшируются; во время распознавания сеть не используется.
+
+Производительность (06.12): снимок экрана через GetDC(NULL)+BitBlt заставляет DWM отдать уже собранный кадр рабочего
+стола из видеопамяти в оперативную — это синхронизация GPU→CPU, которая может дать микрофриз игре. Поэтому снимаем
+редко и мало: раз в CAPTURE_SEC, только пока идёт выбор героев / стратегия / до горна и первую минуту игры
+(решает overlay.py, CAPTURE_UNTIL_SEC), не больше MAX_CAPTURES за матч, только прямоугольник со слотами портретов,
+и навсегда до конца матча прекращаем, как только враги распознаны (CONFIRM снимков подряд).
 """
 import argparse
 import ctypes
@@ -20,9 +26,9 @@ import zlib
 from dataclasses import dataclass
 
 try:
-    from icons import CDN, CONST_PATH, TIMEOUT_SEC, load_const
+    from icons import CDN, CONST_PATH, TIMEOUT_SEC, load_const, lower_thread_priority
 except ImportError:
-    from .icons import CDN, CONST_PATH, TIMEOUT_SEC, load_const
+    from .icons import CDN, CONST_PATH, TIMEOUT_SEC, load_const, lower_thread_priority
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE_DIR = os.path.join(ROOT, ".cache")
@@ -32,9 +38,15 @@ TOPBAR_HEIGHT = 0.07
 SAMPLE_W, SAMPLE_H = 20, 11
 MAX_DISTANCE = 1200.0  # на настоящих снимках верные совпадения 230–960
 MARGIN = 80.0          # минимальный отрыв верного героя на снимках 05.12 — 128
-CAPTURE_SEC = 1.0
+CAPTURE_SEC = 2.0       # не чаще одного снимка в 2 с
+CAPTURE_MIN_GAP = 1.0   # даже если распознавание затянулось, между снимками не меньше секунды
+MAX_CAPTURES = 150      # жёсткий потолок снимков за матч (~5 минут драфта при 2 с)
+CONFIRM = 2             # столько снимков подряд с 5 врагами — и съёмка для матча закончена
+REGION_MARGIN = 0.01    # запас вокруг слотов при съёмке части полосы, доля ширины
 MAX_PORTRAIT_BYTES = 512 * 1024
 RETRY_SEC = 600
+FEATURES_FILE = "features.json"  # признаки эталонов рядом с портретами, чтобы не декодировать PNG при каждом запуске
+FEATURES_VERSION = "1"  # дополняется размером образца и кадрированием ниже: сменились — кэш признаков пересчитается
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 KEY_RE = re.compile(r"[a-z0-9_]+")
 
@@ -53,6 +65,7 @@ LAYOUTS = {
 SLOTS_16x9 = LAYOUTS["pick"]
 # Та же часть горизонтального портрета 256×144 с CDN, что видна во внутренней части слота.
 REF_CROP = (0.1, 0.1, 0.8, 0.65)  # (x, y, ширина, высота) долями, как в crop()
+FEATURES_VERSION += ":%dx%d:%s" % (SAMPLE_W, SAMPLE_H, ",".join(map(str, REF_CROP)))
 EMPTY_DEVIATION = 6.0  # разброс яркости ниже этого — пустой/однотонный слот, не герой
 CALIBRATION_SHIFTS = tuple(-0.03 + i * 0.005 for i in range(13))
 CALIBRATION_SCALES = (0.8, 0.9, 1.0, 1.1, 1.25)
@@ -63,11 +76,40 @@ class Image:
     width: int
     height: int
     rgb: bytes
+    # снимок части полосы: смещение слева и полный размер полосы (0 — картинка и есть вся полоса).
+    # Слоты заданы долями полной полосы, crop() пересчитывает их в пиксели этой части.
+    ox: int = 0
+    fw: int = 0
+    fh: int = 0
 
 
-# Per Monitor V2 включаем только на время захвата и только в потоке захвата (SetThreadDpiAwarenessContext):
-# иначе при масштабе 125 % координаты виртуальные. Процесс целиком не трогаем — окно оверлея (tkinter)
-# в том же процессе и его размеры/позиция не должны поменяться.
+def full_strip(image):
+    """Часть полосы -> полная полоса (недостающее закрашено чёрным): для отладочного BMP и calibrate()."""
+    if not image.fw and not image.fh:
+        return image
+    fw, fh = image.fw or image.width, image.fh or image.height
+    out = bytearray(fw * fh * 3)
+    row = image.width * 3
+    for y in range(image.height):
+        start = (y * fw + image.ox) * 3
+        out[start:start + row] = image.rgb[y * row:(y + 1) * row]
+    return Image(fw, fh, bytes(out))
+
+
+# Per Monitor V2 включаем только в потоке захвата (SetThreadDpiAwarenessContext): иначе при масштабе 125 %
+# координаты виртуальные. Процесс целиком не трогаем — окно оверлея (tkinter) в том же процессе и его
+# размеры/позиция не должны поменяться. Фоновый поток ScreenDraft включает режим один раз при старте
+# (prepare_capture_thread) и не переключает его на каждом снимке; разовый захват (--grab) — на время вызова.
+_tls = threading.local()
+
+
+def prepare_capture_thread():
+    """Поток съёмки: DPI-режим один раз на весь поток и пониженный приоритет."""
+    if _thread_dpi_aware() is not None:
+        _tls.dpi_aware = True
+    lower_thread_priority()
+
+
 def _thread_dpi_aware():
     if os.name != "nt":
         return None
@@ -190,29 +232,31 @@ def resize_rgb(image, width=SAMPLE_W, height=SAMPLE_H):
     return Image(width, height, bytes(out))
 
 
-def features(image):
+def _signature(image):
+    """(разброс яркости, признаки) по одному уменьшению картинки."""
     small = resize_rgb(image)
-    pixels = [small.rgb[i:i + 3] for i in range(0, len(small.rgb), 3)]
-    lumas = [0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2] for p in pixels]
+    rgb = small.rgb
+    lumas = [0.299 * rgb[i] + 0.587 * rgb[i + 1] + 0.114 * rgb[i + 2] for i in range(0, len(rgb), 3)]
     mean = sum(lumas) / len(lumas)
     deviation = math.sqrt(sum((v - mean) ** 2 for v in lumas) / len(lumas))
     if deviation < 1e-6:
-        return (0.0,) * (SAMPLE_W * SAMPLE_H * 3)
-    return tuple((channel - mean) / deviation for pixel in pixels for channel in pixel)
+        return deviation, (0.0,) * (SAMPLE_W * SAMPLE_H * 3)
+    return deviation, tuple((channel - mean) / deviation for channel in rgb)
+
+
+def features(image):
+    return _signature(image)[1]
 
 
 def _deviation(image):
-    small = resize_rgb(image)
-    lumas = [0.299 * small.rgb[i] + 0.587 * small.rgb[i + 1] + 0.114 * small.rgb[i + 2]
-             for i in range(0, len(small.rgb), 3)]
-    mean = sum(lumas) / len(lumas)
-    return math.sqrt(sum((v - mean) ** 2 for v in lumas) / len(lumas))
+    return _signature(image)[0]
 
 
 def crop(image, slot):
     x, y, w, h = slot
-    x0, y0 = round(x * image.width), round(y * image.height)
-    x1, y1 = round((x + w) * image.width), round((y + h) * image.height)
+    full_w, full_h = image.fw or image.width, image.fh or image.height
+    x0, y0 = round(x * full_w) - image.ox, round(y * full_h)
+    x1, y1 = round((x + w) * full_w) - image.ox, round((y + h) * full_h)
     if x0 < 0 or y0 < 0 or x1 > image.width or y1 > image.height or x1 <= x0 or y1 <= y0:
         return None
     stride = image.width * 3
@@ -231,6 +275,16 @@ def layout_slots(layout=None):
     )
 
 
+def capture_region(layout=None):
+    """Доли полосы, которые нужно снимать: (x0, x1, y1) — прямоугольник всех слотов обеих раскладок с запасом."""
+    layout = layout or {}
+    boxes = [s for name in LAYOUTS for s in layout_slots(dict(layout, name=name))]
+    x0 = max(0.0, min(x for x, _y, _w, _h in boxes) - REGION_MARGIN)
+    x1 = min(1.0, max(x + w for x, _y, w, _h in boxes) + REGION_MARGIN)
+    y1 = min(1.0, max(y + h for _x, y, _w, h in boxes) + REGION_MARGIN)
+    return x0, x1, y1
+
+
 def ref_features(image):
     part = crop(image, REF_CROP)
     return features(part if part is not None else image)
@@ -242,31 +296,39 @@ def _prepare(references):
 
 def best_match(candidate, references):
     """(герой, расстояние, отрыв от второго); references — {key: Image или готовые features}."""
-    needle = features(candidate)
-    rows = []
+    return _best_by_features(features(candidate), references)
+
+
+def _best_by_features(needle, references):
+    # квадрат евклидова расстояния; math.dist считает в C — в ~20 раз быстрее цикла на Python
+    best = second = math.inf
+    best_key = None
     for key, reference in references.items():
         target = ref_features(reference) if isinstance(reference, Image) else reference
-        distance = 0.0
-        for a, b in zip(needle, target):
-            d = a - b
-            distance += d * d
-        rows.append((distance, key))
-    if not rows:
+        distance = math.dist(needle, target) ** 2
+        if distance < best:
+            best, second, best_key = distance, best, key
+        elif distance < second:
+            second = distance
+    if best_key is None:
         return None, math.inf, 0.0
-    rows.sort()
-    margin = rows[1][0] - rows[0][0] if len(rows) > 1 else math.inf
-    return rows[0][1], rows[0][0], margin
+    return best_key, best, second - best
 
 
-def _scan(strip, references, layout):
+def _scan(strip, references, layout, sides=("radiant", "dire")):
     prepared = _prepare(references)
     picks = {"radiant": [], "dire": []}
     count, total = 0, 0.0
     for index, slot in enumerate(layout_slots(layout)):
+        if ("radiant" if index < 5 else "dire") not in sides:
+            continue  # свою сторону не распознаём: вдвое меньше работы
         candidate = crop(strip, slot)
-        if candidate is None or _deviation(candidate) < EMPTY_DEVIATION:
+        if candidate is None:
             continue
-        key, distance, margin = best_match(candidate, prepared)
+        deviation, needle = _signature(candidate)
+        if deviation < EMPTY_DEVIATION:
+            continue
+        key, distance, margin = _best_by_features(needle, prepared)
         if key is not None and distance <= MAX_DISTANCE and margin >= MARGIN:
             picks["radiant" if index < 5 else "dire"].append(key)
             count += 1
@@ -275,13 +337,13 @@ def _scan(strip, references, layout):
     return result, count, total
 
 
-def recognize(strip, references, layout=None):
+def recognize(strip, references, layout=None, sides=("radiant", "dire")):
     """Пробует обе раскладки (экран выбора и игра) с калибровочным сдвигом; побеждает больше уверенных слотов."""
     layout = layout or {"dx": 0.0, "scale": 1.0}
     prepared = _prepare(references)
     best = None
     for name in LAYOUTS:
-        result, count, total = _scan(strip, prepared, dict(layout, name=name))
+        result, count, total = _scan(strip, prepared, dict(layout, name=name), sides)
         if best is None or (-count, total) < best[0]:
             best = ((-count, total), result)
     return best[1]
@@ -372,7 +434,8 @@ def read_bmp(path):
 class PortraitStore:
     """Горизонтальные портреты 256×144 из тех же путей const.json, что и icons.py, но без /icons/."""
 
-    def __init__(self, const=None, cache_dir=PORTRAIT_CACHE, fetch=None, clock=time.monotonic, base=CDN):
+    def __init__(self, const=None, cache_dir=PORTRAIT_CACHE, fetch=None, clock=time.monotonic, base=CDN,
+                 features_path=None):
         const = load_const(CONST_PATH) if const is None else const
         self.paths = {}
         for row in (const.get("heroes") or {}).values():
@@ -381,6 +444,7 @@ class PortraitStore:
                 if KEY_RE.fullmatch(key):
                     self.paths[key] = row[1]
         self.cache_dir = cache_dir
+        self.features_path = features_path or os.path.join(cache_dir, FEATURES_FILE)
         self.fetch = fetch or self._fetch
         self.clock = clock
         self.base = base
@@ -390,6 +454,9 @@ class PortraitStore:
         self.worker = None
         self.lock = threading.Lock()
         self.images = {}
+        self.version = 0          # растёт после каждой докачки: признаки эталонов пересчитываются только тогда
+        self._features = None     # (версия, {key: признаки})
+        self._feature_cache = None
 
     def file_for(self, key):
         return os.path.join(self.cache_dir, key + ".png")
@@ -405,6 +472,9 @@ class PortraitStore:
             self._schedule(key)
 
     def _schedule(self, key):
+        # уже скачанный портрет не качаем снова (раньше каждый пакет GSI заново ставил в очередь все портреты)
+        if os.path.isfile(self.file_for(key)):
+            return
         with self.lock:
             if key in self.pending or not self.url_for(key):
                 return
@@ -417,6 +487,7 @@ class PortraitStore:
                 self.worker.start()
 
     def _run(self):
+        lower_thread_priority()
         while True:
             try:
                 key = self.queue.get(timeout=30)
@@ -442,6 +513,7 @@ class PortraitStore:
             fh.write(data)
         os.replace(tmp, path)
         self.failed.pop(key, None)
+        self.version += 1
 
     def references(self):
         """Уже декодированные эталоны; отсутствующие лишь ставятся в фоновую очередь."""
@@ -467,6 +539,66 @@ class PortraitStore:
                 self.failed[key] = self.clock()
         return out
 
+    def features(self):
+        """{key: признаки эталона} для recognize(). Декодировать PNG на чистом Python дорого (~80 мс на портрет),
+        поэтому признаки хранятся на диске (FEATURES_FILE, по размеру и mtime файла) и в памяти до следующей
+        докачки. Отсутствующие портреты ставятся в фоновую очередь."""
+        if self._features is not None and self._features[0] == self.version:
+            return self._features[1]
+        version = self.version
+        if self._feature_cache is None:
+            self._feature_cache = self._load_feature_cache()
+        cache, out, dirty = self._feature_cache, {}, False
+        for key in self.paths:
+            path = self.file_for(key)
+            try:
+                st = os.stat(path)
+            except OSError:
+                self._schedule(key)
+                continue
+            stamp = [st.st_size, int(st.st_mtime)]
+            row = cache.get(key)
+            if row and row[0] == stamp:
+                out[key] = tuple(row[1])
+                continue
+            try:
+                with open(path, "rb") as fh:
+                    feats = ref_features(decode_png(fh.read()))
+            except (OSError, ValueError, zlib.error):
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+                self.failed[key] = self.clock()
+                continue
+            cache[key] = [stamp, [round(v, 5) for v in feats]]
+            out[key] = tuple(cache[key][1])
+            dirty = True
+        if dirty:
+            self._save_feature_cache(cache)
+        self._features = (version, out)
+        return out
+
+    def _load_feature_cache(self):
+        try:
+            with open(self.features_path, encoding="utf-8") as fh:
+                data = json.load(fh)
+            if data.get("v") == FEATURES_VERSION and isinstance(data.get("rows"), dict):
+                return data["rows"]
+        except (OSError, ValueError, AttributeError):
+            pass
+        return {}
+
+    def _save_feature_cache(self, rows):
+        try:
+            os.makedirs(os.path.dirname(self.features_path), exist_ok=True)
+            tmp = self.features_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"v": FEATURES_VERSION, "rows": rows}, fh, separators=(",", ":"))
+            os.replace(tmp, self.features_path)
+        except OSError:
+            pass
+
     @staticmethod
     def _fetch(url):
         req = urllib.request.Request(url, headers={"User-Agent": "dota-tracker-screen-draft"})
@@ -474,20 +606,28 @@ class PortraitStore:
             return response.read(MAX_PORTRAIT_BYTES + 1)
 
 
-def capture_topbar():
-    """Верхние 7% клиентской области Dota 2 через BitBlt экранного DC; нет окна/свёрнуто -> None."""
+def capture_topbar(region=None):
+    """Верхние 7% клиентской области Dota 2 через BitBlt экранного DC; нет окна/свёрнуто -> None.
+    region=(x0, x1, y1) долями полосы — снять только эту часть (Image.ox/fw/fh помнят, где она в полосе)."""
     if os.name != "nt":
         return None
+    if getattr(_tls, "dpi_aware", False):  # поток съёмки уже в нужном DPI-режиме: не переключаем на каждом снимке
+        return _capture_topbar(region)
     previous = _thread_dpi_aware()
     try:
-        return _capture_topbar()
+        return _capture_topbar(region)
     finally:
         _thread_dpi_restore(previous)
 
 
-def _capture_topbar():
-    if os.name != "nt":
-        return None
+_GDI = None
+
+
+def _gdi():
+    """Прототипы user32/gdi32 один раз на процесс, а не на каждый снимок."""
+    global _GDI
+    if _GDI is not None:
+        return _GDI
     user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
 
     class RECT(ctypes.Structure):
@@ -522,7 +662,14 @@ def _capture_topbar():
                                 ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
     gdi32.DeleteObject.argtypes = [ctypes.c_void_p]
     gdi32.DeleteDC.argtypes = [ctypes.c_void_p]
+    _GDI = (user32, gdi32, RECT, POINT, BITMAPINFOHEADER)
+    return _GDI
 
+
+def _capture_topbar(region=None):
+    if os.name != "nt":
+        return None
+    user32, gdi32, RECT, POINT, BITMAPINFOHEADER = _gdi()
     hwnd = user32.FindWindowW(None, "Dota 2")
     if not hwnd or user32.IsIconic(hwnd):
         return None
@@ -530,9 +677,17 @@ def _capture_topbar():
     origin = POINT(0, 0)
     if not user32.GetClientRect(hwnd, ctypes.byref(rect)) or not user32.ClientToScreen(hwnd, ctypes.byref(origin)):
         return None
-    width, height = rect.right - rect.left, round((rect.bottom - rect.top) * TOPBAR_HEIGHT)
-    if width <= 0 or height <= 0:
+    full_w, full_h = rect.right - rect.left, round((rect.bottom - rect.top) * TOPBAR_HEIGHT)
+    if full_w <= 0 or full_h <= 0:
         return None
+    ox, width, height = 0, full_w, full_h
+    if region:
+        fx0, fx1, fy1 = region
+        ox = max(0, math.floor(fx0 * full_w))
+        width = min(full_w, math.ceil(fx1 * full_w)) - ox
+        height = min(full_h, math.ceil(fy1 * full_h))
+        if width <= 0 or height <= 0:
+            return None
     screen = memory = bitmap = old = None
     try:
         screen = user32.GetDC(None)
@@ -541,7 +696,7 @@ def _capture_topbar():
         if not screen or not memory or not bitmap:
             return None
         old = gdi32.SelectObject(memory, bitmap)
-        if not gdi32.BitBlt(memory, 0, 0, width, height, screen, origin.x, origin.y, 0x00CC0020):
+        if not gdi32.BitBlt(memory, 0, 0, width, height, screen, origin.x + ox, origin.y, 0x00CC0020):  # SRCCOPY
             return None
         info = BITMAPINFOHEADER()
         info.biSize = ctypes.sizeof(info)
@@ -553,7 +708,9 @@ def _capture_topbar():
         bgra = buffer.raw
         rgb = bytearray(width * height * 3)
         rgb[0::3], rgb[1::3], rgb[2::3] = bgra[2::4], bgra[1::4], bgra[0::4]
-        return Image(width, height, bytes(rgb))
+        if (ox, width, height) == (0, full_w, full_h):
+            return Image(width, height, bytes(rgb))
+        return Image(width, height, bytes(rgb), ox=ox, fw=full_w, fh=full_h)
     finally:
         if memory and old:
             gdi32.SelectObject(memory, old)
@@ -577,13 +734,23 @@ def _prune_debug(cache_dir=CACHE_DIR):
 def save_debug(image, match_id, cache_dir=CACHE_DIR):
     safe = re.sub(r"[^a-zA-Z0-9_-]", "_", str(match_id or "unknown"))
     path = os.path.join(cache_dir, "topbar_%s.bmp" % safe)
-    write_bmp(path, image)
+    write_bmp(path, full_strip(image))  # полная полоса: по отладочному снимку можно калибровать (--file)
     _prune_debug(cache_dir)
     return path
 
 
+def _empty():
+    return {"radiant": [], "dire": [], "confident": False}
+
+
 class ScreenDraft:
-    def __init__(self, store=None, capture=capture_topbar, cache_dir=CACHE_DIR, layout_path=LAYOUT_PATH):
+    """Пики врагов с верхней панели экрана. Фоновый поток снимает полосу раз в CAPTURE_SEC, пока overlay.py
+    держит его запущенным (start на каждом пакете GSI в окне драфта, stop/finish вне его). Для матча съёмка
+    заканчивается навсегда (done), когда: враги распознаны CONFIRM раз подряд, снимков набралось MAX_CAPTURES
+    или overlay.py сказал finish() (игра ушла дальше 1:00)."""
+
+    def __init__(self, store=None, capture=capture_topbar, cache_dir=CACHE_DIR, layout_path=LAYOUT_PATH,
+                 clock=time.monotonic, threaded=True):
         self.store = store or PortraitStore()
         self.capture = capture
         self.cache_dir = cache_dir
@@ -591,51 +758,72 @@ class ScreenDraft:
         self.layout = load_layout(layout_path)
         self.calibrated = self.layout is not None
         self.layout = self.layout or {"dx": 0.0, "scale": 1.0}
+        self.region = capture_region(self.layout)
+        self.clock = clock
+        self.threaded = threaded   # False — без потока, снимки делает вызывающий через step() (тесты, --bench)
         self._prepared = None
         self.match_id = None
         self.own_team = None
-        self.result = {"radiant": [], "dire": [], "confident": False}
+        self.result = _empty()
+        self.version = 0           # растёт при каждом изменении результата: оверлей пересобирает кадр только тогда
         self.debug_match = None
         self.complete_count = 0
-        self.asleep = False
+        self.captures = 0          # снимков в текущем матче
+        self.total_captures = 0
+        self.done = False
+        self.running = False       # для threaded=False: «поток» был бы запущен
+        self._prefetched = False
         self.lock = threading.Lock()
         self.thread = None
         self.stop_event = None
 
+    def _new_match(self, match_id):
+        self.match_id = str(match_id or "")
+        self.result = _empty()
+        self.version += 1
+        self.debug_match = None
+        self.complete_count = 0
+        self.captures = 0
+        self.done = False
+
     def reset(self, match_id=None):
         with self.lock:
-            self.match_id = str(match_id or "")
-            self.result = {"radiant": [], "dire": [], "confident": False}
-            self.debug_match = None
-            self.complete_count = 0
-            self.asleep = False
+            self._new_match(match_id)
 
     def start(self, match_id=None, own_team=None):
+        """Дешёвый вызов на каждый пакет GSI: поток уже идёт или матч уже отснят — сразу выходим."""
         match_id = str(match_id or "")
         with self.lock:
             if self.match_id != match_id:
-                self.match_id = match_id
-                self.result = {"radiant": [], "dire": [], "confident": False}
-                self.debug_match = None
-                self.complete_count = 0
-                self.asleep = False
+                self._new_match(match_id)
             if own_team:
                 self.own_team = str(own_team).casefold()
-            if self.thread and self.thread.is_alive():
+            if self.done:
                 return
-            self.stop_event = threading.Event()
-            self.thread = threading.Thread(target=self._run, args=(self.stop_event,), name="screen-draft", daemon=True)
-            self.thread.start()
-        self.store.prefetch()
+            prefetch, self._prefetched = not self._prefetched, True
+            if not self.threaded:
+                self.running = True
+            elif not (self.thread and self.thread.is_alive()):
+                self.stop_event = threading.Event()
+                self.thread = threading.Thread(target=self._run, args=(self.stop_event,), name="screen-draft",
+                                               daemon=True)
+                self.thread.start()
+        if prefetch:  # докачка портретов — один раз на процесс, а не на каждый пакет
+            self.store.prefetch()
 
     def stop(self):
+        """Остановить съёмку (поток сам выйдет после текущего снимка; не ждём его — вызов из потока GSI)."""
         with self.lock:
-            thread, event = self.thread, self.stop_event
-            self.thread, self.stop_event = None, None
+            event = self.stop_event
+            self.thread, self.stop_event, self.running = None, None, False
         if event:
             event.set()
-        if thread and thread.is_alive() and thread is not threading.current_thread():
-            thread.join(timeout=2)
+
+    def finish(self):
+        """Окно драфта для этого матча закрылось: до смены матча больше не снимать."""
+        with self.lock:
+            self.done = True
+        self.stop()
 
     def picks(self):
         with self.lock:
@@ -651,39 +839,76 @@ class ScreenDraft:
         except OSError:
             pass
 
-    def _process(self, image, match_id):
-        self._save_first(image, match_id)
-        references = self.store.references()
-        if not references:
-            return {"radiant": [], "dire": [], "confident": False}
-        # Раскладки откалиброваны по снимкам (LAYOUTS), поиск сдвига — только вручную через calibrate():
-        # он стоит ~2 минуты процессора. Признаки эталонов считаем один раз на набор картинок.
+    def _references(self):
+        getter = getattr(self.store, "features", None)
+        if getter is not None:
+            return getter()
+        references = self.store.references()  # простое хранилище (тесты): признаки считаем сами
         if self._prepared is None or self._prepared[0] != len(references):
             self._prepared = (len(references), _prepare(references))
-        return recognize(image, self._prepared[1], self.layout)
+        return self._prepared[1]
+
+    def _process(self, image, match_id):
+        self._save_first(image, match_id)
+        # Раскладки откалиброваны по снимкам (LAYOUTS), поиск сдвига — только вручную через calibrate():
+        # он стоит ~2 минуты процессора. Признаки эталонов готовит PortraitStore.features() (с кэшем на диске).
+        references = self._references()
+        if not references:
+            return _empty()
+        enemy = {"radiant": "dire", "dire": "radiant"}.get(self.own_team)  # только вражеская сторона: в 2 раза дешевле
+        return recognize(image, references, self.layout, (enemy,) if enemy else ("radiant", "dire"))
+
+    def step(self):
+        """Один снимок и распознавание. False — съёмка для этого матча закончена (или запрещена)."""
+        with self.lock:
+            if self.done:
+                return False
+            if self.captures >= MAX_CAPTURES:
+                self.done = True
+                return False
+            self.captures += 1
+            self.total_captures += 1
+            match_id, own_team = self.match_id, self.own_team
+        try:
+            image = self.capture(region=self.region)
+            result = self._process(image, match_id) if image is not None else _empty()
+        except Exception:  # noqa: BLE001 — съёмка/битый кэш не должны ронять оверлей
+            result = _empty()
+        with self.lock:
+            if self.match_id != match_id:  # матч сменился, пока снимали: результат не наш
+                return not self.done
+            if result != self.result:
+                self.result = result
+                self.version += 1
+            enemy_side = {"radiant": "dire", "dire": "radiant"}.get(own_team)
+            sides = (enemy_side,) if enemy_side else ("radiant", "dire")
+            full = result["confident"] and all(len(result[s]) == 5 for s in sides)
+            self.complete_count = self.complete_count + 1 if full else 0
+            if self.complete_count >= CONFIRM or self.captures >= MAX_CAPTURES:
+                self.done = True
+            return not self.done
 
     def _run(self, stop_event):
+        prepare_capture_thread()
         while not stop_event.is_set():
-            with self.lock:
-                if self.asleep:
-                    stop_event.wait(0.25)
-                    continue
-                match_id, own_team = self.match_id, self.own_team
-            started = time.monotonic()
-            try:
-                image = self.capture()
-                result = self._process(image, match_id) if image is not None else {
-                    "radiant": [], "dire": [], "confident": False}
-            except Exception:  # noqa: BLE001 — съёмка/битый кэш не должны ронять оверлей
-                result = {"radiant": [], "dire": [], "confident": False}
-            with self.lock:
-                self.result = result
-                enemy_side = {"radiant": "dire", "dire": "radiant"}.get(own_team)
-                full = bool(enemy_side and result["confident"] and len(result[enemy_side]) == 5)
-                self.complete_count = self.complete_count + 1 if full else 0
-                if self.complete_count >= 2:
-                    self.asleep = True
-            stop_event.wait(max(0.0, CAPTURE_SEC - (time.monotonic() - started)))
+            started = self.clock()
+            if not self.step():
+                break
+            stop_event.wait(max(CAPTURE_MIN_GAP, CAPTURE_SEC - (self.clock() - started)))
+        with self.lock:
+            if self.stop_event is stop_event:
+                self.thread, self.stop_event = None, None
+
+
+def _idle_priority():
+    """Поток распознавания — с приоритетом «простой»: Дота всегда получает процессор первой."""
+    if os.name == "nt":
+        try:
+            k32 = ctypes.windll.kernel32
+            k32.GetCurrentThread.restype = ctypes.c_void_p
+            k32.SetThreadPriority(ctypes.c_void_p(k32.GetCurrentThread()), -15)  # THREAD_PRIORITY_IDLE
+        except (AttributeError, OSError):
+            pass
 
 
 def main(argv=None):

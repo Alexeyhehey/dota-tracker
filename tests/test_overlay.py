@@ -246,7 +246,8 @@ class DraftPanelTest(unittest.TestCase):
         self.m.handle(st)
         f = self.m.frame()
         self.assertEqual(f["header"]["clock"], "выбор героев")
-        self.assertEqual(f["draft"], {"known": False, "source": "screen", "tips": [], "enemies": []})
+        self.assertEqual(f["draft"], {"known": False, "source": "screen", "pick": None, "threat": None,
+                                      "tips": [], "enemies": []})
         self.assertEqual(f["note"]["text"], "Не умирай")
         self.assertIn((overlay.NO_DRAFT_TEXT, overlay.MUTED), f["lines"])
 
@@ -312,6 +313,7 @@ class FakeScreenDraft:
         self.data = {"radiant": radiant or [], "dire": dire or [], "confident": bool(radiant or dire)}
         self.started = []
         self.stopped = 0
+        self.finished = 0
         self.resets = []
 
     def start(self, match_id=None, own_team=None):
@@ -319,6 +321,9 @@ class FakeScreenDraft:
 
     def stop(self):
         self.stopped += 1
+
+    def finish(self):
+        self.finished += 1
 
     def reset(self, match_id=None):
         self.resets.append(match_id)
@@ -357,15 +362,32 @@ class ScreenDraftPanelTest(unittest.TestCase):
 
     def test_capture_lifecycle_and_early_game_panel(self):
         m = self.model()
-        st = state(1, game_state=overlay.IN_GAME, match="10")
+        st = state(0.5, game_state=overlay.IN_GAME, match="10")
         st["player"]["team_name"] = "radiant"
         m.handle(st)
         self.assertEqual(self.screen.resets, ["10"])
         self.assertEqual(self.screen.started, [("10", "radiant")])
         self.assertEqual(m.frame()["draft"]["source"], "screen")
+        m.handle(state(1, game_state=overlay.IN_GAME, match="10"))  # 1:00 — съёмка закрыта до конца матча
+        self.assertEqual(self.screen.finished, 1)
+        self.assertEqual(m.frame()["draft"]["source"], "screen")  # уже распознанное ещё видно до 2:00
         m.handle(state(2, game_state=overlay.IN_GAME, match="10"))
-        self.assertEqual(self.screen.stopped, 1)
         self.assertIsNone(m.frame()["draft"])
+
+    def test_capture_only_in_draft_window_and_never_after_one_minute(self):
+        m = self.model()
+        for gs, minute in ((overlay.HERO_SELECTION, 0), (overlay.STRATEGY_TIME, 0), (overlay.PRE_GAME, -1),
+                           (overlay.IN_GAME, 0.9)):
+            m.handle(state(minute, game_state=gs, match="20"))
+        self.assertEqual(len(self.screen.started), 4)
+        for minute in (1, 1.1, 5, 30):
+            m.handle(state(minute, game_state=overlay.IN_GAME, match="20"))
+        m.handle(state(30, game_state=overlay.PRE_GAME, match="20"))  # странный откат состояния — всё равно нет
+        m.handle(state(40, game_state=overlay.POST_GAME, match="20"))
+        self.assertEqual(len(self.screen.started), 4)
+        self.assertEqual(self.screen.finished, 1)  # finish один раз, а не на каждый пакет
+        m.handle(state(0, game_state=overlay.HERO_SELECTION, match="21"))  # новый матч — снова можно
+        self.assertEqual(self.screen.started[-1][0], "21")
 
 
 class SelfUpdateTest(unittest.TestCase):
@@ -441,3 +463,67 @@ class MmrTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AlertTest(unittest.TestCase):
+    CARRY = {"lane_role": 1}
+
+    def test_buyback_missing_after_25(self):
+        self.assertEqual(overlay.alert_text(30, {"buyback_cost": 2000}, {"gold": 1500}, self.CARRY),
+                         "Нет выкупа: не хватает 500 золота")
+        self.assertIsNone(overlay.alert_text(30, {"buyback_cost": 2000}, {"gold": 2500}, {}))
+        self.assertIsNone(overlay.alert_text(20, {"buyback_cost": 2000}, {"gold": 100}, {}))
+
+    def test_stack_reminder_only_for_carry_in_window(self):
+        self.assertEqual(overlay.alert_text(5 + 48 / 60, {}, {}, self.CARRY), "Стак лагеря через 5 с")
+        self.assertEqual(overlay.alert_text(5 + 54 / 60, {}, {}, self.CARRY), "Стакай лагерь сейчас")
+        self.assertIsNone(overlay.alert_text(5 + 20 / 60, {}, {}, self.CARRY))
+        self.assertIsNone(overlay.alert_text(5 + 48 / 60, {}, {}, {"lane_role": 3}))
+        self.assertIsNone(overlay.alert_text(25 + 48 / 60, {}, {}, self.CARRY))
+        self.assertIsNone(overlay.alert_text(5 + 48 / 60, {"alive": False}, {}, self.CARRY))
+
+    def test_buyback_beats_stack_and_shows_in_frame(self):
+        clock = Clock()
+        m = overlay.OverlayModel(config={"heroes": {"67": {"core": "radiance", "lane_role": 1}}, "goals": {}},
+                                 bench=BENCH, levels={}, item_ru={}, last_goals={}, clock=clock)
+        st = state(26, 200)
+        st["hero"]["buyback_cost"] = 2400
+        st["player"]["gold"] = 400
+        m.handle(st)
+        self.assertEqual(m.frame()["toast"], "Нет выкупа: не хватает 2000 золота")
+
+class DraftExtrasTest(unittest.TestCase):
+    """«Бери …» на выборе героев и «Главная угроза» после выбора — по draft.advise, без сети."""
+
+    def _model(self, enemies):
+        m = overlay.OverlayModel(sample_path=None)
+
+        class SD:
+            def picks(self):
+                return {"radiant": [], "dire": list(enemies)}
+
+            def start(self, **kw):
+                pass
+
+            def stop(self):
+                pass
+
+            def reset(self, *a):
+                pass
+
+        m.screen_draft = SD()
+        return m
+
+    def test_pick_while_selecting_and_threat_after(self):
+        m = self._model(["phantom_assassin", "crystal_maiden", "viper"])
+        base = {"map": {"matchid": "1", "clock_time": -30}, "player": {"team_name": "radiant"}}
+        m.handle(dict(base, map=dict(base["map"], game_state=overlay.HERO_SELECTION), hero={"name": ""}))
+        d = m.frame()["draft"]
+        if not d["known"] or d["pick"] is None:
+            self.skipTest("нет docs/data/draft.json")
+        self.assertTrue(d["pick"].startswith("Бери "))
+        m.handle(dict(base, map=dict(base["map"], game_state=overlay.STRATEGY_TIME),
+                      hero={"name": "npc_dota_hero_spectre"}))
+        d = m.frame()["draft"]
+        self.assertIsNone(d["pick"])
+        self.assertTrue(d["threat"] is None or d["threat"].startswith("Главная угроза — "))

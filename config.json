@@ -10,17 +10,186 @@
     }
   ],
   "heroes": {
-    "67": {"name": "Spectre", "lane_role": 1, "boots": "power_treads", "core": "radiance",
-           "key_items": ["power_treads", "radiance", "manta", "skadi", "black_king_bar", "abyssal_blade"]},
-    "8": {"name": "Juggernaut", "lane_role": 1, "boots": "power_treads", "core": "bfury",
-          "key_items": ["power_treads", "phase_boots", "bfury", "maelstrom", "manta", "skadi", "black_king_bar", "abyssal_blade"]},
-    "104": {"name": "Legion Commander", "lane_role": 3, "boots": "phase_boots", "core": "blink",
-            "key_items": ["phase_boots", "blink", "blade_mail", "black_king_bar", "silver_edge", "desolator"]},
-    "44": {"name": "Phantom Assassin", "lane_role": 1, "boots": "power_treads", "core": "bfury",
-           "key_items": ["power_treads", "phase_boots", "bfury", "desolator", "black_king_bar", "satanic", "abyssal_blade"]}
+    "67": {
+      "name": "Spectre",
+      "lane_role": 1,
+      "boots": "power_treads",
+      "core": "radiance",
+      "key_items": [
+        "power_treads",
+        "radiance",
+        "manta",
+        "skadi",
+        "black_king_bar",
+        "abyssal_blade"
+      ],
+      "stages": [
+        {
+          "until": 18,
+          "mode": "пассивно",
+          "goal": "Фарм линии без смертей, добивание по цели; Haunt только на верное убийство",
+          "items": [
+            "power_treads",
+            "radiance"
+          ]
+        },
+        {
+          "until": 30,
+          "mode": "пассивно",
+          "goal": "Иллюзии Манты фармят линии, сам — безопасные леса; в драку после контроля врага",
+          "items": [
+            "manta",
+            "black_king_bar"
+          ]
+        },
+        {
+          "until": null,
+          "mode": "агрессивно",
+          "goal": "Haunt на каждую драку, давим вышки командой, Рошан",
+          "items": [
+            "skadi",
+            "butterfly",
+            "abyssal_blade"
+          ]
+        }
+      ]
+    },
+    "8": {
+      "name": "Juggernaut",
+      "lane_role": 1,
+      "boots": "power_treads",
+      "core": "bfury",
+      "key_items": [
+        "power_treads",
+        "phase_boots",
+        "bfury",
+        "maelstrom",
+        "manta",
+        "skadi",
+        "black_king_bar",
+        "abyssal_blade"
+      ],
+      "stages": [
+        {
+          "until": 16,
+          "mode": "пассивно",
+          "goal": "Фарм линии и леса, Blade Fury от ганков; добивание по цели",
+          "items": [
+            "power_treads|phase_boots",
+            "bfury"
+          ]
+        },
+        {
+          "until": 28,
+          "mode": "агрессивно",
+          "goal": "Сносим вышки сплитом, Omnislash в драку, когда враг прожал контроль",
+          "items": [
+            "maelstrom|mjollnir|gleipnir",
+            "manta"
+          ]
+        },
+        {
+          "until": null,
+          "mode": "агрессивно",
+          "goal": "Играем вокруг Рошана и драк, BKB до входа",
+          "items": [
+            "skadi",
+            "black_king_bar",
+            "abyssal_blade"
+          ]
+        }
+      ]
+    },
+    "104": {
+      "name": "Legion Commander",
+      "lane_role": 3,
+      "boots": "phase_boots",
+      "core": "blink",
+      "key_items": [
+        "phase_boots",
+        "blink",
+        "blade_mail",
+        "black_king_bar",
+        "silver_edge",
+        "desolator"
+      ],
+      "stages": [
+        {
+          "until": 12,
+          "mode": "агрессивно",
+          "goal": "Давим кора врага на линии, Duel только на верное",
+          "items": [
+            "phase_boots",
+            "blink|overwhelming_blink|swift_blink|arcane_blink"
+          ]
+        },
+        {
+          "until": 25,
+          "mode": "агрессивно",
+          "goal": "Дуэли с блинка по корам — копим урон, ищем одиноких",
+          "items": [
+            "blade_mail",
+            "black_king_bar"
+          ]
+        },
+        {
+          "until": null,
+          "mode": "агрессивно",
+          "goal": "Duel на главного кора врага в начале драки",
+          "items": [
+            "silver_edge",
+            "desolator"
+          ]
+        }
+      ]
+    },
+    "44": {
+      "name": "Phantom Assassin",
+      "lane_role": 1,
+      "boots": "power_treads",
+      "core": "bfury",
+      "key_items": [
+        "power_treads",
+        "phase_boots",
+        "bfury",
+        "desolator",
+        "black_king_bar",
+        "satanic",
+        "abyssal_blade"
+      ],
+      "stages": [
+        {
+          "until": 15,
+          "mode": "пассивно",
+          "goal": "Фарм линии, Stifling Dagger на добивание и харасс",
+          "items": [
+            "power_treads|phase_boots",
+            "bfury"
+          ]
+        },
+        {
+          "until": 28,
+          "mode": "агрессивно",
+          "goal": "Охота на саппортов, драки за вышки",
+          "items": [
+            "desolator",
+            "black_king_bar"
+          ]
+        },
+        {
+          "until": null,
+          "mode": "агрессивно",
+          "goal": "Убиваем кора врага первым, Рошан",
+          "items": [
+            "satanic",
+            "abyssal_blade"
+          ]
+        }
+      ]
+    }
   },
   "goals": {"deaths_max": 4},
-  "overlay": {"x": 24, "font": 12},
+  "overlay": {"x": 24, "font": 12, "alpha": 1.0, "capture": true},
   "detail_days": 400,
   "parse_request_days": 10
 }
