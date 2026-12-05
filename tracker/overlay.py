@@ -5,6 +5,10 @@
 Integration (Valve сама шлёт JSON на 127.0.0.1) и из файлов трекера. Окно прозрачно для мыши и не забирает фокус.
 Чтобы окно было видно поверх игры, Dota должна идти в режиме «Окно без рамки» (borderless).
 
+Окно рисуется на tkinter Canvas: скруглённая панель, крупная метрика крипов с полоской до контрольной минуты, строка
+ключевого предмета, смерти точками, акцентная плашка контрольной точки и совет. Модель отдаёт структурированный кадр
+(dict), окно только рисует и перерисовывает его лишь когда кадр изменился.
+
 Запуск: pythonw tracker/overlay.py        — оверлей (заменяет голосовой coach.py, порт тот же: 3010)
         python tracker/overlay.py --demo  — показать окно на симуляции 32 минут за ~30 секунд
         python tracker/overlay.py --test  — напечатать кадры симуляции в консоль, без окна
@@ -12,6 +16,7 @@ Integration (Valve сама шлёт JSON на 127.0.0.1) и из файлов �
 import argparse
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -20,18 +25,39 @@ from http.server import ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from coach import (CHECKPOINTS, HERO_IDS, PORT, POST_GAME, PRE_GAME, ROOT, Coach, GSIHandler,  # noqa: E402
                    goal_level, item_names, load_json)
+from icons import Heroes, IconStore, load_const  # noqa: E402
 from rules import GOAL_LEVELS, PLAYBOOK, pro_lh_at  # noqa: E402
 
 IN_GAME = "DOTA_GAMERULES_STATE_GAME_IN_PROGRESS"
-SHOW_STATES = {PRE_GAME, IN_GAME, "DOTA_GAMERULES_STATE_STRATEGY_TIME", "DOTA_GAMERULES_STATE_HERO_SELECTION"}
+HERO_SELECTION = "DOTA_GAMERULES_STATE_HERO_SELECTION"
+STRATEGY_TIME = "DOTA_GAMERULES_STATE_STRATEGY_TIME"
+DRAFT_STATES = {HERO_SELECTION, STRATEGY_TIME, PRE_GAME}  # здесь показываем три совета по пику врагов
+SHOW_STATES = {PRE_GAME, IN_GAME, STRATEGY_TIME, HERO_SELECTION}
+CLOCK_TEXT = {HERO_SELECTION: "выбор героев", STRATEGY_TIME: "стратегия"}
+DRAFT_LABELS = ("СБОРКА", "ПЛАН", "ДРАКИ")
+NO_DRAFT_TEXT = "пик врагов Дота не передаёт"
+SAMPLE_PATH = os.path.join(ROOT, ".cache", "gsi_draft_sample.json")
+SAMPLE_MAX = 64 * 1024
 STALE_SEC = 20        # нет данных GSI дольше — прячем окно
 TOAST_SEC = 12        # сколько держится сообщение о контрольной точке
 TIP_SEC = 45          # смена совета
 POST_GAME_SEC = 30    # после конца игры окно ещё висит столько секунд
 
+RENDER_MS = 100       # цикл опроса модели; окно перерисовывается только при изменении кадра
+FADE_MS = 200         # плавное появление и исчезновение
+FADE_STEP_MS = 16
+RELOAD_CHECK_SEC = 60  # как часто смотреть, не обновился ли код оверлея
+WATCHED_FILES = ("overlay.py", "coach.py", "rules.py", "draft.py", "icons.py")
+
 GOOD, BAD, WARN, TEXT, MUTED = "good", "bad", "warn", "text", "muted"
-COLORS = {GOOD: "#7bd88f", BAD: "#ff6b6b", WARN: "#ffcc66", TEXT: "#e6e6e6", MUTED: "#8a93a0"}
-HERO_RU = {67: "Спектр", 8: "Джаггернаут", 104: "Легион", 44: "Фантомка"}
+COLORS = {GOOD: "#6fdc8c", BAD: "#ff6b6b", WARN: "#ffca5c", TEXT: "#eef1f5", MUTED: "#b4bcc8"}
+# палитра панели: тёмный фон под игру, золотой акцент как у Dota Plus
+BG, BORDER, HAIRLINE, TRACK = "#0f1318", "#2a323d", "#232a33", "#222a34"
+GOLD, DIM, KEY_COLOR = "#e0b75a", "#9aa5b3", "#010203"
+PANEL_WIDTH = 320     # px при масштабе шрифта 12 (значение по умолчанию)
+HERO_RU = {67: "Spectre", 8: "Juggernaut", 104: "Legion Commander", 44: "Phantom Assassin"}
+ICON_H = {"header": 20, "item": 20, "enemy": 30}  # высота иконок в px при масштабе 12
+HERO_KEY_RE = re.compile(r"[a-z][a-z0-9_]*")
 
 
 def mmss(minutes):
@@ -87,11 +113,53 @@ def tips_for(hero_id, minute, core_missing, alive):
     return out
 
 
+def _team_picks(team, heroes):
+    """Ключи героев из блока команды GSI: pick0_class / pick0_id, ... Формат не подтверждён, разбираем защитно."""
+    rows = {}
+    for k, v in (team or {}).items():
+        m = re.fullmatch(r"pick(\d+)_(id|class)", str(k))
+        if m:
+            rows.setdefault(int(m.group(1)), {})[m.group(2)] = v
+    out = []
+    for n in sorted(rows):
+        key = None
+        cls = rows[n].get("class")
+        cls = cls.strip().casefold().removeprefix("npc_dota_hero_") if isinstance(cls, str) else ""
+        if cls and HERO_KEY_RE.fullmatch(cls):
+            key = cls
+        else:
+            key = heroes.key_for_id(rows[n].get("id")) if str(rows[n].get("id") or "0") != "0" else None
+        if key and key not in out:
+            out.append(key)
+    return out
+
+
+def enemy_picks(state, heroes, own_key=None):
+    """Пики вражеской команды из state["draft"]: список ключей героев. Нет данных или своя команда неизвестна — []."""
+    draft = state.get("draft")
+    if not isinstance(draft, dict):
+        return []
+    teams = {k: v for k, v in draft.items() if k in ("team2", "team3") and isinstance(v, dict)}
+    own = {"radiant": "team2", "dire": "team3"}.get(str((state.get("player") or {}).get("team_name") or "").casefold())
+    if own is None and own_key:  # team_name не пришёл: свою команду находим по своему герою
+        own = next((t for t, v in teams.items() if own_key in _team_picks(v, heroes)), None)
+    if own is None:
+        return []
+    return _team_picks(teams.get("team3" if own == "team2" else "team2"), heroes)
+
+
 class OverlayModel:
     """Чистая логика оверлея: принимает состояние GSI, отдаёт кадр — список строк (текст, цвет). Без окна, тестируется."""
 
-    def __init__(self, config=None, bench=None, levels=None, item_ru=None, last_goals=None, clock=time.monotonic):
+    def __init__(self, config=None, bench=None, levels=None, item_ru=None, last_goals=None, clock=time.monotonic,
+                 const=None, draft_data=None, sample_path=SAMPLE_PATH):
         self.clock = clock
+        self.heroes = Heroes(load_const() if const is None else const)
+        self.draft_data = draft_data
+        self.sample_path = sample_path
+        self.sample_match = None
+        self.sample_has_draft = False
+        self._tips_cache = (None, [])
         self.toasts = []
         self.coach = Coach(say=self._toast, log_path=None, config=config, bench=bench, levels=levels)
         self.config = self.coach.config
@@ -116,61 +184,110 @@ class OverlayModel:
                 self.core_done_at = None
                 self.post_game_at = None
                 self.toasts = []
+                self.sample_match = None
+                self.sample_has_draft = False
+            self._save_draft_sample(state, match_id)
             self.coach.handle(state)
             self.state = state
             self.seen_at = self.clock()
             if (state.get("map") or {}).get("game_state") == POST_GAME and self.post_game_at is None:
                 self.post_game_at = self.clock()
 
+    def _save_draft_sample(self, state, match_id):
+        """Первый пакет выбора героев / стратегии каждого матча — как есть в .cache/gsi_draft_sample.json (перезапись,
+        не больше SAMPLE_MAX): так видно, шлёт ли Дота обычному игроку пики врагов. Если draft пришёл позже — пишем снова."""
+        if not self.sample_path or (state.get("map") or {}).get("game_state") not in (HERO_SELECTION, STRATEGY_TIME):
+            return
+        has_draft = isinstance(state.get("draft"), dict)
+        if self.sample_match == match_id and (self.sample_has_draft or not has_draft):
+            return
+        self.sample_match, self.sample_has_draft = match_id, has_draft
+        try:
+            text = json.dumps(state, ensure_ascii=False, indent=1)
+            if len(text) > SAMPLE_MAX:
+                text = json.dumps({"truncated": True, "size": len(text), "keys": sorted(state),
+                                   "draft_text": json.dumps(state.get("draft"))[:SAMPLE_MAX - 2000]},
+                                  ensure_ascii=False, indent=1)
+            os.makedirs(os.path.dirname(self.sample_path), exist_ok=True)
+            tmp = self.sample_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            os.replace(tmp, self.sample_path)
+        except (OSError, TypeError, ValueError):
+            pass
+
+    def _tips(self, enemies, hero_id):
+        """Три совета по пику врагов (кэш: кадр строится десять раз в секунду). Нет данных драфта — []."""
+        key = (tuple(enemies), hero_id)
+        if self._tips_cache[0] != key:
+            tips = []
+            try:
+                import draft
+                if self.draft_data is None:
+                    self.draft_data = draft.load_draft()
+                tips = draft.draft_tips(enemies, hero_id, self.draft_data)
+            except Exception:  # noqa: BLE001 — нет draft.json или сломанный файл: показываем только врагов
+                tips = []
+            self._tips_cache = (key, tips)
+        return self._tips_cache[1]
+
     def frame(self):
-        """Кадр для окна: {"visible": bool, "lines": [(текст, цвет)]}."""
+        """Кадр для окна (dict). visible — показывать ли окно; остальные поля — структура для рисования:
+        header {hero, clock}; end {results} (после игры) или cs, item, deaths, toast, note; lines — то же плоским
+        текстом [(текст, цвет)] для консоли и тестов."""
         with self.lock:
             now = self.clock()
             st = self.state
             if st is None or now - self.seen_at > STALE_SEC:
-                return {"visible": False, "lines": []}
+                return hidden_frame()
             map_data = st.get("map") or {}
             game_state = map_data.get("game_state")
             if game_state == POST_GAME:
                 if now - (self.post_game_at or now) > POST_GAME_SEC:
-                    return {"visible": False, "lines": []}
+                    return hidden_frame()
             elif game_state not in SHOW_STATES:
-                return {"visible": False, "lines": []}
+                return hidden_frame()
 
             hero_raw = (st.get("hero") or {}).get("name", "").removeprefix("npc_dota_hero_")
-            hero_id = HERO_IDS.get(hero_raw)
+            hero_id = HERO_IDS.get(hero_raw) or self.heroes.id_for_key(hero_raw)
             player = st.get("player") or {}
             lh = int(player.get("last_hits") or 0)
             deaths = int(player.get("deaths") or 0)
             alive = (st.get("hero") or {}).get("alive", True) is not False
             minute = float(map_data.get("clock_time") or 0) / 60
-            lines = []
-            title = HERO_RU.get(hero_id) or hero_raw.replace("_", " ").title() or "Dota"
-            lines.append(("%s · %s" % (title, mmss(minute) if minute > 0 else "до горна"), MUTED))
+            f = hidden_frame()
+            f["visible"] = True
+            hero_name = HERO_RU.get(hero_id) or self.heroes.name_for_key(hero_raw) or hero_raw.replace("_", " ").title()
+            f["header"] = {"hero": hero_name or "Dota",
+                           "hero_icon": "heroes/" + hero_raw if hero_raw in self.heroes.by_key else None,
+                           "clock": CLOCK_TEXT.get(game_state) or (mmss(minute) if minute > 0 else "до горна")}
 
             if game_state == POST_GAME:
                 res = self.coach.checkpoint_results
-                done = " · ".join("%d′ %d/%d" % (m, res[m]["last_hits"], res[m]["target"])
-                                  for m in CHECKPOINTS if m in res)
-                lines.append(("Игра окончена. Крипы: %s" % (done or "контрольных точек не было"), TEXT))
-                return {"visible": True, "lines": lines}
+                f["end"] = {"results": [
+                    {"minute": m, "last_hits": res[m]["last_hits"], "target": res[m]["target"],
+                     "color": cs_color(res[m]["last_hits"] - res[m]["target"])}
+                    for m in CHECKPOINTS if m in res]}
+                f["lines"] = frame_lines(f)
+                return f
 
             hero_bench = (self.bench.get("heroes") or {}).get(str(hero_id)) or {}
             lh_bench = hero_bench.get("lh") or {}
             levels = self.coach.levels.get(hero_id) or {}
             if hero_id and lh_bench and minute > 0:
                 level = goal_level(levels, minute)
-                pace = pro_lh_at(lh_bench, minute, level)
-                diff = lh - round(pace)
-                lines.append(("Крипы %d · темп цели %d (%+d)" % (lh, round(pace), diff),
-                              GOOD if diff >= 0 else WARN if diff >= -8 else BAD))
+                pace = round(pro_lh_at(lh_bench, minute, level))
+                diff = lh - pace
+                cs = {"lh": lh, "pace": pace, "diff": diff, "color": cs_color(diff), "per_min": None, "next": None}
                 nxt = next((m for m in CHECKPOINTS if m > minute), None)
                 if nxt:
                     target = round(pro_lh_at(lh_bench, nxt, goal_level(levels, nxt)))
-                    lines.append(("К %d:00 нужно %d (ещё %d) — %s" % (
-                        nxt, target, max(0, target - lh), GOAL_LEVELS[goal_level(levels, nxt)]), MUTED))
+                    cs["next"] = {"minute": nxt, "target": target, "left": max(0, target - lh),
+                                  "label": GOAL_LEVELS[goal_level(levels, nxt)],
+                                  "progress": ratio(lh, target), "pace_mark": ratio(pace, target)}
+                f["cs"] = cs
             elif minute > 0:
-                lines.append(("Крипы %d · %.1f в минуту" % (lh, lh / minute), TEXT))
+                f["cs"] = {"lh": lh, "pace": None, "diff": None, "color": TEXT, "per_min": lh / minute, "next": None}
 
             hero_cfg = (self.config.get("heroes") or {}).get(str(hero_id)) or {}
             core = hero_cfg.get("core")
@@ -183,32 +300,134 @@ class OverlayModel:
                 name = self.item_ru.get(core) or core.replace("_", " ").title()
                 if self.core_done_at is not None:
                     late = self.core_done_at - timing
-                    lines.append(("%s ✓ %s (профи %s)" % (name, mmss(self.core_done_at), mmss(timing)),
-                                  GOOD if late <= 1 else WARN))
+                    f["item"] = {"name": name, "state": "done", "time": mmss(self.core_done_at),
+                                 "pro": mmss(timing), "color": GOOD if late <= 1 else WARN}
                 elif minute > 0:
                     left = timing - minute
                     if left >= 0:
-                        lines.append(("%s: профи к %s, осталось %s" % (name, mmss(timing), mmss(left)), TEXT))
+                        f["item"] = {"name": name, "state": "wait", "time": mmss(left), "pro": mmss(timing),
+                                     "color": TEXT}
                     else:
-                        lines.append(("%s опаздывает на %s" % (name, mmss(-left)), BAD))
+                        f["item"] = {"name": name, "state": "late", "time": mmss(-left), "pro": mmss(timing),
+                                     "color": BAD}
 
-            if deaths:
+            if f["item"]:
+                f["item"]["icon"] = "items/" + core
+
+            if deaths >= (self.config.get("goals") or {}).get("deaths_max", 4):  # только когда лимит уже набран
                 limit = (self.config.get("goals") or {}).get("deaths_max", 4)
-                lines.append(("Смертей %d из лимита %d" % (deaths, limit),
-                              GOOD if deaths < limit else WARN if deaths == limit else BAD))
+                f["deaths"] = {"count": deaths, "limit": limit,
+                               "color": GOOD if deaths < limit else WARN if deaths == limit else BAD}
 
-            self.toasts = [(t, x) for t, x in self.toasts if now - t <= TOAST_SEC]
-            if self.toasts:
-                lines.append(("» " + self.toasts[-1][1], WARN))
+            # всплывающие фразы и советы во время игры убраны по просьбе Алекса (05.12): только 1–2 главных числа
 
+            enemies = []
+            if game_state in DRAFT_STATES:
+                enemies = enemy_picks(st, self.heroes, hero_raw)
+                f["draft"] = {"known": bool(enemies), "tips": self._tips(enemies, hero_id) if enemies else [],
+                              "enemies": [{"name": self.heroes.name_for_key(k) or k.replace("_", " ").title(),
+                                           "icon": "heroes/" + k if k in self.heroes.by_key else None}
+                                          for k in enemies]}
             goal = self.last_goals.get(hero_id)
-            if goal and minute < 3:
-                lines.append(("Цель с прошлой катки: " + goal, TEXT))
-            else:
-                tips = tips_for(hero_id, minute, core_missing, alive)
-                if tips:
-                    lines.append(("Совет: " + tips[int(now // TIP_SEC) % len(tips)], MUTED))
-            return {"visible": True, "lines": lines}
+            if goal and minute < 1 and not enemies:
+                f["note"] = {"kind": "goal", "label": "Цель на игру", "text": goal}
+            f["lines"] = frame_lines(f)
+            return f
+
+
+def hidden_frame():
+    return {"visible": False, "header": None, "end": None, "cs": None, "item": None, "deaths": None,
+            "toast": None, "note": None, "draft": None, "lines": []}
+
+
+def ratio(value, total):
+    """Доля 0..1 для полоски прогресса."""
+    return max(0.0, min(1.0, value / total)) if total else 0.0
+
+
+def cs_color(diff):
+    return GOOD if diff >= 0 else WARN if diff >= -8 else BAD
+
+
+def signed(n):
+    return ("%+d" % n).replace("-", "−")
+
+
+def item_status(it):
+    return {"wait": "через " + it["time"], "late": "опоздал на " + it["time"], "done": "✓ " + it["time"]}[it["state"]]
+
+
+def frame_lines(f):
+    """Плоский текстовый вид кадра [(текст, цвет)] — для консоли (--test) и проверок."""
+    h = f["header"]
+    lines = [("%s · %s" % (h["hero"], h["clock"]), MUTED)]
+    if f["end"]:
+        done = " · ".join("%d мин %s" % (r["minute"], signed(r["last_hits"] - r["target"]))
+                          for r in f["end"]["results"] if r["minute"] in (10, 20, 30))
+        lines.append(("Игра окончена. Крипы против нужных: %s" % (done or "до 10-й минуты не дошли"), TEXT))
+        return lines
+    cs = f["cs"]
+    if cs and cs["pace"] is not None:
+        lines.append(("Крипы %d / %d (%s)" % (cs["lh"], cs["pace"], signed(cs["diff"])), cs["color"]))
+    elif cs:
+        lines.append(("Крипы %d · %.1f в минуту" % (cs["lh"], cs["per_min"]), TEXT))
+    it = f["item"]
+    if it:
+        lines.append(("%s %s" % (it["name"], item_status(it)), it["color"]))
+    d = f["deaths"]
+    if d:
+        lines.append(("Смертей %d — лимит %d" % (d["count"], d["limit"]), d["color"]))
+    if f["toast"]:
+        lines.append(("» " + f["toast"], WARN))
+    n = f["note"]
+    if n:
+        lines.append(("%s: %s" % (n["label"], n["text"]), TEXT if n["kind"] == "goal" else MUTED))
+    dr = f["draft"]
+    if dr and dr["known"]:
+        lines.append(("Враги: " + ", ".join(e["name"] for e in dr["enemies"]), MUTED))
+        lines += [("%s: %s" % (label.capitalize(), tip), TEXT) for label, tip in zip(DRAFT_LABELS, dr["tips"])]
+    elif dr:
+        lines.append((NO_DRAFT_TEXT, MUTED))
+    return lines
+
+
+# ---------- самообновление ----------
+
+def watched_mtimes(directory=None):
+    """mtime файлов, смена которых означает «код обновился»: {имя: mtime или None}."""
+    directory = directory or os.path.dirname(os.path.abspath(__file__))
+    out = {}
+    for name in WATCHED_FILES:
+        try:
+            out[name] = os.stat(os.path.join(directory, name)).st_mtime
+        except OSError:
+            out[name] = None
+    return out
+
+
+def should_restart(baseline, current, window_hidden):
+    """Перезапускать ли оверлей: код изменился И окно сейчас скрыто (игры нет). Во время игры — никогда."""
+    return bool(window_hidden) and baseline != current
+
+
+def restart_argv():
+    """Аргументы для os.execv. В Windows execv не квотирует аргументы, поэтому пути с пробелами берём в кавычки."""
+    argv = [sys.executable] + sys.argv
+    if os.name == "nt":
+        argv = ['"%s"' % a if " " in a and not a.startswith('"') else a for a in argv]
+    return argv
+
+
+def code_compiles(directory=None):
+    """Не перезапускаемся в недописанный git pull'ом файл: все наблюдаемые файлы должны компилироваться."""
+    directory = directory or os.path.dirname(os.path.abspath(__file__))
+    try:
+        for name in WATCHED_FILES:
+            with open(os.path.join(directory, name), "rb") as fh:
+                compile(fh.read(), name, "exec")
+    except (OSError, SyntaxError, ValueError):
+        return False
+    return True
 
 
 # ---------- окно ----------
@@ -226,62 +445,365 @@ def make_click_through(root):
     user32.SetWindowLongW(hwnd, gwl_exstyle, style)
 
 
+def mix(c1, c2, t):
+    """Смесь двух цветов #rrggbb: t=0 — c1, t=1 — c2 (для тонированных плашек)."""
+    a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#%02x%02x%02x" % tuple(round(x + (y - x) * t) for x, y in zip(a, b))
+
+
+def rounded_points(x0, y0, x1, y1, r):
+    """Вершины скруглённого прямоугольника для Canvas.create_polygon(..., smooth=True)."""
+    return [x0 + r, y0, x0 + r, y0, x1 - r, y0, x1 - r, y0, x1, y0, x1, y0 + r, x1, y0 + r, x1, y1 - r, x1, y1 - r,
+            x1, y1, x1 - r, y1, x1 - r, y1, x0 + r, y1, x0 + r, y1, x0, y1, x0, y1 - r, x0, y1 - r, x0, y0 + r,
+            x0, y0 + r, x0, y0]
+
+
 class OverlayWindow:
-    def __init__(self, model, x=24, y=None, font_size=12, alpha=0.86):
+    """Окно без рамки на tkinter Canvas. Перерисовывается только при изменении кадра; показ и скрытие — плавно."""
+
+    def __init__(self, model, x=24, y=None, font_size=12, alpha=0.88, backdrop=None, autoreload=False, icons=None):
         import tkinter as tk
-        self.tk = tk
+        from tkinter import font as tkfont
+        self.tk, self.tkfont = tk, tkfont
         self.model = model
+        self.icons = icons if icons is not None else IconStore()
+        self.photos = {}        # (ключ, высота) -> PhotoImage; ссылки держим, иначе Tk сотрёт картинку
+        self.drawn_icons = -1   # версия набора иконок, с которой нарисован кадр
+        self.alpha = alpha
+        self.autoreload = autoreload
+        self.server = None  # HTTP-сервер GSI: перед перезапуском закрываем, чтобы освободить порт
+        self.scale = font_size / 12
+        self.width = round(PANEL_WIDTH * self.scale)
+        # Windows: углы прозрачны через цвет-ключ. Иначе обычный прямоугольник (backdrop — только для превью).
+        self.rounded = os.name == "nt" or backdrop is not None
+        canvas_bg = KEY_COLOR if os.name == "nt" else (backdrop or BG)
         self.root = tk.Tk()
         self.root.withdraw()
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
-        self.root.attributes("-alpha", alpha)
-        self.root.configure(bg="#11151b")
-        self.font = ("Segoe UI", font_size)
-        self.frame = tk.Frame(self.root, bg="#11151b", padx=12, pady=8,
-                              highlightthickness=1, highlightbackground="#2a313b")
-        self.frame.pack()
-        self.labels = []
+        self.root.attributes("-alpha", 0.0)
+        if os.name == "nt":
+            self.root.attributes("-transparentcolor", KEY_COLOR)
+        self.root.configure(bg=canvas_bg)
+        self.canvas = tk.Canvas(self.root, width=self.width, height=10, bg=canvas_bg, bd=0, highlightthickness=0)
+        self.canvas.pack()
+        self._init_fonts()
         self.x = x
         self.y = y if y is not None else int(self.root.winfo_screenheight() * 0.30)
-        self.root.geometry("+%d+%d" % (self.x, self.y))
-        self.visible = False
+        self.last = None        # последний нарисованный кадр
+        self.want = False       # хотим ли показывать окно
+        self.cur_alpha = 0.0
+        self._fade_job = None
+        self.tick = 0
+        self.watch_base = watched_mtimes()
+        self.next_watch = time.monotonic() + RELOAD_CHECK_SEC
         self.root.update_idletasks()
         make_click_through(self.root)
-        self.tick = 0
+
+    # --- шрифты ---
+    def _init_fonts(self):
+        families = set(self.tkfont.families(self.root))
+        first = lambda *names: next((n for n in names if n in families), None)  # noqa: E731
+        self.sans = first("Segoe UI", "Inter", "Noto Sans", "DejaVu Sans") or "TkDefaultFont"
+        self.semi = first("Segoe UI Semibold", "Inter SemiBold")
+        self._metrics = {}
+
+    def font(self, size, semi=False):
+        px = max(6, round(size * self.scale))
+        if semi:
+            return (self.semi, px) if self.semi else (self.sans, px, "bold")
+        return (self.sans, px)
+
+    def line_h(self, font):
+        if font not in self._metrics:
+            self._metrics[font] = self.tkfont.Font(root=self.root, font=font)
+        return self._metrics[font].metrics("linespace")
+
+    def text_w(self, font, text):
+        self.line_h(font)
+        return self._metrics[font].measure(text)
+
+    # --- рисование ---
+    def _text(self, x, y, text, font, fill, anchor="nw", width=None):
+        return self.canvas.create_text(x, y, text=text, font=font, fill=fill, anchor=anchor, width=width or 0)
+
+    def _icon(self, key, size):
+        """PhotoImage иконки высотой около size px (целый subsample) или None: нет файла, нет сети, битый файл."""
+        target = max(8, round(size * self.scale))
+        if (key, target) in self.photos:
+            return self.photos[(key, target)]
+        path = self.icons.path(key)
+        if path is None:
+            return None
+        try:
+            img = self.tk.PhotoImage(file=path)
+            factor = max(1, round(img.height() / target))
+            if factor > 1:
+                img = img.subsample(factor)
+        except self.tk.TclError:
+            self.icons.discard(key)
+            return None
+        self.photos[(key, target)] = img
+        return img
+
+    def _hair(self, y, pad):
+        self.canvas.create_line(pad, y, self.width - pad, y, fill=HAIRLINE)
+
+    def draw(self, f):
+        """Полная перерисовка панели по кадру; высота окна — по содержимому."""
+        c, s, W = self.canvas, self.scale, self.width
+        c.delete("all")
+        self.drawn_icons = self.icons.version
+        pad, gap = round(14 * s), round(12 * s)
+        y = pad
+        y = self._draw_header(f["header"], y, pad)
+        if f["end"]:
+            y = self._draw_end(f["end"], y + gap, pad)
+        else:
+            for part, draw in (("cs", self._draw_cs), ("item", self._draw_item), ("deaths", self._draw_deaths),
+                               ("toast", self._draw_toast), ("note", self._draw_note), ("draft", self._draw_draft)):
+                if f[part]:
+                    y = draw(f[part], y + gap, pad)
+        height = y + pad
+        r = round(12 * s) if self.rounded else 0
+        c.create_polygon(rounded_points(1, 1, W - 1, height - 1, r), smooth=bool(r), fill=BG, outline=BORDER,
+                         tags="panel")
+        c.tag_lower("panel")
+        c.configure(width=W, height=height)
+        self.root.geometry("%dx%d+%d+%d" % (W, height, self.x, self.y))
+
+    def _draw_header(self, h, y, pad):
+        s, W = self.scale, self.width
+        name_font, clock_font = self.font(11, semi=True), self.font(11)
+        th = self.line_h(name_font)
+        img = self._icon(h.get("hero_icon"), ICON_H["header"])
+        rh = max(th, img.height()) if img else th
+        if img:
+            self.canvas.create_image(pad, y + rh / 2, image=img, anchor="w")
+            x = pad + img.width() + round(8 * s)
+        else:
+            bar = max(2, round(3 * s))
+            self.canvas.create_rectangle(pad, y + 2, pad + bar, y + th - 2, fill=GOLD, outline=GOLD)
+            x = pad + bar + round(8 * s)
+        self._text(x, y + rh / 2, h["hero"], name_font, GOLD, anchor="w")
+        self._text(W - pad, y + rh / 2, h["clock"], clock_font, COLORS[TEXT], anchor="e")
+        y += rh + round(9 * s)
+        self._hair(y, pad)
+        return y
+
+    def _draw_cs(self, cs, y, pad):
+        """Одно главное число: крипы сейчас / сколько должно быть сейчас (темп профи), ниже — разница словами."""
+        s, W = self.scale, self.width
+        label_f, small_f, big_f = self.font(8, semi=True), self.font(10, semi=True), self.font(26, semi=True)
+        self._text(pad, y, "КРИПЫ", label_f, DIM)
+        y += self.line_h(label_f) + round(1 * s)
+        color = COLORS[cs["color"]]
+        if cs["pace"] is None:
+            self._text(pad, y, str(cs["lh"]), big_f, COLORS[TEXT])
+            return y + self.line_h(big_f)
+        now_txt = str(cs["lh"])
+        self._text(pad, y, now_txt, big_f, color)
+        x = pad + self.text_w(big_f, now_txt)
+        self._text(x, y, " / %d" % cs["pace"], big_f, DIM)
+        y += self.line_h(big_f)
+        d = cs["diff"]
+        txt = "в норме" if d == 0 else ("запас %d" % d if d > 0 else "не хватает %d" % -d)
+        self._text(pad, y, "есть / нужно · " + txt, small_f, color)
+        return y + self.line_h(small_f)
+
+    def _draw_item(self, it, y, pad):
+        s, W = self.scale, self.width
+        name_f = self.font(12, semi=True)
+        self._hair(y - round(6 * s), pad)
+        img = self._icon(it.get("icon"), ICON_H["item"])
+        rh = max(self.line_h(name_f), img.height()) if img else self.line_h(name_f)
+        x = pad
+        if img:
+            self.canvas.create_image(pad, y + rh / 2, image=img, anchor="w")
+            x += img.width() + round(8 * s)
+        self._text(x, y + rh / 2, it["name"], name_f, COLORS[TEXT], anchor="w")
+        self._text(W - pad, y + rh / 2, item_status(it), name_f, COLORS[it["color"]], anchor="e")
+        return y + rh
+
+    def _draw_deaths(self, d, y, pad):
+        c, s, W = self.canvas, self.scale, self.width
+        label_f, num_f = self.font(8, semi=True), self.font(10, semi=True)
+        rh = self.line_h(num_f)
+        cy = y + rh / 2
+        self._hair(y - round(6 * s), pad)
+        self._text(pad, cy, "СМЕРТИ", label_f, DIM, anchor="w")
+        color = COLORS[d["color"]]
+        dot, step = round(9 * s), round(15 * s)
+        x = pad + round(66 * s)
+        for i in range(min(max(d["limit"], d["count"]), 10)):
+            if i < d["count"]:
+                c.create_oval(x, cy - dot / 2, x + dot, cy + dot / 2, fill=color, outline=color)
+            else:
+                c.create_oval(x, cy - dot / 2, x + dot, cy + dot / 2, outline="#465060", width=max(1, round(1.5 * s)))
+            x += step
+        self._text(W - pad, cy, "%d / %d" % (d["count"], d["limit"]), num_f, color, anchor="e")
+        return y + rh
+
+    def _draw_toast(self, text, y, pad):
+        c, s, W = self.canvas, self.scale, self.width
+        font = self.font(10)
+        px, py, bar = round(12 * s), round(8 * s), max(3, round(4 * s))
+        tid = self._text(pad + bar + px, y + py, text, font, "#ffe3a3", width=W - 2 * pad - bar - 2 * px)
+        x0, y0, x1, y1 = c.bbox(tid)
+        box = (pad, y, W - pad, y1 + py)
+        rect = c.create_polygon(rounded_points(*box, round(8 * s)), smooth=True, fill="#2a2210", outline="#5b4a1d")
+        edge = c.create_rectangle(pad + 1, y + round(6 * s), pad + 1 + bar, box[3] - round(6 * s), fill=GOLD,
+                                  outline=GOLD)
+        c.tag_lower(edge, tid)
+        c.tag_lower(rect, edge)
+        return box[3]
+
+    def _draw_note(self, n, y, pad):
+        s, W = self.scale, self.width
+        self._hair(y - round(6 * s), pad)
+        label_f, text_f = self.font(8, semi=True), self.font(9)
+        self._text(pad, y, n["label"].upper(), label_f, GOLD if n["kind"] == "goal" else DIM)
+        y += self.line_h(label_f) + round(2 * s)
+        tid = self._text(pad, y, n["text"], text_f, COLORS[TEXT] if n["kind"] == "goal" else COLORS[MUTED],
+                         width=W - 2 * pad)
+        return self.canvas.bbox(tid)[3]
+
+    def _draw_draft(self, d, y, pad):
+        """Пик врагов (ряд иконок) и три совета; без данных — одна приглушённая строка под целью на игру."""
+        c, s, W = self.canvas, self.scale, self.width
+        if not d["known"]:
+            muted_f = self.font(8)
+            y -= round(4 * s)
+            self._text(pad, y, NO_DRAFT_TEXT, muted_f, DIM)
+            return y + self.line_h(muted_f)
+        label_f, chip_f = self.font(8, semi=True), self.font(8, semi=True)
+        self._text(pad, y, "ВРАГИ", label_f, DIM)
+        y += self.line_h(label_f) + round(5 * s)
+        x, gap, row_h = pad, round(6 * s), 0
+        for e in d["enemies"]:
+            img = self._icon(e["icon"], ICON_H["enemy"])
+            if img:
+                w, h = img.width(), img.height()
+            else:  # иконки нет (нет сети): подпись-плашка вместо картинки
+                h = self.line_h(chip_f) + round(8 * s)
+                w = self.text_w(chip_f, e["name"]) + round(14 * s)
+            if x + w > W - pad and x > pad:
+                x, y = pad, y + row_h + gap
+                row_h = 0
+            if img:
+                c.create_image(x, y, image=img, anchor="nw")
+            else:
+                c.create_polygon(rounded_points(x, y, x + w, y + h, round(6 * s)), smooth=True, fill=TRACK,
+                                 outline=BORDER)
+                self._text(x + w / 2, y + h / 2, e["name"], chip_f, COLORS[MUTED], anchor="center")
+            x += w + gap
+            row_h = max(row_h, h)
+        y += row_h + round(10 * s)
+        if not d["tips"]:
+            return y - round(10 * s)
+        self._hair(y - round(5 * s), pad)
+        y += round(3 * s)
+        self._text(pad, y, "3 СОВЕТА НА ИГРУ", label_f, GOLD)
+        y += self.line_h(label_f) + round(6 * s)
+        tip_f = self.font(9)
+        col = pad + round(50 * s)
+        for label, tip in zip(DRAFT_LABELS, d["tips"]):
+            tid = self._text(col, y, tip, tip_f, COLORS[TEXT], width=W - pad - col)
+            bottom = c.bbox(tid)[3]
+            self._text(pad, y + round(1 * s), label, self.font(7, semi=True), DIM)
+            y = bottom + round(6 * s)
+        return y - round(6 * s)
+
+    def _draw_end(self, end, y, pad):
+        c, s, W = self.canvas, self.scale, self.width
+        title_f, chip_f = self.font(13, semi=True), self.font(9, semi=True)
+        self._text(pad, y, "Игра окончена", title_f, COLORS[TEXT])
+        y += self.line_h(title_f) + round(8 * s)
+        if not end["results"]:
+            self._text(pad, y, "Контрольных точек не было", self.font(9), COLORS[MUTED])
+            return y + self.line_h(self.font(9))
+        self._text(pad, y, "КРИПЫ ПРОТИВ НУЖНЫХ", self.font(8, semi=True), DIM)
+        y += self.line_h(self.font(8, semi=True)) + round(6 * s)
+        x, ch, gap = pad, self.line_h(chip_f) + round(8 * s), round(6 * s)
+        for r in [r for r in end["results"] if r["minute"] in (10, 20, 30)]:
+            txt = "%d мин  %s" % (r["minute"], signed(r["last_hits"] - r["target"]))
+            cw = self.text_w(chip_f, txt) + round(16 * s)
+            if x + cw > W - pad:
+                x, y = pad, y + ch + gap
+            color = COLORS[r["color"]]
+            c.create_polygon(rounded_points(x, y, x + cw, y + ch, ch / 2), smooth=True, fill=mix(color, BG, 0.82),
+                             outline=mix(color, BG, 0.55))
+            self._text(x + cw / 2, y + ch / 2, txt, chip_f, color, anchor="center")
+            x += cw + gap
+        return y + ch
+
+    # --- показ, анимация, цикл ---
+    def show(self, visible, animate=True):
+        if visible == self.want and (animate or self.cur_alpha == (self.alpha if visible else 0.0)):
+            return
+        self.want = visible
+        if visible:
+            self.root.attributes("-alpha", self.cur_alpha)
+            self.root.deiconify()
+            make_click_through(self.root)
+        if not animate:
+            self.cur_alpha = self.alpha if visible else 0.0
+            self.root.attributes("-alpha", self.cur_alpha)
+            if not visible:
+                self.root.withdraw()
+            return
+        self._fade()
+
+    def _fade(self):
+        if self._fade_job:
+            self.root.after_cancel(self._fade_job)
+            self._fade_job = None
+        step = self.alpha * FADE_STEP_MS / FADE_MS
+        target = self.alpha if self.want else 0.0
+        if abs(self.cur_alpha - target) <= step:
+            self.cur_alpha = target
+        else:
+            self.cur_alpha += step if target > self.cur_alpha else -step
+        self.root.attributes("-alpha", self.cur_alpha)
+        if self.cur_alpha != target:
+            self._fade_job = self.root.after(FADE_STEP_MS, self._fade)
+        elif not self.want:
+            self.root.withdraw()
+
+    @property
+    def hidden(self):
+        return not self.want and self.cur_alpha == 0.0
+
+    def update(self, f, animate=True):
+        """Один такт: кадр изменился — перерисовать, затем показать или спрятать окно."""
+        if f["visible"] and (f != self.last or self.drawn_icons != self.icons.version):
+            self.last = f
+            self.draw(f)
+        self.show(f["visible"], animate)
 
     def render(self):
         f = self.model.frame()
-        if f["visible"] != self.visible:
-            self.visible = f["visible"]
-            if self.visible:
-                self.root.deiconify()
-                make_click_through(self.root)
-            else:
-                self.root.withdraw()
-        if self.visible:
-            while len(self.labels) < len(f["lines"]):
-                lab = self.tk.Label(self.frame, bg="#11151b", font=self.font, anchor="w", justify="left",
-                                    wraplength=380)
-                lab.pack(fill="x")
-                self.labels.append(lab)
-            for i, lab in enumerate(self.labels):
-                if i < len(f["lines"]):
-                    text, color = f["lines"][i]
-                    lab.configure(text=text, fg=COLORS.get(color, COLORS[TEXT]),
-                                  font=(self.font[0], self.font[1] + (0 if i else -1)))
-                    if not lab.winfo_ismapped():
-                        lab.pack(fill="x")
-                elif lab.winfo_ismapped():
-                    lab.pack_forget()
-            self.tick += 1
-            if self.tick % 8 == 0:  # раз в 2 с поднимаем окно: игра в borderless иногда перекрывает его
-                self.root.attributes("-topmost", True)
-                self.root.lift()
-        self.root.after(250, self.render)
+        self.update(f)
+        self.tick += 1
+        if self.want and self.tick % 20 == 0:  # раз в ~2 с поднимаем окно: borderless-игра иногда перекрывает его
+            self.root.attributes("-topmost", True)
+            self.root.lift()
+        if self.autoreload and time.monotonic() >= self.next_watch:
+            self.next_watch = time.monotonic() + RELOAD_CHECK_SEC
+            if should_restart(self.watch_base, watched_mtimes(), self.hidden) and code_compiles():
+                self.restart()
+        self.root.after(RENDER_MS, self.render)
+
+    def restart(self):
+        """Код обновился, игры нет: закрываем HTTP-сервер (порт 3010 свободен) и запускаем процесс заново."""
+        if self.server is not None:
+            self.server.shutdown()
+            self.server.server_close()
+        os.execv(sys.executable, restart_argv())
 
     def run(self):
-        self.root.after(250, self.render)
+        self.root.after(RENDER_MS, self.render)
         self.root.mainloop()
 
 
@@ -309,7 +831,7 @@ def main():
     g.add_argument("--demo", action="store_true", help="окно на симуляции, без сервера")
     ap.add_argument("--x", type=int, default=None, help="отступ окна слева, пиксели")
     ap.add_argument("--y", type=int, default=None, help="отступ окна сверху, пиксели (по умолчанию 30 %% высоты экрана)")
-    ap.add_argument("--font", type=int, default=None, help="размер шрифта")
+    ap.add_argument("--font", type=int, default=None, help="масштаб оверлея: 12 — обычный, больше — крупнее")
     args = ap.parse_args()
     cfg = (load_json(os.path.join(ROOT, "config.json")).get("overlay") or {})
     x = args.x if args.x is not None else cfg.get("x", 24)
@@ -324,7 +846,7 @@ def main():
         return
 
     model = OverlayModel()
-    win = OverlayWindow(model, x=x, y=y, font_size=font)
+    win = OverlayWindow(model, x=x, y=y, font_size=font, autoreload=not args.demo)
     if args.demo:
         def feed():
             for st in demo_states():
@@ -337,6 +859,7 @@ def main():
         server = ThreadingHTTPServer(("127.0.0.1", PORT), GSIHandler)
         server.coach = model  # GSIHandler зовёт server.coach.handle(state)
         threading.Thread(target=server.serve_forever, name="gsi", daemon=True).start()
+        win.server = server
     win.run()
 
 

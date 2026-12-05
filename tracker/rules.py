@@ -26,6 +26,15 @@ DISABLERS = {
 HEALERS_STRONG = {"huskar", "alchemist", "necrolyte", "undying"}
 HEALERS = HEALERS_STRONG | {"life_stealer", "slark", "oracle", "omniknight", "abaddon", "wisp", "dazzle", "chen", "treant"}
 ANTI_HEAL = {"skadi", "spirit_vessel", "shivas_guard"}
+# Только для подсказок драфта и оверлея (флаги разбора их не используют, RULES_VERSION не менялся).
+PHYSICAL_HEROES = {
+    "sven", "phantom_assassin", "juggernaut", "troll_warlord", "ursa", "slark", "faceless_void", "life_stealer",
+    "monkey_king", "chaos_knight", "drow_ranger", "medusa", "luna", "lycan", "sniper",
+}
+SINGLE_TARGET_DISABLES = {  # стан или хекс точно в цель: Linken's сбивает
+    "lion", "shadow_shaman", "bane", "doom_bringer", "skywrath_mage", "dragon_knight", "sven", "legion_commander",
+    "ogre_magi", "vengefulspirit", "chaos_knight", "tiny", "rubick", "mars", "axe", "nyx_assassin",
+}
 
 BAD, WARN, GOOD, INFO = "bad", "warn", "good", "info"
 
@@ -215,6 +224,8 @@ PLAYBOOK = {
     "R-INVIS": {"*": ["Держи Dust в слоте всю игру", "Купи Gem к 35-й минуте"]},
     "R-CONTROL": {"*": ["Собери BKB следующим предметом"], "67": ["Собери BKB сразу после Manta"]},
     "R-HEAL": {"*": ["Собери Skadi или Spirit Vessel против лечения"]},
+    "R-PHYS": {"*": ["Собери Butterfly или Assault Cuirass против физического урона"]},
+    "R-LINKEN": {"*": ["Собери Linken's Sphere против одиночного контроля"]},
 }
 
 
