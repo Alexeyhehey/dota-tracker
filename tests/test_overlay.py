@@ -384,29 +384,30 @@ class ScreenDraftPanelTest(unittest.TestCase):
 
     def test_capture_lifecycle_and_early_game_panel(self):
         m = self.model()
-        st = state(0.5, game_state=overlay.IN_GAME, match="10")
+        st = state(0, game_state=overlay.STRATEGY_TIME, match="10")
         st["player"]["team_name"] = "radiant"
         m.handle(st)
         self.assertEqual(self.screen.resets, ["10"])
         self.assertEqual(self.screen.started, [("10", "radiant")])
         self.assertEqual(m.frame()["draft"]["source"], "screen")
-        m.handle(state(1, game_state=overlay.IN_GAME, match="10"))  # 1:00 — съёмка закрыта до конца матча
+        m.handle(state(0.5, game_state=overlay.IN_GAME, match="10"))  # герой под управлением — съёмка закрыта
         self.assertEqual(self.screen.finished, 1)
         self.assertEqual(m.frame()["draft"]["source"], "screen")  # уже распознанное ещё видно до 2:00
         m.handle(state(2, game_state=overlay.IN_GAME, match="10"))
         self.assertIsNone(m.frame()["draft"])
 
-    def test_capture_only_in_draft_window_and_never_after_one_minute(self):
+    def test_capture_only_in_draft_and_strategy_never_with_hero_in_control(self):
+        # Снимок экрана фризил Доту (замер 05.12): с PRE_GAME, когда герой уже под управлением, не снимаем
         m = self.model()
         for gs, minute in ((overlay.HERO_SELECTION, 0), (overlay.STRATEGY_TIME, 0), (overlay.PRE_GAME, -1),
-                           (overlay.IN_GAME, 0.9)):
+                           (overlay.IN_GAME, 0.5)):
             m.handle(state(minute, game_state=gs, match="20"))
-        self.assertEqual(len(self.screen.started), 4)
+        self.assertEqual(len(self.screen.started), 2)
         for minute in (1, 1.1, 5, 30):
             m.handle(state(minute, game_state=overlay.IN_GAME, match="20"))
         m.handle(state(30, game_state=overlay.PRE_GAME, match="20"))  # странный откат состояния — всё равно нет
         m.handle(state(40, game_state=overlay.POST_GAME, match="20"))
-        self.assertEqual(len(self.screen.started), 4)
+        self.assertEqual(len(self.screen.started), 2)
         self.assertEqual(self.screen.finished, 1)  # finish один раз, а не на каждый пакет
         m.handle(state(0, game_state=overlay.HERO_SELECTION, match="21"))  # новый матч — снова можно
         self.assertEqual(self.screen.started[-1][0], "21")
