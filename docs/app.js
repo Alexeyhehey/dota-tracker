@@ -64,6 +64,14 @@ function heroCell(id) {
   add(s, img("heroes", id, "himg"), h("span", null, heroName(id)));
   return s;
 }
+const kfmt = (x) => (x >= 1000 ? (x / 1000).toFixed(1) + "k" : String(x));
+// Золото за матч: от убийств героев и от фарма (крипы + лес), в GPM; только у разобранных реплеев.
+function goldFact(m, fact) {
+  const g = m.gsrc;
+  if (!g || !m.dur) return null;
+  const min = m.dur / 60;
+  return fact(`${Math.round(g.kill / min)} / ${Math.round(g.farm / min)}`, "GPM: убийства / фарм");
+}
 function iconFig(key, label) {
   const f = h("figure");
   add(f, img("items", key, "iconimg iimg"));
@@ -430,7 +438,9 @@ function viewMatch(id) {
   const fact = (v, t) => add(h("div"), h("b", "num", v), h("span", null, t));
   add(f, fact(`${m.k}/${m.d}/${m.a}`, "убийства / смерти / помощь"), fact(dur(m.dur), "длительность"),
     fact(`${m.lh} / ${m.dn}`, "крипы / дены"), fact(`${m.gpm} / ${m.xpm}`, "GPM / XPM"),
-    m.party ? fact(m.party, "размер группы") : null, m.rank ? fact(medal(m.rank), "медаль (OpenDota)") : null);
+    m.party ? fact(m.party, "размер группы") : null, m.rank ? fact(medal(m.rank), "медаль (OpenDota)") : null,
+    goldFact(m, fact), m.ec ? fact(`${m.lh} / ${m.ec.lh}`, `крипы: ты / ${heroName(m.ec.hero)}`) : null,
+    m.ec && m.nw ? fact(`${kfmt(m.nw)} / ${kfmt(m.ec.nw)}`, `нетворс: ты / ${heroName(m.ec.hero)}`) : null);
   hd.append(f);
   root.append(hd);
   const sec = (t) => { const s = h("section", "panel"); s.style.marginTop = "16px"; s.append(h("h2", null, t)); root.append(s); return s; };
@@ -457,7 +467,12 @@ function viewMatch(id) {
     if (buys.length) {
       const ps = sec("Покупки по минутам");
       const ic = h("div", "icons");
-      buys.forEach(([k, t]) => ic.append(iconFig(k, fmt(t) + " мин")));
+      const dis = Object.fromEntries((m.dis || []).map((x) => [x.from, x]));
+      buys.forEach(([k, t]) => {
+        const x = dis[k];
+        const tail = !x ? "" : x.to ? ` → в ${itemName(x.to)} к ${Math.round(x.min)}-й` : " → продан/разобран";
+        ic.append(iconFig(k, fmt(t) + " мин" + tail));
+      });
       ps.append(ic);
     }
   }
