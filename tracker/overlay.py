@@ -45,7 +45,7 @@ COLORS = {GOOD: "#6fdc8c", BAD: "#ff6b6b", WARN: "#ffca5c", TEXT: "#eef1f5", MUT
 BG, BORDER, HAIRLINE, TRACK = "#0f1318", "#2a323d", "#232a33", "#222a34"
 GOLD, DIM, KEY_COLOR = "#e0b75a", "#9aa5b3", "#010203"
 PANEL_WIDTH = 320     # px при масштабе шрифта 12 (значение по умолчанию)
-HERO_RU = {67: "Спектр", 8: "Джаггернаут", 104: "Легион", 44: "Фантомка"}
+HERO_RU = {67: "Spectre", 8: "Juggernaut", 104: "Legion Commander", 44: "Phantom Assassin"}
 
 
 def mmss(minutes):
@@ -214,22 +214,16 @@ class OverlayModel:
                         f["item"] = {"name": name, "state": "late", "time": mmss(-left), "pro": mmss(timing),
                                      "color": BAD}
 
-            if deaths:
+            if deaths >= (self.config.get("goals") or {}).get("deaths_max", 4):  # только когда лимит уже набран
                 limit = (self.config.get("goals") or {}).get("deaths_max", 4)
                 f["deaths"] = {"count": deaths, "limit": limit,
                                "color": GOOD if deaths < limit else WARN if deaths == limit else BAD}
 
-            self.toasts = [(t, x) for t, x in self.toasts if now - t <= TOAST_SEC]
-            if self.toasts:
-                f["toast"] = self.toasts[-1][1]
+            # всплывающие фразы и советы во время игры убраны по просьбе Алекса (05.12): только 1–2 главных числа
 
             goal = self.last_goals.get(hero_id)
-            if goal and minute < 3:
-                f["note"] = {"kind": "goal", "label": "Цель с прошлой катки", "text": goal}
-            else:
-                tips = tips_for(hero_id, minute, core_missing, alive)
-                if tips:
-                    f["note"] = {"kind": "tip", "label": "Совет", "text": tips[int(now // TIP_SEC) % len(tips)]}
+            if goal and minute < 1:
+                f["note"] = {"kind": "goal", "label": "Цель на игру", "text": goal}
             f["lines"] = frame_lines(f)
             return f
 
@@ -248,34 +242,34 @@ def cs_color(diff):
     return GOOD if diff >= 0 else WARN if diff >= -8 else BAD
 
 
+def signed(n):
+    return ("%+d" % n).replace("-", "−")
+
+
+def item_status(it):
+    return {"wait": "через " + it["time"], "late": "опоздал на " + it["time"], "done": "✓ " + it["time"]}[it["state"]]
+
+
 def frame_lines(f):
     """Плоский текстовый вид кадра [(текст, цвет)] — для консоли (--test) и проверок."""
     h = f["header"]
     lines = [("%s · %s" % (h["hero"], h["clock"]), MUTED)]
     if f["end"]:
-        done = " · ".join("%d′ %d/%d" % (r["minute"], r["last_hits"], r["target"]) for r in f["end"]["results"])
-        lines.append(("Игра окончена. Крипы: %s" % (done or "контрольных точек не было"), TEXT))
+        done = " · ".join("%d мин %s" % (r["minute"], signed(r["last_hits"] - r["target"]))
+                          for r in f["end"]["results"] if r["minute"] in (10, 20, 30))
+        lines.append(("Игра окончена. Крипы против нужных: %s" % (done or "до 10-й минуты не дошли"), TEXT))
         return lines
     cs = f["cs"]
     if cs and cs["pace"] is not None:
-        lines.append(("Крипы %d · темп цели %d (%+d)" % (cs["lh"], cs["pace"], cs["diff"]), cs["color"]))
-        nxt = cs["next"]
-        if nxt:
-            lines.append(("К %d:00 нужно %d (ещё %d) — %s" % (nxt["minute"], nxt["target"], nxt["left"],
-                                                              nxt["label"]), MUTED))
+        lines.append(("Крипы %d / %d (%s)" % (cs["lh"], cs["pace"], signed(cs["diff"])), cs["color"]))
     elif cs:
         lines.append(("Крипы %d · %.1f в минуту" % (cs["lh"], cs["per_min"]), TEXT))
     it = f["item"]
     if it:
-        if it["state"] == "done":
-            lines.append(("%s ✓ %s (профи %s)" % (it["name"], it["time"], it["pro"]), it["color"]))
-        elif it["state"] == "wait":
-            lines.append(("%s: профи к %s, осталось %s" % (it["name"], it["pro"], it["time"]), it["color"]))
-        else:
-            lines.append(("%s опаздывает на %s" % (it["name"], it["time"]), it["color"]))
+        lines.append(("%s %s" % (it["name"], item_status(it)), it["color"]))
     d = f["deaths"]
     if d:
-        lines.append(("Смертей %d из лимита %d" % (d["count"], d["limit"]), d["color"]))
+        lines.append(("Смертей %d — лимит %d" % (d["count"], d["limit"]), d["color"]))
     if f["toast"]:
         lines.append(("» " + f["toast"], WARN))
     n = f["note"]
@@ -456,66 +450,32 @@ class OverlayWindow:
         return y
 
     def _draw_cs(self, cs, y, pad):
-        c, s, W = self.canvas, self.scale, self.width
-        label_f, small_f = self.font(8, semi=True), self.font(9)
-        big_f, diff_f = self.font(27, semi=True), self.font(12, semi=True)
+        """Одно главное число: крипы сейчас / сколько должно быть сейчас (темп профи), ниже — разница словами."""
+        s, W = self.scale, self.width
+        label_f, small_f, big_f = self.font(8, semi=True), self.font(10, semi=True), self.font(26, semi=True)
         self._text(pad, y, "КРИПЫ", label_f, DIM)
-        if cs["pace"] is not None:
-            self._text(W - pad, y, "темп цели %d" % cs["pace"], small_f, COLORS[MUTED], anchor="ne")
-        y += self.line_h(small_f) + round(1 * s)
-        big_h = self.line_h(big_f)
-        self._text(pad, y, str(cs["lh"]), big_f, COLORS[TEXT])
+        y += self.line_h(label_f) + round(1 * s)
         color = COLORS[cs["color"]]
-        if cs["pace"] is not None:
-            x = pad + self.text_w(big_f, str(cs["lh"])) + round(10 * s)
-            txt = ("%+d" % cs["diff"]).replace("-", "−")
-            ch, cw = self.line_h(diff_f) + round(4 * s), self.text_w(diff_f, txt) + round(14 * s)
-            cy = y + big_h * 0.58
-            c.create_polygon(rounded_points(x, cy - ch / 2, x + cw, cy + ch / 2, ch / 2), smooth=True,
-                             fill=mix(color, BG, 0.78), outline="")
-            self._text(x + cw / 2, cy, txt, diff_f, color, anchor="center")
-        else:
-            self._text(W - pad, y + big_h - round(6 * s), "%.1f в минуту" % cs["per_min"], small_f,
-                       COLORS[MUTED], anchor="se")
-        y += big_h + round(4 * s)
-        nxt = cs["next"]
-        if nxt:
-            x0, x1, th = pad, W - pad, max(3, round(5 * s))
-            yb = y + round(3 * s)
-            c.create_line(x0 + th / 2, yb, x1 - th / 2, yb, width=th, fill=TRACK, capstyle="round")
-            fill_to = x0 + th / 2 + (x1 - x0 - th) * nxt["progress"]
-            if nxt["progress"] > 0:
-                c.create_line(x0 + th / 2, yb, fill_to, yb, width=th, fill=color, capstyle="round")
-            mark = x0 + th / 2 + (x1 - x0 - th) * nxt["pace_mark"]
-            c.create_line(mark, yb - th, mark, yb + th, width=max(1, round(1.5 * s)), fill=COLORS[TEXT])
-            y += th + round(10 * s)
-            self._text(pad, y, "К %d:00 · %s" % (nxt["minute"], nxt["label"]), small_f, COLORS[MUTED])
-            self._text(W - pad, y, "нужно %d · ещё %d" % (nxt["target"], nxt["left"]), small_f, COLORS[TEXT],
-                       anchor="ne")
-            y += self.line_h(small_f)
-        return y
+        if cs["pace"] is None:
+            self._text(pad, y, str(cs["lh"]), big_f, COLORS[TEXT])
+            return y + self.line_h(big_f)
+        now_txt = str(cs["lh"])
+        self._text(pad, y, now_txt, big_f, color)
+        x = pad + self.text_w(big_f, now_txt)
+        self._text(x, y, " / %d" % cs["pace"], big_f, DIM)
+        y += self.line_h(big_f)
+        d = cs["diff"]
+        txt = "в норме" if d == 0 else ("запас %d" % d if d > 0 else "не хватает %d" % -d)
+        self._text(pad, y, "есть / нужно · " + txt, small_f, color)
+        return y + self.line_h(small_f)
 
     def _draw_item(self, it, y, pad):
-        c, s, W = self.canvas, self.scale, self.width
-        name_f, small_f = self.font(10, semi=True), self.font(9)
+        s, W = self.scale, self.width
+        name_f = self.font(12, semi=True)
         self._hair(y - round(6 * s), pad)
-        rh = self.line_h(name_f)
-        color = COLORS[it["color"]]
-        cx, cy, r = pad + round(5 * s), y + rh / 2, round(4 * s)
-        if it["state"] == "done":  # галочка
-            c.create_line(cx - r, cy, cx - r / 3, cy + r * 0.8, cx + r * 1.1, cy - r * 0.9, width=max(2, round(2 * s)),
-                          fill=color, capstyle="round", joinstyle="round")
-        else:
-            c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=color if it["state"] == "late" else "",
-                          outline=color, width=max(1, round(1.5 * s)))
-        x = pad + round(18 * s)
-        self._text(x, y, it["name"], name_f, COLORS[TEXT])
-        status = {"wait": "через " + it["time"], "late": "опаздывает на " + it["time"],
-                  "done": "куплен в " + it["time"]}[it["state"]]
-        self._text(W - pad, y, status, name_f, color, anchor="ne")
-        y += rh + round(1 * s)
-        self._text(x, y, "профи к " + it["pro"], small_f, COLORS[MUTED])
-        return y + self.line_h(small_f)
+        self._text(pad, y, it["name"], name_f, COLORS[TEXT])
+        self._text(W - pad, y, item_status(it), name_f, COLORS[it["color"]], anchor="ne")
+        return y + self.line_h(name_f)
 
     def _draw_deaths(self, d, y, pad):
         c, s, W = self.canvas, self.scale, self.width
@@ -568,11 +528,11 @@ class OverlayWindow:
         if not end["results"]:
             self._text(pad, y, "Контрольных точек не было", self.font(9), COLORS[MUTED])
             return y + self.line_h(self.font(9))
-        self._text(pad, y, "КРИПЫ НА КОНТРОЛЬНЫХ МИНУТАХ", self.font(8, semi=True), DIM)
+        self._text(pad, y, "КРИПЫ ПРОТИВ НУЖНЫХ", self.font(8, semi=True), DIM)
         y += self.line_h(self.font(8, semi=True)) + round(6 * s)
         x, ch, gap = pad, self.line_h(chip_f) + round(8 * s), round(6 * s)
-        for r in end["results"]:
-            txt = "%d′  %d/%d" % (r["minute"], r["last_hits"], r["target"])
+        for r in [r for r in end["results"] if r["minute"] in (10, 20, 30)]:
+            txt = "%d мин  %s" % (r["minute"], signed(r["last_hits"] - r["target"]))
             cw = self.text_w(chip_f, txt) + round(16 * s)
             if x + cw > W - pad:
                 x, y = pad, y + ch + gap
