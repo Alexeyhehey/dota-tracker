@@ -317,17 +317,15 @@ class FakeScreenDraft:
         self.finished = 0
         self.resets = []
 
-    def start(self, match_id=None, own_team=None):
+    def start(self, match_id=None, own_team=None, *, pregame=False, deadline=None):
         self.started.append((match_id, own_team))
+        self.extended = getattr(self, "extended", 0) + int(pregame)
 
     def stop(self):
         self.stopped += 1
 
     def finish(self):
         self.finished += 1
-
-    def extend(self):
-        self.extended = getattr(self, "extended", 0) + 1
 
     def reset(self, match_id=None):
         self.resets.append(match_id)
@@ -364,7 +362,7 @@ class ScreenDraftPanelTest(unittest.TestCase):
     def test_pregame_extends_capture_and_horn_finishes_it(self):
         m = self.model()
         for gs in (overlay.HERO_SELECTION, overlay.PRE_GAME):
-            st = state(0, game_state=gs, match="5")
+            st = state(-1 if gs == overlay.PRE_GAME else 0, game_state=gs, match="5")
             st["player"]["team_name"] = "dire"
             m.handle(st)
         self.assertEqual(self.screen.extended, 1)

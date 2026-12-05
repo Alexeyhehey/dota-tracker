@@ -107,7 +107,7 @@ def relevant_key(state):
     здоровье, provider.timestamp, previously/added), модель пропускает. Добавляя в кадр новое поле GSI — добавь
     его сюда, иначе оно не будет обновляться."""
     m, h, p = state.get("map") or {}, state.get("hero") or {}, state.get("player") or {}
-    return (m.get("matchid"), m.get("game_state"), m.get("clock_time"),
+    return (m.get("matchid"), m.get("game_state"), m.get("clock_time"), is_demo_map(m),
             h.get("name"), h.get("alive"), h.get("buyback_cost"),
             p.get("last_hits"), p.get("deaths"), p.get("gold"), p.get("team_name"),
             p.get("gold_from_hero_kills"), p.get("gold_from_creep_kills"),
@@ -246,7 +246,8 @@ class OverlayModel:
         self.version = 0          # растёт, когда пришёл пакет с новыми нужными кадру данными
         self._key = None          # relevant_key последнего обработанного пакета
         self._frame_cache = (None, None)
-        self._capture_closed = None  # матч, для которого окно съёмки экрана уже закрыто
+        self._capture_closed = False
+        self._horn_deadline = None
         self._game_state = None      # последнее непустое map.game_state
         self._nocache = 0
 
@@ -264,6 +265,7 @@ class OverlayModel:
         with self.lock:
             key = relevant_key(state)
             if key == self._key:
+                self._update_screen_draft(state, self.match_id)
                 self.seen_at = self.clock()
                 return
             self.version += 1
@@ -277,7 +279,7 @@ class OverlayModel:
                 self._new_match(match_id or self.match_id)
             if game_state:
                 self._game_state = game_state
-            self._update_screen_draft(state, match_id)
+            self._update_screen_draft(state, self.match_id)
             self._save_draft_sample(state, match_id)
             self.coach.handle(state)
             self.state = state
@@ -294,7 +296,8 @@ class OverlayModel:
         self.toasts = []
         self.sample_match = None
         self.sample_has_draft = False
-        self._capture_closed = None
+        self._capture_closed = False
+        self._horn_deadline = None
         if self.screen_draft is not None:
             self.screen_draft.reset(match_id)
 
@@ -313,29 +316,23 @@ class OverlayModel:
             return
         map_data = state.get("map") or {}
         game_state = map_data.get("game_state")
-        # Снимок экрана (GetDC(NULL)+BitBlt) заставляет DWM синхронно отдать кадр из видеопамяти: замер 05.12 —
-        # фризы Доты 50–370 мс каждые ~2 с, пока шла съёмка. Поэтому снимаем в выборе героев и стратегии, а до горна
-        # (PRE_GAME) — не больше PREGAME_CAPTURES снимков и только если враги ещё не подтверждены; с горна — finish().
-        if self._capture_closed == match_id:
+        if self._capture_closed:
             return
-        if is_demo_map(map_data):
-            # Демо героя и пользовательские игры: врагов в верхней полосе нет, пустые слоты дают ложные пики
-            self._capture_closed = match_id
-            getattr(self.screen_draft, "finish", self.screen_draft.stop)()
-            return
-        team = (state.get("player") or {}).get("team_name")
-        if game_state in (HERO_SELECTION, STRATEGY_TIME):
-            self.screen_draft.start(match_id=match_id, own_team=team)
-        elif game_state == PRE_GAME:
-            # До горна (герой в фонтане): если на драфте враги не подтвердились, ещё до PREGAME_CAPTURES снимков
-            # чёткой игровой полосы. Пики, распознанные на драфте, копятся и не теряются (ScreenDraft._merge).
-            extend = getattr(self.screen_draft, "extend", None)
-            if extend is not None:
-                extend()
-                self.screen_draft.start(match_id=match_id, own_team=team)
-        elif game_state in (IN_GAME, POST_GAME):
-            self._capture_closed = match_id
-            getattr(self.screen_draft, "finish", self.screen_draft.stop)()
+        clock_time = map_data.get("clock_time")
+        pregame = game_state == PRE_GAME
+        before_horn = isinstance(clock_time, (int, float)) and clock_time < 0
+        if is_demo_map(map_data) or game_state in (IN_GAME, POST_GAME) or (pregame and not before_horn):
+            self._capture_closed = True
+            self.screen_draft.finish()
+        elif game_state in (HERO_SELECTION, STRATEGY_TIME) or pregame:
+            now = self.clock()
+            deadline = now + STALE_SEC
+            if pregame:
+                horn = now - clock_time
+                self._horn_deadline = horn if self._horn_deadline is None else min(self._horn_deadline, horn)
+                deadline = min(deadline, self._horn_deadline)
+            self.screen_draft.start(match_id=str(match_id or ""), own_team=(state.get("player") or {}).get("team_name"),
+                                    pregame=pregame, deadline=deadline)
         else:
             self.screen_draft.stop()
 
@@ -519,7 +516,7 @@ class OverlayModel:
 
         enemies = []
         early_screen = game_state == IN_GAME and minute < 2 and self.screen_draft is not None
-        if game_state in DRAFT_STATES or early_screen:
+        if (game_state in DRAFT_STATES or early_screen) and not is_demo_map(map_data):
             enemies = enemy_picks(st, self.heroes, hero_raw)
             source = "gsi"
             if not enemies:
@@ -1513,7 +1510,7 @@ def main():
     screen_draft = None
     if not args.demo and os.name == "nt" and capture:
         from screen_draft import ScreenDraft
-        screen_draft = ScreenDraft()
+        screen_draft = ScreenDraft(debug=cfg.get("capture_debug") is True, on_error=log_error)
     model = OverlayModel(screen_draft=screen_draft)
     win = OverlayWindow(model, x=x, y=y, font_size=font, alpha=alpha, autoreload=not args.demo)
     if args.demo:
