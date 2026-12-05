@@ -182,7 +182,10 @@ function viewHome() {
   const est = h("div");
   add(est, h("div", "muted", "Оценка MMR"), h("div", "big num", fmt(m.est, 0)));
   add(top, est, add(h("div"), h("div", "muted", "Медаль"), h("div", null, m.medal || "—"),
-    m.medal_floor ? h("div", "muted num", "порог " + fmt(m.medal_floor, 0)) : null));
+    m.medal_floor != null ? h("div", "muted num", m.medal_ceil != null
+      ? "диапазон " + fmt(m.medal_floor, 0) + "–" + fmt(m.medal_ceil, 0) : "от " + fmt(m.medal_floor, 0)) : null));
+  if (m.lobby_mmr) add(top, add(h("div"), h("div", "muted", "Средний MMR лобби"), h("div", "num", fmt(m.lobby_mmr, 0)),
+    h("div", "muted num", "по " + m.lobby_n + " рейтинговым")));
   card.append(top);
   const bar = h("div", "bar");
   const fill = h("i");
@@ -198,6 +201,8 @@ function viewHome() {
     fact(m.per_game ? "±" + m.per_game : "—", "MMR за игру"),
     fact(`${o.wins} / ${o.games}`, "победы / игры за всё время"));
   card.append(f);
+  if (m.note) card.append(h("p", "note", m.note + " (по счёту игр было бы " + fmt(m.est_raw, 0) + ")."));
+  if (m.unranked) card.append(h("p", "note", "Неранговых игр после якоря: " + m.unranked + ". Они MMR не меняют."));
   card.append(h("p", "note", m.games_needed == null
     ? "При винрейте 50 % и ниже рейтинг не растёт."
     : "До цели при текущем винрейте: примерно " + fmt(m.games_needed, 0) + " игр."));

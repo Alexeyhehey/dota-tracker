@@ -112,6 +112,13 @@ def lite(row, by_id):
             "lite": True}
 
 
+def lobby_mmr(players):
+    """Средний MMR лобби по медалям игроков, у которых OpenDota знает медаль (нужно хотя бы 4)."""
+    xs = [rt_mmr(p.get("rank_tier")) for p in players]
+    xs = [x for x in xs if x is not None]
+    return round(sum(xs) / len(xs)) if len(xs) >= 4 else None
+
+
 def compact(d, row, I, by_id):
     me = next(p for p in d["players"] if p["player_slot"] == row["player_slot"])
     rad = me["player_slot"] < 128
@@ -130,6 +137,7 @@ def compact(d, row, I, by_id):
     rec.pop("lite")
     rec.update({
         "hd": me.get("hero_damage"), "td": me.get("tower_damage"), "rank": me.get("rank_tier"),
+        "lobby_mmr": lobby_mmr(d["players"]),
         "parsed": bool(lh_t), "lh5": [lh_t[i] for i in range(5, len(lh_t), 5)],
         "dn10": me["dn_t"][10] if len(me.get("dn_t") or []) > 10 else None,
         "lane_eff": me.get("lane_efficiency_pct"), "nt": by_id.get(me.get("item_neutral")),
@@ -140,25 +148,61 @@ def compact(d, row, I, by_id):
     return rec
 
 
+STAR_MMR = 154  # ширина одной звезды медали до Divine включительно
+
+
+def rt_range(rt):
+    """Диапазон MMR медали по rank_tier OpenDota (например 44 = Legend IV). Immortal — только нижняя граница."""
+    if not rt:
+        return None, None
+    t, s = divmod(int(rt), 10)
+    if t >= 8:
+        return 35 * STAR_MMR, None
+    s = max(1, min(5, s or 1))
+    floor = ((t - 1) * 5 + (s - 1)) * STAR_MMR
+    return floor, floor + STAR_MMR - 1
+
+
+def rt_mmr(rt):
+    lo, hi = rt_range(rt)
+    if lo is None:
+        return None
+    return lo if hi is None else (lo + hi) // 2
+
+
 def mmr_block(p, matches, prof):
+    """Оценка MMR: якорь Алекса ± MMR за каждую рейтинговую игру после якоря, зажатая в диапазон текущей медали.
+
+    Неранговые игры MMR не меняют — их число показываем отдельно. Вторая, независимая оценка — средняя медаль
+    лобби в последних рейтинговых играх (у OpenDota это rank_tier игроков матча)."""
     rt = prof.get("rank_tier") or 0
     medal = None
-    floor = None
     if rt:
         t, s = divmod(rt, 10)
         medal = "%s %s" % (MEDALS[t - 1], ["I", "II", "III", "IV", "V"][s - 1]) if t < 8 and s else MEDALS[t - 1]
-        floor = ((t - 1) * 5 + (s - 1)) * 154 if t <= 6 else 4620 + (s - 1) * 200
-    since = [m for m in matches if m["ranked"] and m["t"] >= p["anchor_time"]]
-    w = sum(m["win"] for m in since)
-    lo = len(since) - w
-    est = p["mmr_anchor"] + p["mmr_per_game"] * (w - lo)
+    floor, ceil = rt_range(rt)
+    since = [m for m in matches if m["t"] >= p["anchor_time"]]
+    ranked = [m for m in since if m["ranked"]]
+    w = sum(m["win"] for m in ranked)
+    lo = len(ranked) - w
+    raw = p["mmr_anchor"] + p["mmr_per_game"] * (w - lo)
+    est, note = raw, None
+    if floor is not None and raw < floor:
+        est, note = floor, "оценка ниже медали %s — подняли до её нижней границы" % medal
+    elif ceil is not None and raw > ceil:
+        est, note = ceil, "оценка выше медали %s — опустили до её верхней границы" % medal
     last = [m for m in sorted(matches, key=lambda m: -m["t"]) if m["ranked"]][:30]
     wr = sum(m["win"] for m in last) / len(last) if last else None
     need = None
     if wr and wr > 0.5:
         need = round((p["mmr_target"] - est) / p["mmr_per_game"] / (2 * wr - 1))
-    return {"anchor": p["mmr_anchor"], "anchor_time": p["anchor_time"], "est": est, "w": w, "l": lo,
+    lobby = [m["lobby_mmr"] for m in sorted(matches, key=lambda m: -m["t"])
+             if m["ranked"] and m.get("lobby_mmr")][:10]
+    return {"anchor": p["mmr_anchor"], "anchor_time": p["anchor_time"], "est": est, "est_raw": raw, "note": note,
+            "w": w, "l": lo, "unranked": len(since) - len(ranked),
             "target": p["mmr_target"], "per_game": p["mmr_per_game"], "medal": medal, "medal_floor": floor,
+            "medal_ceil": ceil, "lobby_mmr": round(sum(lobby) / len(lobby)) if lobby else None,
+            "lobby_n": len(lobby),
             "wr30": round(wr, 3) if wr is not None else None, "games_needed": need}
 
 
@@ -332,6 +376,8 @@ def main():
         used_i.update(hc["key_items"])
     const = {"heroes": {str(h): [H[h]["name"], H[h]["img"]] for h in used_h if h in H},
              "items": {k: [I[k].get("dname", k), (I[k].get("img") or "").split("?")[0]] for k in used_i if k in I},
+             "costs": {k: I[k].get("cost") for hc in cfg["heroes"].values() for k in hc["key_items"]
+                       if k in I and I[k].get("cost")},
              "cfg_heroes": {hid: {"core": hc["core"], "boots": hc["boots"], "lane_role": hc["lane_role"]}
                             for hid, hc in cfg["heroes"].items()}}
     save(os.path.join(DATA, "const.json"), const)
