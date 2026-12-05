@@ -506,17 +506,19 @@ function viewMatch(id) {
     g.append(aiArm("A", rec.A, ai.experiment), aiArm("B", rec.B, ai.experiment));
     as.append(g);
   }
-  const vv = S.votes && S.votes.votes && S.votes.votes[id];
-  const vt = h("div", "votes");
-  if (quiet || !rec) vt.hidden = true;
-  vt.style.marginTop = "12px";
-  if (vv) vt.append(h("span", null, "Ваш голос: " + (vv === "=" ? "равны" : "вариант " + vv)));
-  else vt.append(h("span", "muted", "Какой разбор лучше?"));
-  [["A", "Вариант A"], ["B", "Вариант B"], ["=", "Равны"]].forEach(([k, t]) => {
-    const u = `https://github.com/${REPO}/issues/new?title=${encodeURIComponent("vote " + id + " " + k)}&body=${encodeURIComponent("Голос за вариант разбора")}`;
-    vt.append(link(u, t, null, true));
-  });
-  as.append(vt);
+  if (!quiet && rec?._pair) {
+    const vv = voteFor(id, rec);
+    const vt = h("div", "votes");
+    vt.style.marginTop = "12px";
+    if (vv) vt.append(h("span", null, "Ваш голос: " + (vv === "=" ? "равны" : "вариант " + vv)));
+    else vt.append(h("span", "muted", "Какой разбор лучше?"));
+    [["A", "Вариант A"], ["B", "Вариант B"], ["=", "Равны"]].forEach(([k, t]) => {
+      const title = encodeURIComponent(["vote", id, k, rec._pair].join(" "));
+      const u = "https://github.com/" + REPO + "/issues/new?title=" + title;
+      vt.append(link(u, t, null, true));
+    });
+    as.append(vt);
+  }
   const ls = h("div", "links");
   ls.style.marginTop = "16px";
   add(ls, link("https://www.opendota.com/matches/" + id, "OpenDota", null, true), link("https://www.dotabuff.com/matches/" + id, "Dotabuff", null, true), link("#/matches", "К списку матчей"));
@@ -722,31 +724,46 @@ function viewDraft(q) {
 }
 
 /* ---------- A/B ---------- */
+function voteFor(id, pair) {
+  const vote = S.votes?.votes?.[id];
+  return pair?._pair && vote?.pair === pair._pair ? vote.value : null;
+}
+
 function viewAb() {
   const root = h("div");
   root.append(h("h1", null, "A/B-эксперимент разборов"));
   const ai = S.ai;
   if (!ai || !ai.experiment) return add(root, state("Данных эксперимента пока нет: файл ai.json появится после первого запуска разборов."));
   const ex = ai.experiment;
+  const cohort = ai.cohorts?.[0];
+  if (!cohort) return add(root, state("Сопоставимых опубликованных пар пока нет."));
+  const byId = new Map(S.p.matches.map((x) => [String(x.id), x]));
+  const ids = cohort.matches.filter((id) => byId.has(id) && ai.matches?.[id])
+    .sort((a, b) => byId.get(b).t - byId.get(a).t);
+  const votes = {A: 0, B: 0, "=": 0};
+  for (const id of ids) {
+    const value = voteFor(id, ai.matches[id]);
+    if (value in votes) votes[value]++;
+  }
   const arms = h("div", "grid wide");
   arms.style.marginTop = "16px";
   ["A", "B"].forEach((k) => {
-    const a = (ex.arms || {})[k] || {}, t = (ai.totals || {})[k] || {};
+    const a = (ex.arms || {})[k] || {}, t = (cohort.totals || {})[k] || {};
     const p = h("section", "panel");
     add(p, h("h2", null, "Вариант " + k), h("div", "facts",),);
     const f = p.lastChild;
     const fact = (v, tt) => add(h("div"), h("b", "num", v), h("span", null, tt));
     add(f, fact(fmt(t.score, 2), "средняя оценка"), fact(t.n == null ? "—" : t.n, "матчей с разбором"), fact(t.abstain == null ? "—" : t.abstain, "воздержался"),
-      fact(S.votes && S.votes.totals ? S.votes.totals[k] : "—", "голосов"));
-    add(p, h("p", "muted words", "Промпт: " + (a.prompt || "—")), h("p", "muted words", "Модель: " + (a.model || "—")));
+      fact(votes[k], "голосов"));
+    add(p, h("p", "muted words", "Промпт: " + (a.prompt || "—")), h("p", "muted words", "Модель: " + cohort.model));
     arms.append(p);
   });
-  root.append(h("p", "muted num", `Эксперимент ${ex.id}. Голосов «равны»: ${S.votes && S.votes.totals ? S.votes.totals["="] : "—"}.`), arms);
+  const group = cohort.parsed ? "разобранные реплеи" : "матчи без полного разбора реплея";
+  root.append(h("p", "muted num", "Эксперимент " + ex.id + " · " + cohort.rv + " · " + group
+    + " · Голосов «равны»: " + votes["="]), arms);
   const sec = h("section", "panel");
   sec.style.marginTop = "16px";
   sec.append(h("h2", null, "Матчи"));
-  const byId = new Map(S.p.matches.map((x) => [String(x.id), x]));
-  const ids = Object.keys(ai.matches || {}).filter((id) => !ai.matches[id]._skip).sort((a, b) => ((byId.get(b) || {}).t || 0) - ((byId.get(a) || {}).t || 0));
   if (!ids.length) sec.append(h("p", "muted", "Пока нет разобранных матчей."));
   else {
     const tb = h("table");
@@ -754,7 +771,7 @@ function viewAb() {
     const b = h("tbody");
     const sc = (a) => (a ? (!a.ok ? "ошибка" : a.out && a.out.abstain ? "воздерж." : fmt(a.score, 2)) : "—");
     ids.forEach((id) => {
-      const mm = byId.get(id), r = ai.matches[id], v = S.votes && S.votes.votes && S.votes.votes[id];
+      const mm = byId.get(id), r = ai.matches[id], v = voteFor(id, r);
       b.append(add(h("tr"), add(h("td"), link("#/match/" + id, mm ? dt(mm.t) : id)), add(h("td"), mm ? heroCell(mm.hero) : "—"),
         h("td", "r", sc(r.A)), h("td", "r", sc(r.B)), h("td", null, v ? (v === "=" ? "равны" : v) : "—")));
     });

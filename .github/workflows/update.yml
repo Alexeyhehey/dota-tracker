@@ -17,7 +17,10 @@ concurrency:
 
 jobs:
   update:
-    if: github.event_name != 'issues' || startsWith(github.event.issue.title, 'vote ')
+    if: >-
+      github.event_name != 'issues' ||
+      (github.event.issue.user.login == github.repository_owner &&
+       startsWith(github.event.issue.title, 'vote '))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -25,26 +28,44 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Матчи и правила
-        if: github.event_name != 'issues'
-        run: python tracker/collect.py && python tracker/draft.py build
-      - name: Голоса
+      - name: Пересобрать и опубликовать данные
+        shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-        run: python tracker/votes.py
-      - name: Разбор моделью (если в секретах есть ключ)
-        if: github.event_name != 'issues'
-        env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: python tracker/ai.py --limit 6
-      - name: Сохранить
         run: |
           git config user.name "dota-tracker-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/data
-          git diff --cached --quiet && exit 0
-          git commit -m "data: $(date -u '+%F %H:%M')"
-          for i in 1 2 3; do git pull --rebase && git push && exit 0; sleep 10; done
+          for attempt in 1 2 3; do
+            git fetch origin "$GITHUB_REF"
+            git checkout --detach FETCH_HEAD
+            base=$(git rev-parse HEAD)
+            if [[ "$GITHUB_EVENT_NAME" != issues ]]; then
+              python tracker/collect.py
+              python tracker/draft.py build
+            fi
+            python tracker/votes.py
+            if [[ "$GITHUB_EVENT_NAME" != issues ]]; then
+              python tracker/ai.py --limit 6
+            fi
+            git add -- docs/data
+            if git diff --cached --quiet -- docs/data; then
+              if [[ "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" == "$base" ]]; then
+                exit 0
+              fi
+            else
+              git commit -m "data: $(date -u '+%F %H:%M')"
+              if git push origin "HEAD:$GITHUB_REF"; then
+                exit 0
+              fi
+            fi
+            sleep 10
+          done
           exit 1
+      - name: Закрыть опубликованные голоса
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: python tracker/votes.py --close-published

@@ -4,6 +4,7 @@ python tracker/ai.py [--limit N] [--match ID] [--force]
 Ключи берутся из окружения: GROQ_API_KEY, GEMINI_API_KEY. Нет ключей — тихо выходит.
 Результат: docs/data/ai.json (сайт показывает A и B рядом, Алекс голосует).
 """
+import hashlib
 import json
 import os
 import re
@@ -27,6 +28,7 @@ VAGUE = ("осторожн", "увеличить фарм", "увеличь фа
          "более активно", "эффективнее", "лучше фармить", "внимательнее", "больше фарма", "сократить количество смертей")
 ANCHORS = ("волн", "лагер", "стак", "вышк", "курьер", "денай", "добива", "карт", "ульт", "драк", "контрол", "слот",
            "минут", "x:")
+MAX_INVALID_ATTEMPTS = 3
 NUM_RE = re.compile(r"\d+(?:[.,]\d+)?")
 
 
@@ -146,7 +148,7 @@ def validate(raw, facts):
     joined = " ".join(texts).lower()
     letters = [ch for ch in joined if ch.isalpha()]
     cyr = sum(1 for ch in letters if "а" <= ch <= "я" or ch == "ё")
-    c["tone"] = int(not any(b in joined for b in BLAME) and letters and cyr / len(letters) > 0.6)
+    c["tone"] = int(not any(b in joined for b in BLAME) and bool(letters) and cyr / len(letters) > 0.6)
     bad = {x["id"] for x in facts["flags"] if x["sev"] == "bad"}
     c["priority"] = int(not bad or (ids and ids[0] in bad) or out["abstain"])
     flag_texts = {x["text"].lower() for x in facts["flags"]}
@@ -186,6 +188,45 @@ def run_arm(arm, exp, facts, prompts):
             "ms": int((time.time() - t0) * 1000)}
 
 
+def digest(value):
+    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def analyze_match(match, exp, facts, prompts, published, pending, *, force=False):
+    """Дополняет варианты одного входа. Старую полную пару заменяет только готовая новая."""
+    tag = {"exp": exp["id"], "rv": match.get("rv"), "parsed": bool(match.get("parsed"))}
+    version = digest([tag, exp["arms"], exp.get("fallback"), prompts, facts])
+    arms = exp["arms"]
+    result = {}
+    for name in arms:
+        last = pending.get(name) or published.get(name) or {}
+        if last.get("input") == version:
+            result[name] = last
+    attempted = False
+    for name, arm in arms.items():
+        previous = result.get(name, {})
+        attempts = previous.get("invalid_attempts", 0)
+        if not force and (previous.get("ok") or attempts >= MAX_INVALID_ATTEMPTS):
+            continue
+        attempted = True
+        try:
+            reply = run_arm(arm, exp, facts, prompts)
+        except Exception as exc:  # провайдер может быть временно недоступен
+            print("  %s %s: ошибка %s" % (match["id"], name, exc))
+            continue
+        if reply["ok"] or not previous.get("ok"):
+            result[name] = {**reply, **tag, "input": version,
+                            "invalid_attempts": 0 if reply["ok"] else (1 if force else attempts + 1)}
+        time.sleep(4)
+
+    if all(result.get(name, {}).get("ok") for name in arms):
+        pair = digest([version, {name: {k: result[name][k] for k in ("spec", "model", "out", "score")}
+                                 for name in arms}])[:20]
+        return {**result, "_pair": pair}, {}, attempted
+    return (published if published.get("_pair") else result), result, attempted
+
+
 def main():
     if not any(os.environ.get(env) for _, env in PROVIDERS.values()):
         print("ai: ключей моделей нет — пропускаю")
@@ -202,6 +243,7 @@ def main():
     bench = load(os.path.join(DATA, "bench.json"), {}).get("heroes", {})
     path = os.path.join(DATA, "ai.json")
     ai = load(path, {"matches": {}})
+    pending = ai.setdefault("pending", {})
     done = 0
     for p in cfg["players"]:
         pdata = load(os.path.join(DATA, "p%d.json" % p["account_id"]), {})
@@ -210,15 +252,10 @@ def main():
             if m.get("lite") or hid not in cfg["heroes"] or (only and m["id"] != only):
                 continue
             cur = ai["matches"].get(str(m["id"]), {})
-            tag = {"exp": exp["id"], "rv": m.get("rv"), "parsed": bool(m.get("parsed"))}
+            key = str(m["id"])
             if not any(f["sev"] in ("bad", "warn") for f in m.get("flags") or []):
-                # исправлять нечего — модель не зовём, голосовать не за что
-                if cur.get("_skip") != tag:
-                    ai["matches"][str(m["id"])] = {"_skip": tag}
-                continue
-            fresh = all(cur.get(a, {}).get("exp") == exp["id"] and cur.get(a, {}).get("rv") == m.get("rv")
-                        and cur.get(a, {}).get("parsed") == bool(m.get("parsed")) for a in exp["arms"])
-            if fresh and not force:
+                ai["matches"][key] = {"_skip": {"exp": exp["id"], "rv": m.get("rv"), "parsed": bool(m.get("parsed"))}}
+                pending.pop(key, None)
                 continue
             if done >= limit:
                 break
@@ -228,46 +265,56 @@ def main():
             except (KeyError, TypeError, ValueError) as exc:
                 print("  %s: неполные данные для разбора: %s" % (m["id"], exc))
                 continue
-            res = {}
-            for name, arm in exp["arms"].items():
-                try:
-                    r = run_arm(arm, exp, facts, prompts)
-                except Exception as e:  # noqa: BLE001
-                    print("  %s %s: ошибка %s" % (m["id"], name, e))
-                    continue
-                r.update({"exp": exp["id"], "rv": m.get("rv"), "parsed": bool(m.get("parsed"))})
-                res[name] = r
-                time.sleep(4)
-            if res:
-                ai["matches"][str(m["id"])] = res
+            visible, waiting, attempted = analyze_match(
+                m, exp, facts, prompts, cur, pending.get(key, {}), force=force)
+            if waiting:
+                pending[key] = waiting
+            else:
+                pending.pop(key, None)
+            if visible:
+                ai["matches"][key] = visible
+            if attempted:
                 done += 1
-                print("%s: %s" % (m["id"], " ".join("%s=%.2f%s" % (k, v["score"], "" if v["ok"] else "!")
-                                                    for k, v in res.items())))
                 save(path, finish(ai, exp))
     save(path, finish(ai, exp))
     print("ai: разобрано %d" % done)
 
 
 def finish(ai, exp):
-    totals = {}
-    for res in ai["matches"].values():
-        for name, r in res.items():
-            if name.startswith("_") or r.get("exp") != exp["id"]:
-                continue
-            t = totals.setdefault(name, {"n": 0, "score": 0.0, "ok": 0, "abstain": 0})
-            if (r.get("out") or {}).get("abstain"):  # воздержание не тянет среднюю оценку вверх
+    cohorts = {}
+    for mid, res in ai["matches"].items():
+        arms = {name: res.get(name, {}) for name in exp["arms"]}
+        if not res.get("_pair") or not arms or not all(
+                r.get("exp") == exp["id"] and r.get("ok") for r in arms.values()):
+            continue
+        models = {(r.get("spec"), r.get("model")) for r in arms.values()}
+        inputs = {(r.get("input"), r.get("rv"), r.get("parsed")) for r in arms.values()}
+        if len(models) != 1 or len(inputs) != 1:
+            continue
+        _, rv, parsed = next(iter(inputs))
+        spec, model = next(iter(models))
+        cohort = cohorts.setdefault((rv, parsed, spec, model), {
+            "rv": rv, "parsed": parsed, "model": model, "spec": spec, "matches": [], "totals": {}})
+        cohort["matches"].append(mid)
+        for name, r in arms.items():
+            t = cohort["totals"].setdefault(name, {"n": 0, "score": 0.0, "ok": 0, "abstain": 0})
+            if (r.get("out") or {}).get("abstain"):
                 t["abstain"] += 1
-                continue
-            t["n"] += 1
-            t["score"] += r["score"]
-            t["ok"] += r["ok"]
-    for t in totals.values():
-        t["score"] = round(t["score"] / t["n"], 3) if t["n"] else None
+            else:
+                t["n"] += 1
+                t["score"] += r["score"]
+                t["ok"] += r["ok"]
+    for cohort in cohorts.values():
+        for t in cohort["totals"].values():
+            t["score"] = round(t["score"] / t["n"], 3) if t["n"] else None
+    ranked = sorted(cohorts.values(), key=lambda c: (
+        c["rv"] == rules.RULES_VERSION, c["parsed"], len(c["matches"]), c["spec"]), reverse=True)
+    active = ranked[0] if ranked else {}
     ai.update({"updated": int(time.time()),
                "experiment": {"id": exp["id"], "about": exp.get("about"),
                               "arms": {k: {"prompt": v["prompt"], "model": v["model"], "playbook": bool(v.get("playbook"))}
                                        for k, v in exp["arms"].items()}},
-               "totals": totals})
+               "cohorts": ranked, "totals": active.get("totals", {})})
     return ai
 
 
