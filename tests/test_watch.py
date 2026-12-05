@@ -86,13 +86,15 @@ class WatchTest(unittest.TestCase):
         post.assert_not_called()
         run.assert_not_called()
 
-    def test_new_config_hero_is_requested_and_pending(self):
+    def test_new_config_hero_is_requested_published_and_pending(self):
         _, post, _ = self.run_watch(
-            [{"match_id": 101, "hero_id": 67}], detail={"version": None},
+            [{"match_id": 101, "hero_id": 67}], detail={"version": None}, changes=True,
             state={"last": 100, "pending": {}},
         )
         post.assert_called_once_with("request/101")
-        self.assertEqual({"last": 101, "pending": {"101": NOW}}, self.state())
+        self.assert_collect(101)  # на сайт сразу, не дожидаясь разбора
+        self.assertTrue(any(cmd == ["publish", "watch: катка 101", "docs/data"] for cmd, _ in self.commands))
+        self.assertEqual({"last": 101, "pending": {"101": NOW}}, self.state())  # и ещё раз после разбора
 
     def test_request_failure_is_durable_and_retried_after_cursor_moves(self):
         self.run_watch([{"match_id": 101, "hero_id": 67}], state={"last": 100, "pending": {}},
@@ -143,6 +145,94 @@ class WatchTest(unittest.TestCase):
         )
         self.assert_collect(101)
         self.assertEqual({}, self.state()["pending"])
+
+
+    def run_after_game(self, appear_after, changes=True, state=None, post_error=None, busy=0):
+        """appear_after — с какой по счёту проверки катка видна в списке матчей (None — не появится)."""
+        watch.save_state(state or {"last": 100, "pending": {}})
+        self.commands, self.sleeps, checks = [], [], []
+        clock = [NOW]
+        busy_left = [busy]
+
+        def fake_get(path):
+            self.assertEqual("players/1/matches?significant=0&limit=5", path)
+            checks.append(path)
+            seen = appear_after is not None and len(checks) >= appear_after
+            return [{"match_id": 105 if seen else 101}]
+
+        def fake_run(checkout, cmd, *args, **kwargs):
+            self.commands.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        def fake_publish(root, paths, message, generate):
+            actions = generate(Path(self.tmp.name))
+            if changes:
+                self.commands.append(["publish", message, *paths])
+            return actions
+
+        real_lock = watch.publish.update_lock
+
+        def fake_lock(root):
+            if busy_left[0]:
+                busy_left[0] -= 1
+                raise watch.publish.Busy("занято")
+            return real_lock(root)
+
+        def sleep(sec):
+            self.sleeps.append(sec)
+            clock[0] += sec
+
+        post = Mock(side_effect=post_error)
+        with patch.object(watch.od, "get", Mock(side_effect=fake_get)), patch.object(watch.od, "post", post), \
+                patch.object(watch.publish, "run", Mock(side_effect=fake_run)), \
+                patch.object(watch.publish, "publish", side_effect=fake_publish), \
+                patch.object(watch.publish, "update_lock", side_effect=fake_lock), \
+                patch.object(watch.time, "time", side_effect=lambda: clock[0]):
+            found = watch.after_game(105, sleep=sleep)
+        return found, post, checks
+
+    def log(self):
+        with open(watch.LOG, encoding="utf-8") as f:
+            return f.read()
+
+    def test_after_game_waits_for_opendota_then_publishes(self):
+        found, post, checks = self.run_after_game(appear_after=3)
+        self.assertTrue(found)
+        post.assert_called_once_with("request/105")
+        self.assertEqual(3, len(checks))
+        self.assertEqual([watch.AFTER_GAME_STEP_SEC] * 2, self.sleeps)
+        self.assertIn([sys.executable, "tracker/collect.py", "--refetch", "105"], self.commands)
+        self.assertIn(["publish", "watch: катка 105", "docs/data"], self.commands)
+        # Плановый запуск её не перепубликует сразу, но после разбора — да.
+        self.assertEqual({"last": 105, "pending": {"105": NOW}}, self.state())
+        self.assertIn("после игры за 60 с", self.log())
+
+    def test_after_game_retries_request_when_steam_is_late(self):
+        found, post, _ = self.run_after_game(appear_after=2, post_error=[RuntimeError("OpenDota 500"), None])
+        self.assertTrue(found)
+        self.assertEqual(2, post.call_count)
+        self.assertIn(["publish", "watch: катка 105", "docs/data"], self.commands)
+
+    def test_after_game_waits_for_scheduled_run_lock(self):
+        found, _, _ = self.run_after_game(appear_after=1, busy=2)
+        self.assertTrue(found)
+        self.assertEqual([5, 5], self.sleeps)
+        self.assertIn(["publish", "watch: катка 105", "docs/data"], self.commands)
+
+    def test_after_game_gives_up_and_restores_state(self):
+        found, _, checks = self.run_after_game(appear_after=None)
+        self.assertFalse(found)
+        self.assertEqual([], self.commands)
+        self.assertGreater(len(checks), 30)
+        self.assertEqual({"last": 100, "pending": {}}, self.state())
+        self.assertIn("не появилась", self.log())
+
+    def test_scheduled_run_skips_match_published_after_game(self):
+        self.run_after_game(appear_after=1)
+        _, post, run = self.run_watch([{"match_id": 105, "hero_id": 67}], detail={"version": None})
+        post.assert_not_called()
+        run.assert_not_called()
+        self.assertIn("105", self.state()["pending"])
 
 
 if __name__ == "__main__":
