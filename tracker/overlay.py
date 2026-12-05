@@ -356,7 +356,9 @@ class OverlayModel:
                 f["deaths"] = {"count": deaths, "limit": limit,
                                "color": GOOD if deaths < limit else WARN if deaths == limit else BAD}
 
-            # всплывающие фразы и советы во время игры убраны по просьбе Алекса (05.12): только 1–2 главных числа
+            # всплывающие фразы и советы во время игры убраны по просьбе Алекса (05.12): только 1–2 главных числа.
+            # Исключения — две короткие плашки по делу (05.12): нет выкупа после 25-й и напоминание о стаке.
+            f["toast"] = alert_text(minute, st.get("hero") or {}, player, hero_cfg)
 
             enemies = []
             early_screen = game_state == IN_GAME and minute < 2 and self.screen_draft is not None
@@ -398,6 +400,26 @@ def signed(n):
 
 def item_status(it):
     return {"wait": "через " + it["time"], "late": "опоздал на " + it["time"], "done": "✓ " + it["time"]}[it["state"]]
+
+
+BUYBACK_FROM_MIN = 25          # с этой минуты выкуп решает исход драки
+STACK_MIN, STACK_MAX = 3, 20   # стаки нужны керри в фазе фарма
+STACK_SEC = (45, 55)           # лагерь стакают в x:53–x:55, напоминаем чуть раньше
+
+
+def alert_text(minute, hero, player, hero_cfg):
+    """Одна короткая плашка или None. Выкуп важнее стака."""
+    sec = int(round(minute * 60))
+    try:
+        bb, gold = int(hero.get("buyback_cost") or 0), int(player.get("gold") or 0)
+    except (TypeError, ValueError):
+        bb, gold = 0, 0
+    if minute >= BUYBACK_FROM_MIN and bb and gold < bb:
+        return "Нет выкупа: не хватает %d золота" % (bb - gold)
+    if (hero_cfg or {}).get("lane_role") == 1 and STACK_MIN <= minute < STACK_MAX and \
+            STACK_SEC[0] <= sec % 60 < STACK_SEC[1] and hero.get("alive", True) is not False:
+        return "Стак лагеря через %d с" % (53 - sec % 60) if sec % 60 < 53 else "Стакай лагерь сейчас"
+    return None
 
 
 def frame_lines(f):

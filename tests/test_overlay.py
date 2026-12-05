@@ -441,3 +441,31 @@ class MmrTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AlertTest(unittest.TestCase):
+    CARRY = {"lane_role": 1}
+
+    def test_buyback_missing_after_25(self):
+        self.assertEqual(overlay.alert_text(30, {"buyback_cost": 2000}, {"gold": 1500}, self.CARRY),
+                         "Нет выкупа: не хватает 500 золота")
+        self.assertIsNone(overlay.alert_text(30, {"buyback_cost": 2000}, {"gold": 2500}, {}))
+        self.assertIsNone(overlay.alert_text(20, {"buyback_cost": 2000}, {"gold": 100}, {}))
+
+    def test_stack_reminder_only_for_carry_in_window(self):
+        self.assertEqual(overlay.alert_text(5 + 48 / 60, {}, {}, self.CARRY), "Стак лагеря через 5 с")
+        self.assertEqual(overlay.alert_text(5 + 54 / 60, {}, {}, self.CARRY), "Стакай лагерь сейчас")
+        self.assertIsNone(overlay.alert_text(5 + 20 / 60, {}, {}, self.CARRY))
+        self.assertIsNone(overlay.alert_text(5 + 48 / 60, {}, {}, {"lane_role": 3}))
+        self.assertIsNone(overlay.alert_text(25 + 48 / 60, {}, {}, self.CARRY))
+        self.assertIsNone(overlay.alert_text(5 + 48 / 60, {"alive": False}, {}, self.CARRY))
+
+    def test_buyback_beats_stack_and_shows_in_frame(self):
+        clock = Clock()
+        m = overlay.OverlayModel(config={"heroes": {"67": {"core": "radiance", "lane_role": 1}}, "goals": {}},
+                                 bench=BENCH, levels={}, item_ru={}, last_goals={}, clock=clock)
+        st = state(26, 200)
+        st["hero"]["buyback_cost"] = 2400
+        st["player"]["gold"] = 400
+        m.handle(st)
+        self.assertEqual(m.frame()["toast"], "Нет выкупа: не хватает 2000 золота")
