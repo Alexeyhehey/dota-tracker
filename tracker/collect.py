@@ -153,8 +153,8 @@ def compact(d, row, I, by_id):
 
 INVENTORY_FIELDS = ["item_%d" % i for i in range(6)] + ["backpack_%d" % i for i in range(3)] + ["item_neutral"]
 # Причины золота Dota (EDOTA_GoldModifyReason): 12 — убийство героя, 13 — крипы на линии, 14 — нейтралы;
-# отрицательные (смерть 1, выкуп 2) не считаем.
-GOLD_KILL, GOLD_FARM = {"12"}, {"13", "14"}
+# отрицательные (смерть 1, выкуп 2) и продажу предметов (6) не считаем: это не заработанное золото.
+GOLD_KILL, GOLD_FARM, GOLD_SKIP = {"12"}, {"13", "14"}, {"6"}
 
 
 def gold_sources(me):
@@ -164,7 +164,7 @@ def gold_sources(me):
         return None
     out = {"kill": 0, "farm": 0, "other": 0}
     for k, v in reasons.items():
-        if not isinstance(v, (int, float)) or v <= 0:
+        if not isinstance(v, (int, float)) or v <= 0 or str(k) in GOLD_SKIP:
             continue
         out["kill" if str(k) in GOLD_KILL else "farm" if str(k) in GOLD_FARM else "other"] += int(v)
     return out

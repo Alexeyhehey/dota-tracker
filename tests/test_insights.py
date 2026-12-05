@@ -42,7 +42,8 @@ class DisassembleTest(unittest.TestCase):
 
 class GoldAndCarryTest(unittest.TestCase):
     def test_gold_sources_split(self):
-        me = {"gold_reasons": {"0": 300, "1": -2000, "11": 900, "12": 15000, "13": 14000, "14": 6000, "17": 800}}
+        me = {"gold_reasons": {"0": 300, "1": -2000, "6": 4224, "11": 900, "12": 15000, "13": 14000, "14": 6000,
+                               "17": 800}}  # 6 — продажа предметов: не заработок
         self.assertEqual(collect.gold_sources(me), {"kill": 15000, "farm": 20000, "other": 2000})
         self.assertIsNone(collect.gold_sources({}))
 
