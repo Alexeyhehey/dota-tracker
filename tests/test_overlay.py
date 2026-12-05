@@ -406,8 +406,10 @@ class ScreenDraftPanelTest(unittest.TestCase):
     def test_failed_packet_does_not_mute_identical_next_one(self):
         m = self.model()
         st = state(0, game_state=overlay.HERO_SELECTION, match="30")
-        with unittest.mock.patch.object(m.coach, "handle", side_effect=RuntimeError("кривой пакет")):
-            m.handle(st)
+        with tempfile.TemporaryDirectory() as d, \
+                unittest.mock.patch.object(overlay, "LOG_PATH", os.path.join(d, "overlay.log")), \
+                unittest.mock.patch.object(m.coach, "handle", side_effect=RuntimeError("кривой пакет")):
+            m.handle(st)  # ошибка пишется во временный лог, а не в настоящий .cache/overlay.log
         self.assertIsNone(m.state)
         m.handle(st)
         self.assertIs(m.state, st)

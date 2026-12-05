@@ -98,6 +98,20 @@ class RecognitionTest(unittest.TestCase):
         result = sd.recognize(strip, self.refs)
         self.assertEqual(result, {"radiant": [], "dire": [], "confident": False})
 
+    def test_same_hero_in_several_slots_is_dropped(self):
+        # демо/тренировка 05.12: пустые слоты совпали с одним героем пять раз — такой «пик» не показываем
+        copies = {"hero%02d" % i: self.refs["hero07"] for i in range(10)}
+        strip = synthetic_strip(copies)
+        result = sd.recognize(strip, self.refs, sides=("dire",))
+        self.assertEqual(result["dire"], [])
+        self.assertFalse(result["confident"])
+
+    def test_dark_textured_slots_count_as_empty(self):
+        dark = {"hero%02d" % i: sd.Image(256, 144, bytes(v % 9 for v in self.refs["hero%02d" % i].rgb))
+                for i in range(10)}
+        result = sd.recognize(synthetic_strip(dark), self.refs)
+        self.assertEqual(result, {"radiant": [], "dire": [], "confident": False})
+
     def test_calibrate_finds_two_percent_shift_and_saves_layout(self):
         shifted = {"dx": 0.02, "scale": 1.0}
         strip = synthetic_strip(self.refs, shifted)
