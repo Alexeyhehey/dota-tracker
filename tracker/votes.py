@@ -1,6 +1,4 @@
-"""Голоса Алекса за вариант разбора: issue «vote <match_id> <A|B|=>» в репозитории → docs/data/votes.json.
-Считаются только issue владельца репозитория (репозиторий публичный). Обработанные issue закрываются.
-Запуск — в GitHub Actions (нужен GITHUB_TOKEN)."""
+"""Голоса владельца: vote ID A|B|= ПАРА. Сбор и закрытие разделены публикацией Git."""
 import json
 import os
 import re
@@ -14,7 +12,7 @@ from collect import DATA, load, save  # noqa: E402
 REPO = os.environ.get("REPO") or "Alexeyhehey/dota-tracker"
 OWNER = REPO.split("/")[0].lower()
 TOKEN = os.environ.get("GITHUB_TOKEN")
-TITLE = re.compile(r"^vote (\d+) (A|B|=)$")
+TITLE = re.compile(r"^vote ([0-9]+) (A|B|=) ([0-9a-f]{20})$")
 
 
 def api(path, method="GET", data=None):
@@ -26,24 +24,63 @@ def api(path, method="GET", data=None):
         return json.load(r)
 
 
+def open_votes():
+    base = "repos/%s/issues?state=open&per_page=100" % REPO
+    page = 1
+    while True:
+        issues = api(base + "&page=%d" % page)
+        for issue in issues:
+            title = TITLE.fullmatch(issue["title"].strip())
+            if title and "pull_request" not in issue and (issue.get("user") or {}).get("login", "").lower() == OWNER:
+                mid, value, pair = title.groups()
+                yield mid, value, pair, issue["number"]
+        if len(issues) < 100:
+            return
+        page += 1
+
+
+def collect_votes(path, data, matches, votes):
+    recorded = data.setdefault("votes", {})
+    before = dict(recorded)
+    for mid, value, pair, number in votes:
+        if (matches.get(mid) or {}).get("_pair") != pair:
+            continue
+        previous = recorded.get(mid)
+        if isinstance(previous, dict) and previous.get("pair") == pair and previous["issue"] >= number:
+            continue
+        recorded[mid] = {"value": value, "pair": pair, "issue": number}
+
+    totals = {key: 0 for key in ("A", "B", "=")}
+    for mid, vote in recorded.items():
+        if isinstance(vote, dict) and vote["pair"] == (matches.get(mid) or {}).get("_pair"):
+            totals[vote["value"]] += 1
+    if recorded != before or totals != data.get("totals"):
+        data.update({"updated": int(time.time()), "totals": totals})
+        save(path, data)
+
+
+def close_published(data, votes):
+    recorded = data.get("votes", {})
+    for mid, value, pair, number in votes:
+        latest = recorded.get(mid)
+        if (isinstance(latest, dict) and latest.get("pair") == pair
+                and (latest["issue"] > number or (latest["issue"] == number and latest["value"] == value))):
+            api("repos/%s/issues/%d" % (REPO, number), "PATCH", {"state": "closed", "state_reason": "completed"})
+
+
 def main():
     if not TOKEN:
         print("votes: нет GITHUB_TOKEN — пропускаю")
         return
     path = os.path.join(DATA, "votes.json")
-    v = load(path, {"votes": {}})
-    for it in api("repos/%s/issues?state=open&per_page=100" % REPO):
-        m = TITLE.match(it["title"].strip())
-        if "pull_request" in it or not m or it["user"]["login"].lower() != OWNER:
-            continue
-        v["votes"][m.group(1)] = m.group(2)
-        api("repos/%s/issues/%d" % (REPO, it["number"]), "PATCH", {"state": "closed", "state_reason": "completed"})
-        print("голос", m.group(1), m.group(2))
-    totals = {"A": 0, "B": 0, "=": 0}
-    for x in v["votes"].values():
-        totals[x] = totals.get(x, 0) + 1
-    v.update({"updated": int(time.time()), "totals": totals})
-    save(path, v)
+    data = load(path, {"votes": {}})
+    # Прочитать все страницы до изменения состояния issue, иначе выдача сдвинется при закрытии.
+    votes = list(open_votes())
+    if sys.argv[1:] == ["--close-published"]:
+        close_published(data, votes)
+    else:
+        matches = load(os.path.join(DATA, "ai.json"), {}).get("matches", {})
+        collect_votes(path, data, matches, votes)
 
 
 if __name__ == "__main__":

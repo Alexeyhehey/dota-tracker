@@ -8,12 +8,13 @@ python tracker/watch.py --after-game ID  — запускает оверлей �
 (обычно 1–3 минуты), и сразу публикует её. Так катка на сайте через ~5 минут после игры, а не через 10–60."""
 import json
 import os
-import subprocess
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import od  # noqa: E402
+import publish  # noqa: E402
+from collect import save  # noqa: E402
 
 ROOT = od.ROOT
 CONFIG = os.path.join(ROOT, "config.json")
@@ -22,25 +23,7 @@ LOG = os.path.join(ROOT, ".cache", "watch.log")
 POLL_TIMEOUT_MIN = 45
 AFTER_GAME_STEP_SEC = 30   # как часто --after-game спрашивает OpenDota
 AFTER_GAME_LIMIT_MIN = 20  # дольше не ждём: дальше катку подхватит плановый запуск
-LOCK = os.path.join(ROOT, ".cache", "watch.lock")
-LOCK_STALE_SEC = 15 * 60
-NO_WINDOW = 0x08000000 if os.name == "nt" else 0
-
-
-def run(cmd, timeout):
-    return subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", creationflags=NO_WINDOW, timeout=timeout)
-
-
-def git(*args):
-    return run(["git"] + list(args), 120)
-
-
-def checked(result, name):
-    if result.returncode:
-        out = ((result.stdout or "") + (result.stderr or "")).strip()
-        raise RuntimeError("%s: %s" % (name, out[-500:] or "код %d" % result.returncode))
-    return result
+LOCK_WAIT_SEC = 300        # --after-game ждёт, пока плановый запуск отпустит update.lock
 
 
 def load_state():
@@ -55,45 +38,10 @@ def load_state():
 
 def save_state(state):
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
-    tmp = STATE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(state, f, ensure_ascii=False, separators=(",", ":"))
-    os.replace(tmp, STATE)
+    save(STATE, state)
 
 
-class Lock:
-    """Один публикующий процесс за раз: плановый запуск и --after-game не должны одновременно гонять git."""
-
-    def __init__(self, wait_sec=300, sleep=time.sleep):
-        self.wait_sec = wait_sec
-        self.sleep = sleep
-
-    def __enter__(self):
-        os.makedirs(os.path.dirname(LOCK), exist_ok=True)
-        deadline = time.time() + self.wait_sec
-        while True:
-            try:
-                os.close(os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-                return self
-            except FileExistsError:
-                try:
-                    if time.time() - os.path.getmtime(LOCK) > LOCK_STALE_SEC:
-                        os.remove(LOCK)  # упавший процесс оставил замок
-                        continue
-                except OSError:
-                    continue
-                if time.time() >= deadline:
-                    raise RuntimeError("занято другим запуском наблюдателя")
-                self.sleep(5)
-
-    def __exit__(self, *exc):
-        try:
-            os.remove(LOCK)
-        except OSError:
-            pass
-
-
-def discover(cfg, state, first_run, now):
+def discover(cfg, state, first_run):
     old_last = state["last"]
     last = old_last
     new = []
@@ -112,15 +60,25 @@ def discover(cfg, state, first_run, now):
                 continue
             if str(row["hero_id"]) not in cfg["heroes"]:
                 continue
-            try:
-                od.post("request/%d" % mid)
-            except Exception as e:  # noqa: BLE001
-                errors.append("request %d: %s" % (mid, e))
-                continue
-            state["pending"][str(mid)] = int(now)
+            state["pending"][str(mid)] = None
             new.append(mid)
     state["last"] = last
     return new, errors
+
+
+def request_pending(state, now):
+    errors = []
+    for key, ordered in state["pending"].items():
+        if ordered is not None:
+            continue
+        try:
+            od.post("request/%s" % key)
+        except Exception as e:  # noqa: BLE001
+            errors.append("request %s: %s" % (key, e))
+        else:
+            state["pending"][key] = int(now)
+            save_state(state)
+    return errors
 
 
 def find_ready(state, now):
@@ -132,36 +90,26 @@ def find_ready(state, now):
         except Exception as e:  # noqa: BLE001
             errors.append("matches %s: %s" % (key, e))
             continue
-        if detail.get("version") or now - ordered > POLL_TIMEOUT_MIN * 60:
+        if detail.get("version") or (ordered is not None and now - ordered > POLL_TIMEOUT_MIN * 60):
             ready.append(int(key))
     return sorted(ready), errors
 
 
 def process_ready(ids):
     ids_arg = ",".join(str(mid) for mid in ids)
-    actions = []
-    checked(git("pull", "--rebase", "--autostash"), "git pull")
-    checked(run([sys.executable, "tracker/collect.py", "--refetch", ids_arg], 600), "collect")
-    actions.append("collect " + ids_arg)
-    if os.environ.get("GROQ_API_KEY") or os.environ.get("GEMINI_API_KEY"):
-        checked(run([sys.executable, "tracker/ai.py", "--limit", "3"], 600), "ai")
-        actions.append("ai")
-    checked(git("add", "docs/data"), "git add")
-    diff = git("diff", "--cached", "--quiet", "--", "docs/data")
-    if diff.returncode not in (0, 1):
-        checked(diff, "git diff")
-    if diff.returncode == 1:
-        checked(git("commit", "-m", "watch: катка " + ids_arg), "git commit")
-        actions.append("commit " + ids_arg)
-        push = git("push")
-        if push.returncode:
-            checked(git("pull", "--rebase", "--autostash"), "git pull после push")
-            push = git("push")
-        checked(push, "git push")
-        actions.append("push")
-    else:
-        actions.append("изменений нет")
-    return actions
+    def generate(checkout):
+        env = {**os.environ, "PYTHONIOENCODING": "utf-8", "DOTA_OD_CACHE": od.CACHE}
+        publish.checked(publish.run(checkout, [sys.executable, "tracker/collect.py", "--refetch", ids_arg], 600,
+                                    env=env), "collect")
+        actions = ["collect " + ids_arg]
+        if os.environ.get("GROQ_API_KEY") or os.environ.get("GEMINI_API_KEY"):
+            publish.checked(publish.run(checkout, [sys.executable, "tracker/ai.py", "--limit", "3"], 600,
+                                        env=env), "ai")
+            actions.append("ai")
+        return actions
+
+    actions = publish.publish(ROOT, ["docs/data"], "watch: катка " + ids_arg, generate)
+    return actions + ["данные опубликованы"]
 
 
 def write_log(new_count, waiting, actions, errors, had_ready):
@@ -183,28 +131,39 @@ def write_log(new_count, waiting, actions, errors, had_ready):
             f.write(tail)
 
 
-def main():
+def poll():
     with open(CONFIG, encoding="utf-8") as f:
         cfg = json.load(f)
     state, first_run = load_state()
     now = time.time()
-    new, errors = discover(cfg, state, first_run, now)
+    new, errors = discover(cfg, state, first_run)
     save_state(state)
+    errors.extend(request_pending(state, now))
     ready, ready_errors = find_ready(state, now)
     errors.extend(ready_errors)
-    actions = ["заказаны " + ",".join(map(str, new))] if new else []
+    actions = ["обнаружены " + ",".join(map(str, new))] if new else []
     # Новые публикуем сразу (без разбора) и оставляем ждать разбора; готовые — окончательно.
-    publish = sorted(set(new) | set(ready))
-    if publish:
+    ids = sorted(set(new) | set(ready))
+    if ids:
         try:
-            with Lock():
-                actions.extend(process_ready(publish))
+            actions.extend(process_ready(ids))
             for mid in ready:
                 state["pending"].pop(str(mid), None)
             save_state(state)
         except Exception as e:  # noqa: BLE001
-            errors.append("обработка %s: %s" % (",".join(map(str, publish)), e))
-    write_log(len(new), len(state["pending"]), actions, errors, bool(publish))
+            errors.append("обработка %s: %s" % (",".join(map(str, ids)), e))
+    write_log(len(new), len(state["pending"]), actions, errors, bool(ids))
+
+
+def main():
+    try:
+        with publish.update_lock(ROOT):
+            poll()
+    except publish.Busy:
+        return
+    except Exception as exc:  # задача запускается без консоли
+        write_log(0, 0, [], [exc], False)
+
 
 
 def appeared(cfg, match_id):
@@ -224,7 +183,7 @@ def after_game(match_id, sleep=time.sleep):
     prev_last = state["last"]
     # Плановый запуск не должен публиковать её второй раз, но после разбора — должен: держим в pending.
     state["last"] = max(state["last"], match_id)
-    state["pending"].setdefault(str(match_id), int(time.time()))
+    state["pending"].setdefault(str(match_id), None)
     save_state(state)
     errors, actions = [], []
     started = time.time()
@@ -234,6 +193,10 @@ def after_game(match_id, sleep=time.sleep):
             if not requested:
                 od.post("request/%d" % match_id)  # Steam мог ещё не отдать катку — тогда повторим
                 requested = True
+                state, _ = load_state()
+                if str(match_id) in state["pending"]:
+                    state["pending"][str(match_id)] = int(time.time())
+                    save_state(state)
             found = appeared(cfg, match_id)
         except Exception as e:  # noqa: BLE001
             errors = ["OpenDota: %s" % e]
@@ -242,12 +205,21 @@ def after_game(match_id, sleep=time.sleep):
         sleep(AFTER_GAME_STEP_SEC)
     if found:
         errors = []
-        try:
-            with Lock(sleep=sleep):
-                actions = process_ready([match_id])
-            actions.insert(0, "после игры за %d с" % (time.time() - started))
-        except Exception as e:  # noqa: BLE001
-            errors.append("обработка %d: %s" % (match_id, e))
+        deadline = time.time() + LOCK_WAIT_SEC
+        while True:
+            try:
+                with publish.update_lock(ROOT):
+                    actions = process_ready([match_id])
+                actions.insert(0, "после игры за %d с" % (time.time() - started))
+                break
+            except publish.Busy:
+                if time.time() >= deadline:
+                    errors.append("обработка %d: занято плановым запуском" % match_id)
+                    break
+                sleep(5)
+            except Exception as e:  # noqa: BLE001
+                errors.append("обработка %d: %s" % (match_id, e))
+                break
     else:
         errors.append("катка %d не появилась в OpenDota за %d мин (лобби с ботами туда не попадают)"
                       % (match_id, AFTER_GAME_LIMIT_MIN))

@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from pathlib import Path
+
 from tracker import watch
 
 NOW = 1_800_000_000
@@ -19,7 +21,7 @@ class WatchTest(unittest.TestCase):
             "CONFIG": os.path.join(self.tmp.name, "config.json"),
             "STATE": os.path.join(self.tmp.name, ".cache", "watch.json"),
             "LOG": os.path.join(self.tmp.name, ".cache", "watch.log"),
-            "LOCK": os.path.join(self.tmp.name, ".cache", "watch.lock"),
+            "ROOT": self.tmp.name,
         }
         for name, path in paths.items():
             patcher = patch.object(watch, name, path)
@@ -35,7 +37,7 @@ class WatchTest(unittest.TestCase):
         with open(watch.CONFIG, "w", encoding="utf-8") as f:
             json.dump(cfg, f)
 
-    def run_watch(self, recent, detail=None, changes=False, state=None):
+    def run_watch(self, recent, detail=None, changes=False, state=None, request_error=None, push_code=0):
         if state is not None:
             watch.save_state(state)
         self.commands = []
@@ -47,16 +49,23 @@ class WatchTest(unittest.TestCase):
                 return detail or {}
             raise AssertionError(path)
 
-        def fake_run(cmd, **kwargs):
+        def fake_run(checkout, cmd, *args, **kwargs):
             self.commands.append((cmd, kwargs))
-            code = int(changes) if cmd[:3] == ["git", "diff", "--cached"] else 0
-            return subprocess.CompletedProcess(cmd, code, stdout="", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        def fake_publish(root, paths, message, generate):
+            actions = generate(Path(self.tmp.name))
+            if changes:
+                self.commands.append((["publish", message, *paths], {}))
+            if push_code:
+                raise RuntimeError("git push")
+            return actions
 
         get = Mock(side_effect=fake_get)
-        post = Mock()
+        post = Mock(side_effect=request_error)
         run = Mock(side_effect=fake_run)
         with patch.object(watch.od, "get", get), patch.object(watch.od, "post", post), \
-                patch.object(watch.subprocess, "run", run):
+                patch.object(watch.publish, "run", run), patch.object(watch.publish, "publish", side_effect=fake_publish):
             watch.main()
         return get, post, run
 
@@ -84,9 +93,24 @@ class WatchTest(unittest.TestCase):
         )
         post.assert_called_once_with("request/101")
         self.assert_collect(101)  # на сайт сразу, не дожидаясь разбора
-        self.assertTrue(any(cmd == ["git", "commit", "-m", "watch: катка 101"] for cmd, _ in self.commands))
+        self.assertTrue(any(cmd == ["publish", "watch: катка 101", "docs/data"] for cmd, _ in self.commands))
         self.assertEqual({"last": 101, "pending": {"101": NOW}}, self.state())  # и ещё раз после разбора
-        self.assertFalse(os.path.exists(watch.LOCK))
+
+    def test_request_failure_is_durable_and_retried_after_cursor_moves(self):
+        self.run_watch([{"match_id": 101, "hero_id": 67}], state={"last": 100, "pending": {}},
+                       request_error=OSError("temporary"))
+        self.assertEqual(self.state(), {"last": 101, "pending": {"101": None}})
+        _, post, _ = self.run_watch([])
+        post.assert_called_once_with("request/101")
+        self.assertEqual(self.state()["pending"], {"101": NOW})
+
+    def test_failed_push_is_retried_without_new_commit(self):
+        self.run_watch([], detail={"version": 1}, changes=True, push_code=1,
+                       state={"last": 101, "pending": {"101": NOW}})
+        self.assertEqual(self.state()["pending"], {"101": NOW})
+        self.run_watch([], detail={"version": 1})
+        self.assert_collect(101)
+        self.assertEqual(self.state()["pending"], {})
 
     def test_other_hero_is_not_requested(self):
         _, post, run = self.run_watch(
@@ -102,7 +126,7 @@ class WatchTest(unittest.TestCase):
             state={"last": 101, "pending": {"101": NOW - 60}},
         )
         self.assert_collect(101)
-        self.assertTrue(any(cmd == ["git", "commit", "-m", "watch: катка 101"] for cmd, _ in self.commands))
+        self.assertTrue(any(cmd == ["publish", "watch: катка 101", "docs/data"] for cmd, _ in self.commands))
         self.assertEqual({}, self.state()["pending"])
 
     def test_no_git_changes_means_no_commit(self):
@@ -111,7 +135,7 @@ class WatchTest(unittest.TestCase):
             state={"last": 101, "pending": {"101": NOW - 60}},
         )
         self.assert_collect(101)
-        self.assertFalse(any(cmd[:2] == ["git", "commit"] for cmd, _ in self.commands))
+        self.assertFalse(any(cmd[0] == "publish" for cmd, _ in self.commands))
         self.assertEqual({}, self.state()["pending"])
 
     def test_timeout_after_45_minutes(self):
@@ -123,11 +147,12 @@ class WatchTest(unittest.TestCase):
         self.assertEqual({}, self.state()["pending"])
 
 
-    def run_after_game(self, appear_after, changes=True, state=None, post_error=None):
+    def run_after_game(self, appear_after, changes=True, state=None, post_error=None, busy=0):
         """appear_after — с какой по счёту проверки катка видна в списке матчей (None — не появится)."""
         watch.save_state(state or {"last": 100, "pending": {}})
         self.commands, self.sleeps, checks = [], [], []
         clock = [NOW]
+        busy_left = [busy]
 
         def fake_get(path):
             self.assertEqual("players/1/matches?significant=0&limit=5", path)
@@ -135,10 +160,23 @@ class WatchTest(unittest.TestCase):
             seen = appear_after is not None and len(checks) >= appear_after
             return [{"match_id": 105 if seen else 101}]
 
-        def fake_run(cmd, **kwargs):
+        def fake_run(checkout, cmd, *args, **kwargs):
             self.commands.append(cmd)
-            code = int(changes) if cmd[:3] == ["git", "diff", "--cached"] else 0
-            return subprocess.CompletedProcess(cmd, code, stdout="", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        def fake_publish(root, paths, message, generate):
+            actions = generate(Path(self.tmp.name))
+            if changes:
+                self.commands.append(["publish", message, *paths])
+            return actions
+
+        real_lock = watch.publish.update_lock
+
+        def fake_lock(root):
+            if busy_left[0]:
+                busy_left[0] -= 1
+                raise watch.publish.Busy("занято")
+            return real_lock(root)
 
         def sleep(sec):
             self.sleeps.append(sec)
@@ -146,10 +184,16 @@ class WatchTest(unittest.TestCase):
 
         post = Mock(side_effect=post_error)
         with patch.object(watch.od, "get", Mock(side_effect=fake_get)), patch.object(watch.od, "post", post), \
-                patch.object(watch.subprocess, "run", Mock(side_effect=fake_run)), \
+                patch.object(watch.publish, "run", Mock(side_effect=fake_run)), \
+                patch.object(watch.publish, "publish", side_effect=fake_publish), \
+                patch.object(watch.publish, "update_lock", side_effect=fake_lock), \
                 patch.object(watch.time, "time", side_effect=lambda: clock[0]):
             found = watch.after_game(105, sleep=sleep)
         return found, post, checks
+
+    def log(self):
+        with open(watch.LOG, encoding="utf-8") as f:
+            return f.read()
 
     def test_after_game_waits_for_opendota_then_publishes(self):
         found, post, checks = self.run_after_game(appear_after=3)
@@ -158,18 +202,22 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(3, len(checks))
         self.assertEqual([watch.AFTER_GAME_STEP_SEC] * 2, self.sleeps)
         self.assertIn([sys.executable, "tracker/collect.py", "--refetch", "105"], self.commands)
-        self.assertIn(["git", "commit", "-m", "watch: катка 105"], self.commands)
-        self.assertIn("push", self.commands[-1])
+        self.assertIn(["publish", "watch: катка 105", "docs/data"], self.commands)
         # Плановый запуск её не перепубликует сразу, но после разбора — да.
         self.assertEqual({"last": 105, "pending": {"105": NOW}}, self.state())
-        with open(watch.LOG, encoding="utf-8") as f:
-            self.assertIn("после игры за 60 с", f.read())
+        self.assertIn("после игры за 60 с", self.log())
 
     def test_after_game_retries_request_when_steam_is_late(self):
         found, post, _ = self.run_after_game(appear_after=2, post_error=[RuntimeError("OpenDota 500"), None])
         self.assertTrue(found)
         self.assertEqual(2, post.call_count)
-        self.assertIn(["git", "commit", "-m", "watch: катка 105"], self.commands)
+        self.assertIn(["publish", "watch: катка 105", "docs/data"], self.commands)
+
+    def test_after_game_waits_for_scheduled_run_lock(self):
+        found, _, _ = self.run_after_game(appear_after=1, busy=2)
+        self.assertTrue(found)
+        self.assertEqual([5, 5], self.sleeps)
+        self.assertIn(["publish", "watch: катка 105", "docs/data"], self.commands)
 
     def test_after_game_gives_up_and_restores_state(self):
         found, _, checks = self.run_after_game(appear_after=None)
@@ -177,8 +225,7 @@ class WatchTest(unittest.TestCase):
         self.assertEqual([], self.commands)
         self.assertGreater(len(checks), 30)
         self.assertEqual({"last": 100, "pending": {}}, self.state())
-        with open(watch.LOG, encoding="utf-8") as f:
-            self.assertIn("не появилась", f.read())
+        self.assertIn("не появилась", self.log())
 
     def test_scheduled_run_skips_match_published_after_game(self):
         self.run_after_game(appear_after=1)
@@ -186,22 +233,6 @@ class WatchTest(unittest.TestCase):
         post.assert_not_called()
         run.assert_not_called()
         self.assertIn("105", self.state()["pending"])
-
-    def test_stale_lock_is_taken_over(self):
-        os.makedirs(os.path.dirname(watch.LOCK), exist_ok=True)
-        open(watch.LOCK, "w").close()
-        os.utime(watch.LOCK, (NOW - watch.LOCK_STALE_SEC - 1,) * 2)
-        with watch.Lock(wait_sec=0, sleep=Mock()):
-            self.assertTrue(os.path.exists(watch.LOCK))
-        self.assertFalse(os.path.exists(watch.LOCK))
-
-    def test_busy_lock_times_out(self):
-        os.makedirs(os.path.dirname(watch.LOCK), exist_ok=True)
-        open(watch.LOCK, "w").close()
-        os.utime(watch.LOCK, (NOW,) * 2)
-        with self.assertRaises(RuntimeError):
-            with watch.Lock(wait_sec=0, sleep=Mock()):
-                pass
 
 
 if __name__ == "__main__":

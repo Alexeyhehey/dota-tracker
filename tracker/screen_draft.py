@@ -3,11 +3,8 @@
 Никакого доступа к процессу игры: ctypes лишь копирует пиксели видимого окна через GDI. Портреты Valve
 скачиваются по одному в фоне и кэшируются; во время распознавания сеть не используется.
 
-Производительность (06.12): снимок экрана через GetDC(NULL)+BitBlt заставляет DWM отдать уже собранный кадр рабочего
-стола из видеопамяти в оперативную — это синхронизация GPU→CPU, которая может дать микрофриз игре. Поэтому снимаем
-редко и мало: раз в CAPTURE_SEC, только пока идёт выбор героев / стратегия / до горна и первую минуту игры
-(решает overlay.py, CAPTURE_UNTIL_SEC), не больше MAX_CAPTURES за матч, только прямоугольник со слотами портретов,
-и навсегда до конца матча прекращаем, как только враги распознаны (CONFIRM снимков подряд).
+Оверлей разрешает захват по свежему GSI во время драфта и ограничивает съёмку до горна.
+GetDC(NULL) и BitBlt синхронизируются с композитором Windows, поэтому важно соблюдать паузу между кадрами.
 """
 import argparse
 import ctypes
@@ -103,7 +100,7 @@ def full_strip(image):
 # Per Monitor V2 включаем только в потоке захвата (SetThreadDpiAwarenessContext): иначе при масштабе 125 %
 # координаты виртуальные. Процесс целиком не трогаем — окно оверлея (tkinter) в том же процессе и его
 # размеры/позиция не должны поменяться. Фоновый поток ScreenDraft включает режим один раз при старте
-# (prepare_capture_thread) и не переключает его на каждом снимке; разовый захват (--grab) — на время вызова.
+# (prepare_capture_thread) и не переключает его на каждом снимке.
 _tls = threading.local()
 
 
@@ -677,6 +674,11 @@ def _gdi():
 
     user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
     user32.FindWindowW.restype = ctypes.c_void_p
+    user32.GetForegroundWindow.restype = ctypes.c_void_p
+    user32.GetWindow.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+    user32.GetWindow.restype = ctypes.c_void_p
+    user32.IsWindowVisible.argtypes = [ctypes.c_void_p]
+    user32.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.POINTER(RECT)]
     user32.IsIconic.argtypes = [ctypes.c_void_p]
     user32.IsIconic.restype = ctypes.c_bool
     user32.GetClientRect.argtypes = [ctypes.c_void_p, ctypes.POINTER(RECT)]
@@ -704,7 +706,7 @@ def _capture_topbar(region=None):
         return None
     user32, gdi32, RECT, POINT, BITMAPINFOHEADER = _gdi()
     hwnd = user32.FindWindowW(None, "Dota 2")
-    if not hwnd or user32.IsIconic(hwnd):
+    if not hwnd or user32.IsIconic(hwnd) or user32.GetForegroundWindow() != hwnd:
         return None
     rect = RECT()
     origin = POINT(0, 0)
@@ -721,16 +723,37 @@ def _capture_topbar(region=None):
         height = min(full_h, math.ceil(fy1 * full_h))
         if width <= 0 or height <= 0:
             return None
+    left, top = origin.x + ox, origin.y
+    # Экранный DC содержит все видимые окна, в том числе окна поверх активного приложения.
+    current = hwnd
+    for _ in range(512):
+        current = user32.GetWindow(current, 3)  # GW_HWNDPREV
+        if not current:
+            break
+        if user32.IsWindowVisible(current):
+            if not user32.GetWindowRect(current, ctypes.byref(rect)):
+                return None
+            if rect.left < left + width and rect.right > left and rect.top < top + height and rect.bottom > top:
+                return None
+    else:
+        return None
     screen = memory = bitmap = old = None
     try:
         screen = user32.GetDC(None)
+        if not screen:
+            return None
         memory = gdi32.CreateCompatibleDC(screen)
         bitmap = gdi32.CreateCompatibleBitmap(screen, width, height)
-        if not screen or not memory or not bitmap:
+        if not memory or not bitmap:
             return None
         old = gdi32.SelectObject(memory, bitmap)
-        if not gdi32.BitBlt(memory, 0, 0, width, height, screen, origin.x + ox, origin.y, 0x00CC0020):  # SRCCOPY
+        if not old:
             return None
+        if not gdi32.BitBlt(memory, 0, 0, width, height, screen, left, top, 0x00CC0020):  # SRCCOPY
+            return None
+        if user32.GetForegroundWindow() != hwnd or not gdi32.SelectObject(memory, old):
+            return None
+        old = None
         info = BITMAPINFOHEADER()
         info.biSize = ctypes.sizeof(info)
         info.biWidth, info.biHeight = width, -height
@@ -777,132 +800,114 @@ def _empty():
 
 
 class ScreenDraft:
-    """Пики врагов с верхней панели экрана. Фоновый поток снимает полосу раз в CAPTURE_SEC, пока overlay.py
-    держит его запущенным (start на каждом пакете GSI в окне драфта, stop/finish вне его). Для матча съёмка
-    заканчивается навсегда (done), когда: враги распознаны CONFIRM раз подряд, снимков набралось MAX_CAPTURES
-    или overlay.py сказал finish() (игра ушла дальше 1:00)."""
+    """Один поток захвата на матч. Каждый шаг проверяет разрешение и поколение состояния."""
 
     def __init__(self, store=None, capture=capture_topbar, cache_dir=CACHE_DIR, layout_path=LAYOUT_PATH,
-                 clock=time.monotonic, threaded=True):
+                 clock=time.monotonic, threaded=True, debug=False, on_error=None):
         self.store = store or PortraitStore()
         self.capture = capture
         self.cache_dir = cache_dir
-        self.layout_path = layout_path
-        self.layout = load_layout(layout_path)
-        self.calibrated = self.layout is not None
-        self.layout = self.layout or {"dx": 0.0, "scale": 1.0}
+        self.layout = load_layout(layout_path) or {"dx": 0.0, "scale": 1.0}
         self.region = capture_region(self.layout)
         self.clock = clock
-        self.threaded = threaded   # False — без потока, снимки делает вызывающий через step() (тесты, --bench)
+        self.threaded = threaded
+        self.debug = debug
+        self.on_error = on_error
         self._prepared = None
-        self.match_id = None
-        self.own_team = None
-        self.result = _empty()
-        self.version = 0           # растёт при каждом изменении результата: оверлей пересобирает кадр только тогда
-        self.debug_match = None
-        self.complete_count = 0
-        self.captures = 0          # снимков в текущем матче
-        self.limit = MAX_CAPTURES  # предел снимков в матче; extend() добавляет немного на стадию до горна
-        self.extended = False
-        self.memory = {"radiant": {}, "dire": {}}  # слот → герой из прошлых снимков матча
-        self.last_image = None     # последний снимок матча: пишем в topbar_<id>_last.bmp при finish() для разбора
-        self.total_captures = 0
-        self.done = False
-        self.running = False       # для threaded=False: «поток» был бы запущен
         self._prefetched = False
         self.lock = threading.Lock()
-        self.thread = None
-        self.stop_event = None
-        self._retiring = None      # поток, которому сказали stop(), но он ещё доделывает снимок
+        self.thread = self.stop_event = self._retiring = None
+        self.version = self.generation = self.total_captures = 0
+        self._new_match(None)
 
     def _new_match(self, match_id):
+        self._stop()
         self.match_id = str(match_id or "")
+        self.own_team = None
         self.result = _empty()
         self.version += 1
-        self.debug_match = None
+        self.debug_first = False
         self.complete_count = 0
+        self.last_complete = None
         self.captures = 0
         self.limit = MAX_CAPTURES
-        self.extended = False
+        self.pregame = False
         self.memory = {"radiant": {}, "dire": {}}
         self.last_image = None
-        self.done = False
+        self.deadline = None
+        self.done = self.closed = False
 
     def reset(self, match_id=None):
         with self.lock:
             self._new_match(match_id)
 
-    def start(self, match_id=None, own_team=None):
-        """Дешёвый вызов на каждый пакет GSI: поток уже идёт или матч уже отснят — сразу выходим."""
+    def start(self, match_id=None, own_team=None, *, pregame=False, deadline=None):
+        """Обновить разрешение на захват, фазу и лимит до запуска потока."""
         match_id = str(match_id or "")
         with self.lock:
             if self.match_id != match_id:
                 self._new_match(match_id)
+            if self.closed or (self.pregame and not pregame):
+                return
             if own_team:
-                self.own_team = str(own_team).casefold()
+                team = str(own_team).casefold()
+                if team != self.own_team:
+                    self.generation += 1
+                    self.own_team = team
+                    self.complete_count = 0
+                    self.last_complete = None
+            if pregame and not self.pregame:
+                self.generation += 1
+                self.pregame = True
+                self.limit = min(MAX_CAPTURES, self.captures + PREGAME_CAPTURES)
+                self.done = self.complete_count >= CONFIRM or self.captures >= self.limit
+            self.deadline = deadline
             if self.done:
                 return
+            self.running = True
             prefetch, self._prefetched = not self._prefetched, True
-            if not self.threaded:
-                self.running = True
-            elif not (self.thread and self.thread.is_alive()):
-                if self._retiring is not None and self._retiring.is_alive():
-                    return  # старый поток ещё в step(): второй не заводим, следующий пакет GSI попробует снова
-                self._retiring = None
-                self.stop_event = threading.Event()
-                self.thread = threading.Thread(target=self._run, args=(self.stop_event,), name="screen-draft",
-                                               daemon=True)
-                self.thread.start()
-        if prefetch:  # докачка портретов — один раз на процесс, а не на каждый пакет
+            if self.threaded and not (self.thread and self.thread.is_alive()):
+                if not (self._retiring and self._retiring.is_alive()):
+                    self._retiring = None
+                    self.stop_event = threading.Event()
+                    self.thread = threading.Thread(target=self._run, args=(self.stop_event,), name="screen-draft",
+                                                   daemon=True)
+                    self.thread.start()
+        if prefetch:
             self.store.prefetch()
 
-    def stop(self):
-        """Остановить съёмку (поток сам выйдет после текущего снимка; не ждём его — вызов из потока GSI)."""
-        with self.lock:
-            event = self.stop_event
-            if self.thread is not None:
-                self._retiring = self.thread
-            self.thread, self.stop_event, self.running = None, None, False
-        if event:
-            event.set()
+    def _stop(self):
+        self.generation += 1
+        if self.stop_event is not None:
+            self.stop_event.set()
+            self._retiring = self.thread
+        self.thread = self.stop_event = None
+        self.running = False
 
-    def extend(self, extra=None):
-        """Стадия до горна: если враги ещё не подтверждены, разрешить ещё несколько снимков (один раз на матч).
-        Верхняя полоса в игре чёткая и полная, а каждый снимок — короткий фриз, поэтому их мало."""
-        extra = PREGAME_CAPTURES if extra is None else extra
+    def stop(self):
         with self.lock:
-            if self.extended or self.complete_count >= CONFIRM:
-                return False
-            self.extended = True
-            self.limit = self.captures + extra
-            self.done = False
-            return True
+            self._stop()
 
     def finish(self):
-        """Окно драфта для этого матча закрылось: до смены матча больше не снимать."""
+        """Запретить дальнейший захват для текущего матча."""
         with self.lock:
-            self.done = True
+            self.done = self.closed = True
+            self._stop()
             image, match_id, self.last_image = self.last_image, self.match_id, None
-        self.stop()
         if image is not None:
-            try:
-                save_debug(image, "%s_last" % (match_id or "unknown"), self.cache_dir)
-            except OSError:
-                pass
+            self._debug(image, "%s_last" % (match_id or "unknown"))
 
     def picks(self):
         with self.lock:
             return {"radiant": list(self.result["radiant"]), "dire": list(self.result["dire"]),
                     "confident": self.result["confident"]}
 
-    def _save_first(self, image, match_id):
-        if self.debug_match == match_id:
-            return
+    def _debug(self, image, match_id):
         try:
             save_debug(image, match_id, self.cache_dir)
-            self.debug_match = match_id
-        except OSError:
-            pass
+        except OSError as exc:
+            if self.on_error is not None:
+                self.on_error("capture-debug", exc)
 
     def _references(self):
         getter = getattr(self.store, "features", None)
@@ -913,56 +918,60 @@ class ScreenDraft:
             self._prepared = (len(references), _prepare(references))
         return self._prepared[1]
 
-    def _process(self, image, match_id):
-        self._save_first(image, match_id)
-        # Раскладки откалиброваны по снимкам (LAYOUTS), поиск сдвига — только вручную через calibrate():
-        # он стоит ~2 минуты процессора. Признаки эталонов готовит PortraitStore.features() (с кэшем на диске).
+    def _process(self, image, sides):
         references = self._references()
         if not references:
             return _empty()
-        enemy = {"radiant": "dire", "dire": "radiant"}.get(self.own_team)  # только вражеская сторона: в 2 раза дешевле
-        return recognize(image, references, self.layout, (enemy,) if enemy else ("radiant", "dire"), with_slots=True)
+        return recognize(image, references, self.layout, sides, with_slots=True)
+
+    def _allowed(self):
+        return (self.running and not self.done
+                and (self.deadline is None or self.clock() < self.deadline))
 
     def step(self):
-        """Один снимок и распознавание. False — съёмка для этого матча закончена (или запрещена)."""
+        """Снять один кадр, если фаза матча и срок действия пакета GSI разрешают захват."""
         with self.lock:
-            if self.done:
-                return False
-            if self.captures >= self.limit:
-                self.done = True
+            if not self._allowed() or self.captures >= self.limit:
+                self.done = self.done or self.captures >= self.limit
                 return False
             self.captures += 1
             self.total_captures += 1
-            match_id, own_team = self.match_id, self.own_team
+            generation, team = self.generation, self.own_team
+        enemy = {"radiant": "dire", "dire": "radiant"}.get(team)
+        sides = (enemy,) if enemy else ("radiant", "dire")
+        image, result = None, _empty()
         try:
             image = self.capture(region=self.region)
-            result = self._process(image, match_id) if image is not None else _empty()
-        except Exception:  # noqa: BLE001 — съёмка/битый кэш не должны ронять оверлей
-            result = _empty()
-        with self.lock:
-            if self.match_id != match_id:  # матч сменился, пока снимали: результат не наш
-                return not self.done
             if image is not None:
+                result = self._process(image, sides)
+        except Exception as exc:  # noqa: BLE001 — сбой захвата не должен останавливать поток
+            if self.on_error is not None:
+                self.on_error("capture", exc)
+        with self.lock:
+            if generation != self.generation or not self._allowed():
+                return self._allowed()
+            if self.debug and image is not None:
                 self.last_image = image
-            result = self._merge(result)
-            if result != self.result:
-                self.result = result
+                if not self.debug_first:
+                    self._debug(image, self.match_id)
+                    self.debug_first = True
+            full = all(len(result[side]) == 5 for side in sides)
+            complete = tuple(frozenset(result[side]) for side in sides) if full else None
+            self.complete_count = (self.complete_count + 1 if complete == self.last_complete else 1) if full else 0
+            self.last_complete = complete
+            merged = self._merge(result)
+            if merged != self.result:
+                self.result = merged
                 self.version += 1
-            enemy_side = {"radiant": "dire", "dire": "radiant"}.get(own_team)
-            sides = (enemy_side,) if enemy_side else ("radiant", "dire")
-            full = result["confident"] and all(len(result[s]) == 5 for s in sides)
-            self.complete_count = self.complete_count + 1 if full else 0
             if self.complete_count >= CONFIRM or self.captures >= self.limit:
                 self.done = True
-            return not self.done
+            return self._allowed()
 
     def _merge(self, result):
         """Копим пики по слотам между снимками: верный герой, распознанный раньше, не теряется, если в следующем
         снимке слот не прочитался (переход экранов, анимация). Новый уверенный герой в слоте заменяет старого;
         если герой переехал в другой слот, старая запись удаляется. Под self.lock."""
-        slots = result.pop("slots", None)
-        if slots is None:
-            return result
+        slots = result.get("slots", {})
         for side in ("radiant", "dire"):
             memory = self.memory[side]
             for pos, key in slots.get(side, {}).items():
@@ -974,33 +983,24 @@ class ScreenDraft:
                 "confident": bool(merged["radiant"] or merged["dire"])}
 
     def _run(self, stop_event):
-        prepare_capture_thread()
-        while not stop_event.is_set():
-            started = self.clock()
-            if not self.step():
-                break
-            stop_event.wait(max(CAPTURE_MIN_GAP, CAPTURE_SEC - (self.clock() - started)))
-        with self.lock:
-            if self.stop_event is stop_event:
-                self.thread, self.stop_event = None, None
+        try:
+            prepare_capture_thread()
+            while not stop_event.is_set():
+                started = self.clock()
+                if not self.step():
+                    break
+                stop_event.wait(max(CAPTURE_MIN_GAP, CAPTURE_SEC - (self.clock() - started)))
+        finally:
+            with self.lock:
+                if self.stop_event is stop_event:
+                    self.thread = self.stop_event = None
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Пики Dota 2 по верхней полосе экрана")
-    group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--file", help="сохранённая полоса BMP")
-    group.add_argument("--grab", action="store_true", help="один захват Dota 2 в .cache/topbar_manual.bmp")
+    parser = argparse.ArgumentParser(description="Пики Dota 2 по сохранённой верхней полосе экрана")
+    parser.add_argument("--file", required=True, help="сохранённая полоса BMP")
     args = parser.parse_args(argv)
-    if args.grab:
-        image = capture_topbar()
-        if image is None:
-            print("Окно Dota 2 не найдено или свёрнуто")
-            return 1
-        path = os.path.join(CACHE_DIR, "topbar_manual.bmp")
-        write_bmp(path, image)
-        print("Снимок: " + path)
-    else:
-        image = read_bmp(args.file)
+    image = read_bmp(args.file)
     store = PortraitStore()
     store.prefetch()
     deadline = time.monotonic() + 300

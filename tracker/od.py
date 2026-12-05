@@ -9,7 +9,7 @@ import urllib.request
 API = "https://api.opendota.com/api/"
 UA = {"User-Agent": "dota-tracker"}
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CACHE = os.path.join(ROOT, ".cache")
+CACHE = os.environ.get("DOTA_OD_CACHE") or os.path.join(ROOT, ".cache")
 _last = [0.0]
 
 

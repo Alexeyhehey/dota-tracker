@@ -172,36 +172,99 @@ class CaptureScheduleTest(unittest.TestCase):
         s.step()  # пустой снимок (смена экрана) не стирает уже найденных
         self.assertEqual(s.picks()["dire"], list(self.refs)[5:])
 
-    def test_pregame_extend_gives_few_captures_once(self):
+    def test_pregame_first_packet_without_match_id_has_small_budget(self):
         s = self.screen(self.empty)
-        s.start("1", "radiant")
-        s.finish()  # драфт кончился, враги не найдены
-        self.assertTrue(s.extend())
-        s.start("1", "radiant")
-        steps = 0
-        while s.step():
-            steps += 1
+        clock = Clock()
+        s.clock = clock
+        m = model(clock, screen_draft=s)
+        m.handle(state(-1, game_state=overlay.PRE_GAME, match=""))
+        # Одинаковые пакеты GSI не открывают новый бюджет.
+        for _ in range(5):
+            s.step()
+            m.handle(state(-1, game_state=overlay.PRE_GAME, match=""))
         self.assertEqual(len(self.calls), sd.PREGAME_CAPTURES)
-        self.assertFalse(s.extend())  # только один раз на матч
-        s.start("1", "radiant")
+
+    def test_capture_expires_without_gsi_and_at_horn(self):
+        clock = Clock()
+        s = self.screen(self.empty)
+        s.clock = clock
+        m = model(clock, screen_draft=s)
+        m.handle(state(0, game_state=overlay.STRATEGY_TIME))
+        self.assertTrue(s.step())
+        clock.t += overlay.STALE_SEC + 1
         self.assertFalse(s.step())
+        m.handle(state(-0.05, game_state=overlay.PRE_GAME))
+        self.assertTrue(s.step())
+        clock.t += 4
+        m.handle(state(-0.05, game_state=overlay.PRE_GAME))
+        self.assertFalse(s.step())
+        m.handle(state(0, game_state=overlay.PRE_GAME))
+        self.assertTrue(s.closed)
+        self.assertEqual(len(self.calls), 2)
 
     def test_no_pregame_captures_once_confirmed(self):
         s = self.screen(self.full)
         s.start("1", "radiant")
         while s.step():
             pass
-        self.assertFalse(s.extend())
-        s.start("1", "radiant")
+        s.start("1", "radiant", pregame=True)
         self.assertFalse(s.step())
         self.assertEqual(len(self.calls), sd.CONFIRM)
 
-    def test_finish_saves_last_capture_for_debugging(self):
+    def test_remembered_picks_do_not_count_as_confirmation(self):
         s = self.screen(self.full)
+        s.start("1", "radiant")
+        self.assertTrue(s.step())
+        s.capture = lambda region: self.empty
+        self.assertTrue(s.step())
+        self.assertEqual(s.complete_count, 0)
+        self.assertEqual(s.picks()["dire"], list(self.refs)[5:])
+
+    def test_capture_error_clears_confirmation_and_can_retry(self):
+        s = self.screen(self.full)
+        capture = s.capture
+        s.start("1", "radiant")
+        s.step()
+        with mock.patch.object(s, "capture", side_effect=OSError("capture")):
+            self.assertTrue(s.step())
+        self.assertEqual(s.complete_count, 0)
+        self.assertEqual(s.picks()["dire"], list(self.refs)[5:])
+        s.capture = capture
+        self.assertTrue(s.step())
+        self.assertFalse(s.step())
+
+    def test_finish_saves_latest_frame_only_when_debug_enabled(self):
+        s = self.screen(self.full)
+        s.debug = True
         s.start("77", "radiant")
         s.step()
+        s.capture = lambda region: self.empty
+        s.step()
         s.finish()
-        self.assertTrue(os.path.exists(os.path.join(s.cache_dir, "topbar_77_last.bmp")))
+        self.assertEqual(sd.read_bmp(os.path.join(s.cache_dir, "topbar_77.bmp")), self.full)
+        self.assertEqual(sd.read_bmp(os.path.join(s.cache_dir, "topbar_77_last.bmp")), self.empty)
+
+    def test_same_match_reset_and_finish_discard_capture_in_progress(self):
+        for close in (False, True):
+            with self.subTest(close=close):
+                s = self.screen(self.full)
+                s.debug = True
+                s.start("1", "radiant")
+
+                def capture(region):
+                    if close:
+                        s.finish()
+                    else:
+                        s.reset("1")
+                        s.start("1", "radiant")
+                    return self.full
+
+                s.capture = capture
+                s.step()
+                self.assertEqual(s.picks()["dire"], [])
+                self.assertIsNone(s.last_image)
+                self.assertEqual(s.complete_count, 0)
+                self.assertEqual(os.listdir(s.cache_dir), [])
 
     def test_hard_cap_per_match(self):
         s = self.screen(self.empty)
@@ -397,7 +460,8 @@ class WindowPatchTest(unittest.TestCase):
     def test_seconds_tick_without_full_redraw_or_geometry(self):
         clock = Clock()
         m = model(clock)
-        icons = overlay.IconStore(const={}, cache_dir=tempfile.mkdtemp(), fetch=lambda u: None)
+        temp = self.enterContext(tempfile.TemporaryDirectory())
+        icons = overlay.IconStore(const={}, cache_dir=temp, fetch=lambda u: None)
         win = overlay.OverlayWindow(m, x=10, y=10, icons=icons, backdrop="#334455")
         self.addCleanup(win.root.destroy)
         m.handle(state(15, 70))
@@ -416,10 +480,6 @@ class WindowPatchTest(unittest.TestCase):
         self.assertEqual((win.stats["full"], win.stats["geometry"]), (2, 2))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class StagePlanTest(unittest.TestCase):
     def test_stage_timer_patches_and_stage_change_redraws(self):
         from tracker import overlay
@@ -433,3 +493,7 @@ class StagePlanTest(unittest.TestCase):
         self.assertEqual(overlay.render_plan(f1, f2), "patch")
         self.assertIn("stage_next", overlay.live_texts(f2))
         self.assertEqual(overlay.render_plan(f2, f3), "full")
+
+
+if __name__ == "__main__":
+    unittest.main()

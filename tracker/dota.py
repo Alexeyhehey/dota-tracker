@@ -22,14 +22,14 @@ def brief(hero=None):
         mm = d["overview"]["mmr"]
         print("%s: MMR≈%s (якорь %s, %+d/%+d с якоря), медаль %s, винрейт 30 рейт. %s, до %s ≈%s игр | обновлено %s" % (
             d["name"], mm["est"], mm["anchor"], mm["w"], -mm["l"], mm["medal"], mm["wr30"], mm["target"],
-            mm["games_needed"] or "∞", time.strftime("%d.%m %H:%M", time.localtime(d["updated"]))))
+            mm["games_needed"] if mm["games_needed"] is not None else "∞", time.strftime("%d.%m %H:%M", time.localtime(d["updated"]))))
         for hid, h in d["heroes"].items():
             if hero and hid != str(hero) or not h["games"]:
                 continue
             a = h["avg"]["last10"]
             ok = sum(1 for g in h["goals"] if g["ok"])
             print("  %s: %d игр, %d%% (посл.10: %d/%d) | посл.10: GPM %s, LH10 %s, LH20 %s, смертей %s | целей %d/%d" % (
-                hn(hid), h["games"], round(100 * h["wins"] / h["games"]), h["last10"][0], h["last10"][1],
+                hn(hid), h["games"], round(100 * h["wins"] / (h.get("decided", h["games"]) or 1)), h["last10"][0], h["last10"][1],
                 a["gpm"], a["lh10"], a["lh20"], a["d"], ok, len(h["goals"])))
         shown = 0
         for m in d["matches"]:
@@ -38,9 +38,9 @@ def brief(hero=None):
             fl = ",".join(f["id"] for f in m.get("flags", []) if f["sev"] in ("bad", "warn"))
             b = (ai["matches"].get(str(m["id"]), {}).get("B") or {}).get("out") or {}
             act = "; ".join(g["actionRu"] for g in b.get("goals", []))
-            print("  %s %s %s %d/%d/%d GPM %s LH10/20 %s/%s [%s] %s" % (
-                time.strftime("%d.%m", time.localtime(m["t"])), hn(m["hero"]), "W" if m["win"] else "L",
-                m["k"], m["d"], m["a"], m["gpm"], *((m.get("lh5") or [])[1:4:2] + [None, None])[:2], fl, act[:160]))
+            print("  %s %s %s %s/%s/%s GPM %s LH10/20 %s/%s [%s] %s" % (
+                time.strftime("%d.%m", time.localtime(m["t"])), hn(m["hero"]), "?" if m.get("win") is None else "W" if m["win"] else "L",
+                *(m.get(stat) if m.get(stat) is not None else "—" for stat in ("k", "d", "a")), m["gpm"], *((m.get("lh5") or [])[1:4:2] + [None, None])[:2], fl, act[:160]))
             shown += 1
             if shown >= 5:
                 break
@@ -56,7 +56,7 @@ def hero(hid, top=6):
         if not h or not h["games"]:
             print("%s: на %s игр нет" % (p["name"], hn(hid)))
             continue
-        print("%s — %s: %d игр, %d%%" % (p["name"], hn(hid), h["games"], round(100 * h["wins"] / h["games"])))
+        print("%s — %s: %d игр, %d%%" % (p["name"], hn(hid), h["games"], round(100 * h["wins"] / (h.get("decided", h["games"]) or 1))))
         for g in h["goals"]:
             note = g.get("target_note") or "цель"
             ref = ", %s %s" % (g["norm_note"], g["norm"]) if g.get("norm") is not None and g.get("norm_note") else ""
@@ -76,12 +76,14 @@ def match(mid):
         if not m:
             continue
         found = True
-        print("%s %s %d/%d/%d GPM %s" % (m["id"], "W" if m["win"] else "L", m["k"], m["d"], m["a"], m["gpm"]))
+        print("%s %s %s/%s/%s GPM %s" % (m["id"], "?" if m.get("win") is None else "W" if m["win"] else "L", *(m.get(stat) if m.get(stat) is not None else "—" for stat in ("k", "d", "a")), m["gpm"]))
         for f in m.get("flags", []):
             print("  [%s] %s %s" % (f["sev"], f["id"], f["text"]))
         for arm, r in (J("ai.json", {"matches": {}})["matches"].get(str(mid)) or {}).items():
             if arm == "_skip":
                 print("  разбор моделью не нужен: правила не нашли ошибок")
+                continue
+            if arm.startswith("_"):
                 continue
             print("  %s (%s, score %s): %s" % (arm, r["prompt"], r["score"], json.dumps(r["out"], ensure_ascii=False)))
     if not found:
@@ -98,9 +100,15 @@ if __name__ == "__main__":
         match(sys.argv[2])
     elif cmd == "refresh":
         sys.path.insert(0, os.path.join(ROOT, "tracker"))
-        import collect
-        collect.main()
         import ai
-        sys.argv = ["ai.py", "--limit", "5"]
-        ai.main()
-        brief()
+        import collect
+        import publish
+
+        try:
+            with publish.update_lock(ROOT):
+                collect.main()
+                sys.argv = ["ai.py", "--limit", "5"]
+                ai.main()
+                brief()
+        except publish.Busy as exc:
+            raise SystemExit(str(exc)) from None

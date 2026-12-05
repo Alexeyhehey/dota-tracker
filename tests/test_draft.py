@@ -56,6 +56,12 @@ class AdviseTest(unittest.TestCase):
         self.assertEqual([row["hero"] for row in advice["ranking"]], ["10", "20"])
         self.assertEqual([row["score"] for row in advice["ranking"]], [0.12, 0.0])
 
+    def test_exhausted_pool_and_conflicting_selection(self):
+        data = small_data()
+        self.assertIsNone(draft.advise([10, 20], data=data)["hero"])
+        with self.assertRaisesRegex(ValueError, "среди врагов"):
+            draft.advise([10], hero_id=10, data=data)
+
     def test_hero_taken_by_enemy_is_not_ranked(self):
         advice = draft.advise([10, 3], data=small_data())
         self.assertEqual([row["hero"] for row in advice["ranking"]], ["20"])
