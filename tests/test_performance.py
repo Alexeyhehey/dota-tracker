@@ -460,7 +460,8 @@ class WindowPatchTest(unittest.TestCase):
     def test_seconds_tick_without_full_redraw_or_geometry(self):
         clock = Clock()
         m = model(clock)
-        icons = overlay.IconStore(const={}, cache_dir=tempfile.mkdtemp(), fetch=lambda u: None)
+        temp = self.enterContext(tempfile.TemporaryDirectory())
+        icons = overlay.IconStore(const={}, cache_dir=temp, fetch=lambda u: None)
         win = overlay.OverlayWindow(m, x=10, y=10, icons=icons, backdrop="#334455")
         self.addCleanup(win.root.destroy)
         m.handle(state(15, 70))
@@ -479,10 +480,6 @@ class WindowPatchTest(unittest.TestCase):
         self.assertEqual((win.stats["full"], win.stats["geometry"]), (2, 2))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class StagePlanTest(unittest.TestCase):
     def test_stage_timer_patches_and_stage_change_redraws(self):
         from tracker import overlay
@@ -496,3 +493,7 @@ class StagePlanTest(unittest.TestCase):
         self.assertEqual(overlay.render_plan(f1, f2), "patch")
         self.assertIn("stage_next", overlay.live_texts(f2))
         self.assertEqual(overlay.render_plan(f2, f3), "full")
+
+
+if __name__ == "__main__":
+    unittest.main()

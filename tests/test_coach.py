@@ -92,6 +92,28 @@ class CoachTest(unittest.TestCase):
         self.assertEqual(self.phrases, [])
         self.assertEqual(self.coach.said_checkpoints, set())
 
+    def test_gsi_authentication_and_response_status(self):
+        import http.client
+        import threading
+        received = []
+        target = type("Target", (), {"handle": lambda _, state: received.append(state)})()
+        with coach.GSIServer(("127.0.0.1", 0), target, token="test-token") as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                client = http.client.HTTPConnection(*server.server_address, timeout=5)
+                for token, status in (("wrong", 400), ("test-token", 200)):
+                    payload = json.dumps({"map": {}, "auth": {"token": token}})
+                    client.request("POST", "/", body=payload)
+                    reply = client.getresponse()
+                    self.assertEqual(reply.status, status)
+                    reply.read()
+                client.close()
+            finally:
+                server.shutdown()
+                thread.join(5)
+        self.assertEqual(received, [{"map": {}}])
+
     def test_post_game_writes_one_log_line(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "coach.log")

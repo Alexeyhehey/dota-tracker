@@ -1,11 +1,13 @@
 """Голосовой тренер по событиям Dota 2 Game State Integration."""
 import argparse
+import hmac
 import json
 import os
 import queue
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -16,6 +18,8 @@ PORT = 3010
 CHECKPOINTS = (5, 10, 15, 20, 25, 30)
 CORE_GRACE_MIN = 1
 MAX_BODY = 1024 * 1024
+REQUEST_TIMEOUT = 4
+MAX_CONNECTIONS = 8
 LOG_PATH = os.path.join(ROOT, ".cache", "coach.log")
 HERO_IDS = {
     "spectre": 67,
@@ -231,15 +235,21 @@ class Coach:
             f.write("матч %s | герой %s | %s\n" % (self.match_id or "—", hero, results))
 
 
-def handle_request(client_ip, body, coach):
+def handle_request(client_ip, body, coach, token=None):
     if client_ip != "127.0.0.1" or len(body) > MAX_BODY:
         return False
     try:
         state = json.loads(body)
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return False
     if not isinstance(state, dict):
         return False
+    if token:
+        auth = state.get("auth")
+        provided = auth.get("token") if isinstance(auth, dict) else None
+        if not isinstance(provided, str) or not hmac.compare_digest(provided.encode(errors='surrogatepass'), token.encode(errors='surrogatepass')):
+            return False
+    state.pop("auth", None)
     coach.handle(state)
     return True
 
@@ -250,15 +260,66 @@ class GSIHandler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", ""))
         except ValueError:
             length = -1
-        if self.client_address[0] == "127.0.0.1" and 0 <= length <= MAX_BODY:
-            body = self.rfile.read(length)
-            handle_request(self.client_address[0], body, self.server.coach)
-        self.send_response(200)
+        if self.client_address[0] != "127.0.0.1":
+            code = 403
+        elif not 0 <= length <= MAX_BODY:
+            code = 413 if length > MAX_BODY else 400
+        else:
+            deadline = time.monotonic() + REQUEST_TIMEOUT
+            body = bytearray()
+            code = 400
+            try:
+                while len(body) < length:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError
+                    self.connection.settimeout(remaining)
+                    chunk = self.rfile.read1(length - len(body))
+                    if not chunk:
+                        break
+                    body.extend(chunk)
+                if len(body) == length and handle_request(
+                        self.client_address[0], body, self.server.coach, self.server.token):
+                    code = 200
+            except TimeoutError:
+                code = 408
+        self.close_connection = True
+        self.send_response(code)
+        self.send_header("Connection", "close")
         self.send_header("Content-Length", "0")
         self.end_headers()
 
     def log_message(self, format, *args):
         pass
+
+
+class GSIServer(ThreadingHTTPServer):
+    def __init__(self, address, coach, token=None):
+        self.coach = coach
+        self.token = token
+        self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        super().__init__(address, GSIHandler)
+
+    def get_request(self):
+        sock, address = super().get_request()
+        sock.settimeout(REQUEST_TIMEOUT)
+        return sock, address
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
 
 
 def test_sequence():
@@ -291,8 +352,7 @@ def main():
         voice.close()
         return
     coach = Coach(say=voice.say)
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), GSIHandler)
-    server.coach = coach
+    server = GSIServer(("127.0.0.1", PORT), coach, token=os.environ.get("DOTA_GSI_TOKEN"))
     print("GSI-тренер слушает http://127.0.0.1:%d/" % PORT)
     try:
         server.serve_forever()

@@ -32,17 +32,17 @@ import argparse
 import json
 import math
 import os
+from pathlib import Path
 import re
 import sys
 import threading
 import time
-from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from coach import (CHECKPOINTS, HERO_IDS, PORT, POST_GAME, PRE_GAME, ROOT, Coach, GSIHandler,  # noqa: E402
+from coach import (CHECKPOINTS, HERO_IDS, PORT, POST_GAME, PRE_GAME, ROOT, Coach, GSIServer,  # noqa: E402
                    goal_level, item_names, load_json, trim_log)
 from icons import Heroes, IconStore, load_const  # noqa: E402
-from rules import GOAL_LEVELS, PLAYBOOK, pro_lh_at  # noqa: E402
+from rules import GOAL_LEVELS, pro_lh_at  # noqa: E402
 
 IN_GAME = "DOTA_GAMERULES_STATE_GAME_IN_PROGRESS"
 HERO_SELECTION = "DOTA_GAMERULES_STATE_HERO_SELECTION"
@@ -151,23 +151,6 @@ def load_item_names():
     return {k: v[0] for k, v in items.items() if isinstance(v, list) and v}
 
 
-def tips_for(hero_id, minute, core_missing, alive):
-    """Советы из playbook правил трекера под стадию игры."""
-    if not alive:
-        rules = ["R-DEATHS"]
-    elif minute < 10:
-        rules = ["R-CS10", "R-BOOTS"] if minute < 7 else ["R-CS10"]
-    elif minute < 20:
-        rules = ["R-CS20"] + (["R-CORE"] if core_missing else [])
-    else:
-        rules = ["R-CS30", "R-DEATHS"]
-    out = []
-    for r in rules:
-        p = PLAYBOOK.get(r) or {}
-        out += p.get(str(hero_id), []) + p.get("*", [])
-    return out
-
-
 def _team_picks(team, heroes):
     """Ключи героев из блока команды GSI: pick0_class / pick0_id, ... Формат не подтверждён, разбираем защитно."""
     rows = {}
@@ -231,8 +214,7 @@ class OverlayModel:
         self.sample_match = None
         self.sample_has_draft = False
         self._tips_cache = (None, [])
-        self.toasts = []
-        self.coach = Coach(say=self._toast, log_path=None, config=config, bench=bench, levels=levels)
+        self.coach = Coach(say=lambda _text: None, log_path=None, config=config, bench=bench, levels=levels)
         self.config = self.coach.config
         self.bench = self.coach.bench
         self.last_goals = load_last_goal() if last_goals is None else last_goals
@@ -249,10 +231,8 @@ class OverlayModel:
         self._capture_closed = False
         self._horn_deadline = None
         self._game_state = None      # последнее непустое map.game_state
+        self._provider_time = None
         self._nocache = 0
-
-    def _toast(self, text):
-        self.toasts = self.toasts[-19:] + [(self.clock(), text)]
 
     def handle(self, state):
         """Пакет GSI (до 4 в секунду). Дёшево: если нужные кадру поля не изменились — только отметка времени."""
@@ -263,10 +243,15 @@ class OverlayModel:
 
     def _handle(self, state):
         with self.lock:
+            stamp = (state.get("provider") or {}).get("timestamp")
+            if isinstance(stamp, (int, float)) and self._provider_time is not None and stamp < self._provider_time:
+                return
             key = relevant_key(state)
             if key == self._key:
                 self._update_screen_draft(state, self.match_id)
                 self.seen_at = self.clock()
+                if isinstance(stamp, (int, float)):
+                    self._provider_time = stamp
                 return
             self.version += 1
             map_data = state.get("map") or {}
@@ -274,7 +259,8 @@ class OverlayModel:
             game_state = map_data.get("game_state")
             # Новая игра: сменился matchid или снова начался выбор героев (лобби/боты шлют один и тот же или пустой
             # matchid — без этого съёмка экрана, закрытая в прошлой игре, не включилась бы).
-            redraft = (game_state == HERO_SELECTION and self._game_state not in (None, HERO_SELECTION))
+            # Поздний пакет выбора в активном матче не должен открывать захват заново.
+            redraft = game_state == HERO_SELECTION and self._game_state is not None and self._game_state not in SHOW_STATES
             if (match_id and match_id != self.match_id) or redraft:
                 self._new_match(match_id or self.match_id)
             if game_state:
@@ -288,12 +274,13 @@ class OverlayModel:
                 self.post_game_at = self.clock()
             self._track_core(state)
             self._key = key  # только после успешной обработки: упавший пакет не заглушит такой же следующий
+            if isinstance(stamp, (int, float)):
+                self._provider_time = stamp
 
     def _new_match(self, match_id):
         self.match_id = match_id
         self.core_done_at = None
         self.post_game_at = None
-        self.toasts = []
         self.sample_match = None
         self.sample_has_draft = False
         self._capture_closed = False
@@ -346,7 +333,8 @@ class OverlayModel:
             return
         self.sample_match, self.sample_has_draft = match_id, has_draft
         try:
-            text = json.dumps(state, ensure_ascii=False, indent=1)
+            public_state = {k: v for k, v in state.items() if k != "auth"}
+            text = json.dumps(public_state, ensure_ascii=False, indent=1)
             if len(text) > SAMPLE_MAX:
                 text = json.dumps({"truncated": True, "size": len(text), "keys": sorted(state),
                                    "draft_text": json.dumps(state.get("draft"))[:SAMPLE_MAX - 2000]},
@@ -404,6 +392,12 @@ class OverlayModel:
             pass
         self._extras_cache = (key, out)
         return out
+
+    def idle(self):
+        """Вызывается под lock. Потеря сигнала во время матча не означает, что матч закончился."""
+        return (self._game_state is None or (
+            self._game_state == POST_GAME and self.post_game_at is not None
+            and self.clock() - self.post_game_at >= POST_GAME_SEC))
 
     def frame(self):
         """Кадр для окна (dict). visible — показывать ли окно; остальные поля — структура для рисования:
@@ -755,9 +749,44 @@ def watched_mtimes(directory=None):
     return out
 
 
-def should_restart(baseline, current, window_hidden):
-    """Перезапускать ли оверлей: код изменился И окно сейчас скрыто (игры нет). Во время игры — никогда."""
-    return bool(window_hidden) and baseline != current
+def watched_data(root=ROOT):
+    root = Path(root)
+    data = root / "docs" / "data"
+    files = [root / "config.json", *(data / (name + ".json") for name in ("index", "const", "bench", "ai", "draft"))]
+    files.extend(sorted(data.glob("p[0-9]*.json")))
+    out = {}
+    for path in files:
+        try:
+            out[path] = path.stat().st_mtime_ns
+        except OSError:
+            out[path] = None
+    return out
+
+
+def data_ready(snapshot):
+    try:
+        found = {}
+        for path, stamp in snapshot.items():
+            if stamp is None or path.stat().st_mtime_ns != stamp:
+                return False
+            value = load_json(path)
+            if not isinstance(value, dict):
+                return False
+            found[path.name] = value
+        index = found["index.json"]["players"]
+        player = found["p%d.json" % index[0]["account_id"]]
+        return (isinstance(found["config.json"]["heroes"], dict) and isinstance(found["const.json"]["heroes"], dict)
+                and isinstance(found["bench.json"]["heroes"], dict) and isinstance(found["draft.json"]["heroes"], dict)
+                and isinstance(found["ai.json"]["matches"], dict) and isinstance(player["heroes"], dict)
+                and isinstance(player["matches"], list)
+                and all(path.stat().st_mtime_ns == stamp for path, stamp in snapshot.items()))
+    except (OSError, ValueError, TypeError, KeyError, IndexError):
+        return False
+
+
+def should_restart(baseline, current, idle):
+    """Запускать новую версию при изменении входов и подтверждённом окончании матча."""
+    return idle and baseline != current
 
 
 def restart_argv():
@@ -917,7 +946,8 @@ class OverlayWindow:
         self._hwnd = None
         self.next_topmost_check = 0.0
         self.stats = {"full": 0, "patch": 0, "geometry": 0, "topmost_fix": 0}
-        self.watch_base = watched_mtimes()
+        self.watch_base = (watched_mtimes(), watched_data()) if autoreload else None
+        self.watch_candidate = None
         self.next_watch = time.monotonic() + RELOAD_CHECK_SEC
         self.root.update_idletasks()
         make_click_through(self.root)
@@ -1290,15 +1320,31 @@ class OverlayWindow:
                 self._ensure_topmost()
             if self.autoreload and time.monotonic() >= self.next_watch:
                 self.next_watch = time.monotonic() + RELOAD_CHECK_SEC
-                if should_restart(self.watch_base, watched_mtimes(), self.hidden) and code_compiles():
-                    self.restart()
+                self.check_reload()
         except Exception as exc:  # noqa: BLE001 — ошибка такта не должна останавливать цикл окна
             log_error("render", exc)
         finally:
             self.root.after(RENDER_MS, self.render)
 
+    def check_reload(self):
+        current = watched_mtimes(), watched_data()
+        previous = self.watch_candidate
+        self.watch_candidate = current
+        if current == self.watch_base or previous != current:
+            return
+        with self.model.lock:
+            if not self.model.idle():
+                return
+        if not code_compiles() or not data_ready(current[1]):
+            return
+        with self.model.lock:
+            if should_restart(self.watch_base, current, self.model.idle()):
+                self.restart()
+
     def restart(self):
         """Код обновился, игры нет: закрываем HTTP-сервер (порт 3010 свободен) и запускаем процесс заново."""
+        if self.model.screen_draft is not None:
+            self.model.screen_draft.stop()
         if self.server is not None:
             self.server.shutdown()
             self.server.server_close()
@@ -1428,10 +1474,10 @@ def bench(minutes=40, recognized=True, out=print):
             return self.t
 
     clock = Clock()
-    tmp = tempfile.mkdtemp(prefix="overlay-bench-")
-    screen = sd.ScreenDraft(store=Store(), capture=fake_capture, cache_dir=tmp,
-                            layout_path=os.path.join(tmp, "none.json"), clock=clock, threaded=False)
-    model = OverlayModel(clock=clock, sample_path=os.path.join(tmp, "sample.json"), screen_draft=screen)
+    with tempfile.TemporaryDirectory(prefix="overlay-bench-") as tmp:
+        screen = sd.ScreenDraft(store=Store(), capture=fake_capture, cache_dir=tmp,
+                                layout_path=os.path.join(tmp, "none.json"), clock=clock, threaded=False)
+    model = OverlayModel(clock=clock, sample_path=None, screen_draft=screen)
     posts = [(t, json.dumps(st).encode()) for t, st in bench_states(minutes)]
     cpu = {"gsi": 0.0, "frame": 0.0, "plan": 0.0, "capture": 0.0}
     plans = {"none": 0, "patch": 0, "full": 0, "hide": 0}
@@ -1522,8 +1568,7 @@ def main():
             win.root.after(0, win.root.destroy)
         threading.Thread(target=feed, daemon=True).start()
     else:
-        server = ThreadingHTTPServer(("127.0.0.1", PORT), GSIHandler)
-        server.coach = model  # GSIHandler зовёт server.coach.handle(state)
+        server = GSIServer(("127.0.0.1", PORT), model, token=os.environ.get("DOTA_GSI_TOKEN"))
         threading.Thread(target=server.serve_forever, name="gsi", daemon=True).start()
         win.server = server
     win.run()
