@@ -20,7 +20,7 @@
            "key_items": ["power_treads", "phase_boots", "bfury", "desolator", "black_king_bar", "satanic", "abyssal_blade"]}
   },
   "goals": {"deaths_max": 4},
-  "overlay": {"x": 24, "font": 12},
+  "overlay": {"x": 24, "font": 12, "alpha": 1.0, "capture": true},
   "detail_days": 400,
   "parse_request_days": 10
 }
