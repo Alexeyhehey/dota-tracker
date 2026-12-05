@@ -251,6 +251,80 @@ class PortraitStoreCostTest(unittest.TestCase):
             with mock.patch.object(sd, "decode_png", side_effect=AssertionError("PNG не должен декодироваться")):
                 self.assertEqual(again.features()["axe"], first["axe"])
 
+    def test_failed_portrait_is_retried_without_restart(self):
+        from tests.test_screen_draft import make_png
+        rows = [b"".join(bytes((x * 9 % 256, y * 17 % 256, (x * y) % 256)) for x in range(40)) for y in range(24)]
+        png = make_png(40, 24, rows)
+        online = []
+        now = [1000.0]
+
+        def fetch(url):
+            if not online:
+                raise OSError("нет сети")
+            return png
+
+        with tempfile.TemporaryDirectory() as d:
+            const = {"heroes": {"1": ["A", "/apps/dota2/images/dota_react/heroes/axe.png"]}}
+            store = sd.PortraitStore(const=const, cache_dir=d, fetch=fetch, clock=lambda: now[0])
+            self.assertEqual(store.features(), {})
+            wait_idle(store)
+            self.assertIn("axe", store.failed)
+            online.append(True)
+            now[0] += sd.RETRY_SEC + sd.MISSING_CHECK_SEC + 1
+            store.features()  # недостающий портрет снова в очереди
+            wait_idle(store)
+            self.assertEqual(set(store.features()), {"axe"})
+
+    def test_feature_cache_saved_rarely_while_downloading(self):
+        now = [1000.0]
+        with tempfile.TemporaryDirectory() as d:
+            store = sd.PortraitStore(const={"heroes": {}}, cache_dir=d, fetch=lambda url: None, clock=lambda: now[0])
+            store._feature_cache, store._unsaved = {"axe": [[1, 1], [0.0]]}, True
+            saves = []
+            with mock.patch.object(store, "_save_feature_cache", side_effect=saves.append):
+                store.pending = {"lion"}
+                store._flush_feature_cache()   # первая запись — сразу
+                store._unsaved = True
+                store._flush_feature_cache()   # идёт докачка, 30 с не прошло — не пишем
+                self.assertEqual(len(saves), 1)
+                store.pending = set()
+                store._flush_feature_cache()   # очередь опустела — дописываем
+                self.assertEqual(len(saves), 2)
+
+
+def wait_idle(store, timeout=5):
+    import time
+    deadline = time.monotonic() + timeout
+    while store.pending and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+
+class CaptureThreadTest(unittest.TestCase):
+    def test_restart_right_after_stop_does_not_start_second_thread(self):
+        import threading
+        entered, release = threading.Event(), threading.Event()
+
+        def capture(region=None):
+            entered.set()
+            release.wait(5)
+            return None
+
+        store = mock.Mock()
+        store.features.return_value = {}
+        with tempfile.TemporaryDirectory() as d:
+            draft = sd.ScreenDraft(store=store, capture=capture, cache_dir=d, layout_path=os.path.join(d, "l.json"))
+            draft.start("1", "radiant")
+            self.assertTrue(entered.wait(5))
+            old = draft.thread
+            draft.stop()
+            draft.start("1", "radiant")  # старый поток ещё снимает — второй не заводим
+            self.assertIsNone(draft.thread)
+            release.set()
+            old.join(5)
+            draft.start("1", "radiant")
+            self.assertIsNotNone(draft.thread)
+            draft.stop()
+
 
 class BenchSmokeTest(unittest.TestCase):
     def test_short_bench_counts(self):
