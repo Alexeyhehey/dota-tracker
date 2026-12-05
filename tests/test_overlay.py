@@ -326,6 +326,9 @@ class FakeScreenDraft:
     def finish(self):
         self.finished += 1
 
+    def extend(self):
+        self.extended = getattr(self, "extended", 0) + 1
+
     def reset(self, match_id=None):
         self.resets.append(match_id)
 
@@ -357,6 +360,20 @@ class ScreenDraftPanelTest(unittest.TestCase):
         st2["map"].update(name="hero_demo_frostivus")
         m.handle(st2)
         self.assertEqual(self.screen.started, [])
+
+    def test_pregame_extends_capture_and_horn_finishes_it(self):
+        m = self.model()
+        for gs in (overlay.HERO_SELECTION, overlay.PRE_GAME):
+            st = state(0, game_state=gs, match="5")
+            st["player"]["team_name"] = "dire"
+            m.handle(st)
+        self.assertEqual(self.screen.extended, 1)
+        self.assertEqual(len(self.screen.started), 2)
+        self.assertEqual(self.screen.finished, 0)
+        st = state(0, game_state=overlay.IN_GAME, match="5")
+        st["player"]["team_name"] = "dire"
+        m.handle(st)
+        self.assertEqual(self.screen.finished, 1)
 
     def test_demo_map_detection(self):
         self.assertTrue(overlay.is_demo_map({"name": "hero_demo_frostivus"}))
@@ -397,17 +414,17 @@ class ScreenDraftPanelTest(unittest.TestCase):
         self.assertIsNone(m.frame()["draft"])
 
     def test_capture_only_in_draft_and_strategy_never_with_hero_in_control(self):
-        # Снимок экрана фризил Доту (замер 05.12): с PRE_GAME, когда герой уже под управлением, не снимаем
+        # Снимок экрана фризил Доту (замер 05.12): до горна — только ограниченный extend(), с горна не снимаем
         m = self.model()
         for gs, minute in ((overlay.HERO_SELECTION, 0), (overlay.STRATEGY_TIME, 0), (overlay.PRE_GAME, -1),
                            (overlay.IN_GAME, 0.5)):
             m.handle(state(minute, game_state=gs, match="20"))
-        self.assertEqual(len(self.screen.started), 2)
+        self.assertEqual(len(self.screen.started), 3)  # выбор, стратегия, до горна (extend ограничивает снимки)
         for minute in (1, 1.1, 5, 30):
             m.handle(state(minute, game_state=overlay.IN_GAME, match="20"))
         m.handle(state(30, game_state=overlay.PRE_GAME, match="20"))  # странный откат состояния — всё равно нет
         m.handle(state(40, game_state=overlay.POST_GAME, match="20"))
-        self.assertEqual(len(self.screen.started), 2)
+        self.assertEqual(len(self.screen.started), 3)
         self.assertEqual(self.screen.finished, 1)  # finish один раз, а не на каждый пакет
         m.handle(state(0, game_state=overlay.HERO_SELECTION, match="21"))  # новый матч — снова можно
         self.assertEqual(self.screen.started[-1][0], "21")

@@ -155,6 +155,54 @@ class CaptureScheduleTest(unittest.TestCase):
         s.start("2", "radiant")
         self.assertTrue(s.step())  # новый матч — снова снимаем
 
+    def partial(self, shown):
+        flat = sd.Image(256, 144, bytes((12, 14, 18)) * (256 * 144))
+        return synthetic_strip({"hero%02d" % i: self.refs["hero%02d" % i] if i in shown else flat for i in range(10)})
+
+    def test_picks_accumulate_between_captures(self):
+        # 05.12: на драфте часть слотов в одном снимке, часть в другом — раньше каждый снимок затирал прошлый
+        frames = [self.partial({5, 6, 7}), self.partial({8, 9}), self.partial(set())]
+        s = self.screen(None)
+        s.capture = lambda region=None: frames.pop(0) if frames else self.empty
+        s.start("1", "radiant")
+        s.step()
+        self.assertEqual(s.picks()["dire"], ["hero05", "hero06", "hero07"])
+        s.step()
+        self.assertEqual(s.picks()["dire"], list(self.refs)[5:])
+        s.step()  # пустой снимок (смена экрана) не стирает уже найденных
+        self.assertEqual(s.picks()["dire"], list(self.refs)[5:])
+
+    def test_pregame_extend_gives_few_captures_once(self):
+        s = self.screen(self.empty)
+        s.start("1", "radiant")
+        s.finish()  # драфт кончился, враги не найдены
+        self.assertTrue(s.extend())
+        s.start("1", "radiant")
+        steps = 0
+        while s.step():
+            steps += 1
+        self.assertEqual(len(self.calls), sd.PREGAME_CAPTURES)
+        self.assertFalse(s.extend())  # только один раз на матч
+        s.start("1", "radiant")
+        self.assertFalse(s.step())
+
+    def test_no_pregame_captures_once_confirmed(self):
+        s = self.screen(self.full)
+        s.start("1", "radiant")
+        while s.step():
+            pass
+        self.assertFalse(s.extend())
+        s.start("1", "radiant")
+        self.assertFalse(s.step())
+        self.assertEqual(len(self.calls), sd.CONFIRM)
+
+    def test_finish_saves_last_capture_for_debugging(self):
+        s = self.screen(self.full)
+        s.start("77", "radiant")
+        s.step()
+        s.finish()
+        self.assertTrue(os.path.exists(os.path.join(s.cache_dir, "topbar_77_last.bmp")))
+
     def test_hard_cap_per_match(self):
         s = self.screen(self.empty)
         s.start("1", "radiant")
