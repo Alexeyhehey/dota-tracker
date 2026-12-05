@@ -307,14 +307,15 @@ class OverlayModel:
             return
         clock_time = map_data.get("clock_time")
         pregame = game_state == PRE_GAME
-        before_horn = isinstance(clock_time, (int, float)) and clock_time < 0
-        if is_demo_map(map_data) or game_state in (IN_GAME, POST_GAME) or (pregame and not before_horn):
+        clock_known = isinstance(clock_time, (int, float)) and math.isfinite(clock_time)
+        before_horn = pregame and clock_known and clock_time < 0
+        if is_demo_map(map_data) or game_state in (IN_GAME, POST_GAME) or (pregame and clock_known and not before_horn):
             self._capture_closed = True
             self.screen_draft.finish()
-        elif game_state in (HERO_SELECTION, STRATEGY_TIME) or pregame:
+        elif game_state in (HERO_SELECTION, STRATEGY_TIME) or before_horn:
             now = self.clock()
             deadline = now + STALE_SEC
-            if pregame:
+            if before_horn:
                 horn = now - clock_time
                 self._horn_deadline = horn if self._horn_deadline is None else min(self._horn_deadline, horn)
                 deadline = min(deadline, self._horn_deadline)

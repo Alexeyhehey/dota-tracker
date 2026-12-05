@@ -427,6 +427,16 @@ class ScreenDraftPanelTest(unittest.TestCase):
         m.handle(state(0, game_state=overlay.HERO_SELECTION, match="21"))  # новый матч — снова можно
         self.assertEqual(self.screen.started[-1][0], "21")
 
+    def test_pregame_without_clock_waits_for_fresh_countdown(self):
+        m = self.model()
+        unknown = state(0, game_state=overlay.PRE_GAME, match="20")
+        unknown["map"].pop("clock_time")
+        m.handle(unknown)
+        self.assertFalse(self.screen.started)
+        self.assertEqual(self.screen.finished, 0)
+        m.handle(state(-1, game_state=overlay.PRE_GAME, match="20"))
+        self.assertEqual(len(self.screen.started), 1)
+
     def test_delayed_draft_packet_does_not_reopen_capture(self):
         model = self.model()
         current = state(1, game_state=overlay.IN_GAME, match="20")
