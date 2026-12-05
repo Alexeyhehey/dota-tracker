@@ -34,7 +34,7 @@ class WatchTest(unittest.TestCase):
         with open(watch.CONFIG, "w", encoding="utf-8") as f:
             json.dump(cfg, f)
 
-    def run_watch(self, recent, detail=None, changes=False, state=None):
+    def run_watch(self, recent, detail=None, changes=False, state=None, request_error=None, push_code=0):
         if state is not None:
             watch.save_state(state)
         self.commands = []
@@ -49,10 +49,12 @@ class WatchTest(unittest.TestCase):
         def fake_run(cmd, **kwargs):
             self.commands.append((cmd, kwargs))
             code = int(changes) if cmd[:3] == ["git", "diff", "--cached"] else 0
+            if cmd[:2] == ["git", "push"]:
+                code = push_code
             return subprocess.CompletedProcess(cmd, code, stdout="", stderr="")
 
         get = Mock(side_effect=fake_get)
-        post = Mock()
+        post = Mock(side_effect=request_error)
         run = Mock(side_effect=fake_run)
         with patch.object(watch.od, "get", get), patch.object(watch.od, "post", post), \
                 patch.object(watch.subprocess, "run", run):
@@ -84,6 +86,23 @@ class WatchTest(unittest.TestCase):
         post.assert_called_once_with("request/101")
         self.assertEqual({"last": 101, "pending": {"101": NOW}}, self.state())
 
+    def test_request_failure_is_durable_and_retried_after_cursor_moves(self):
+        self.run_watch([{"match_id": 101, "hero_id": 67}], state={"last": 100, "pending": {}},
+                       request_error=OSError("temporary"))
+        self.assertEqual(self.state(), {"last": 101, "pending": {"101": None}})
+        _, post, _ = self.run_watch([])
+        post.assert_called_once_with("request/101")
+        self.assertEqual(self.state()["pending"], {"101": NOW})
+
+    def test_failed_push_is_retried_without_new_commit(self):
+        self.run_watch([], detail={"version": 1}, changes=True, push_code=1,
+                       state={"last": 101, "pending": {"101": NOW}})
+        self.assertEqual(self.state()["pending"], {"101": NOW})
+        self.run_watch([], detail={"version": 1})
+        self.assertTrue(any(cmd[:2] == ["git", "push"] for cmd, _ in self.commands))
+        self.assertFalse(any(cmd[:2] == ["git", "commit"] for cmd, _ in self.commands))
+        self.assertEqual(self.state()["pending"], {})
+
     def test_other_hero_is_not_requested(self):
         _, post, run = self.run_watch(
             [{"match_id": 101, "hero_id": 8}], state={"last": 100, "pending": {}},
@@ -98,7 +117,7 @@ class WatchTest(unittest.TestCase):
             state={"last": 101, "pending": {"101": NOW - 60}},
         )
         self.assert_collect(101)
-        self.assertTrue(any(cmd == ["git", "commit", "-m", "watch: катка 101"] for cmd, _ in self.commands))
+        self.assertTrue(any(cmd == ["git", "commit", "--only", "-m", "watch: катка 101", "--", "docs/data"] for cmd, _ in self.commands))
         self.assertEqual({}, self.state()["pending"])
 
     def test_no_git_changes_means_no_commit(self):

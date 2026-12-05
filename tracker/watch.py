@@ -51,7 +51,7 @@ def save_state(state):
     os.replace(tmp, STATE)
 
 
-def discover(cfg, state, first_run, now):
+def discover(cfg, state, first_run):
     old_last = state["last"]
     last = old_last
     new = []
@@ -70,15 +70,25 @@ def discover(cfg, state, first_run, now):
                 continue
             if str(row["hero_id"]) not in cfg["heroes"]:
                 continue
-            try:
-                od.post("request/%d" % mid)
-            except Exception as e:  # noqa: BLE001
-                errors.append("request %d: %s" % (mid, e))
-                continue
-            state["pending"][str(mid)] = int(now)
+            state["pending"][str(mid)] = None
             new.append(mid)
     state["last"] = last
     return new, errors
+
+
+def request_pending(state, now):
+    errors = []
+    for key, ordered in state["pending"].items():
+        if ordered is not None:
+            continue
+        try:
+            od.post("request/%s" % key)
+        except Exception as e:  # noqa: BLE001
+            errors.append("request %s: %s" % (key, e))
+        else:
+            state["pending"][key] = int(now)
+            save_state(state)
+    return errors
 
 
 def find_ready(state, now):
@@ -90,7 +100,7 @@ def find_ready(state, now):
         except Exception as e:  # noqa: BLE001
             errors.append("matches %s: %s" % (key, e))
             continue
-        if detail.get("version") or now - ordered > POLL_TIMEOUT_MIN * 60:
+        if detail.get("version") or (ordered is not None and now - ordered > POLL_TIMEOUT_MIN * 60):
             ready.append(int(key))
     return sorted(ready), errors
 
@@ -109,16 +119,17 @@ def process_ready(ids):
     if diff.returncode not in (0, 1):
         checked(diff, "git diff")
     if diff.returncode == 1:
-        checked(git("commit", "-m", "watch: катка " + ids_arg), "git commit")
+        checked(git("commit", "--only", "-m", "watch: катка " + ids_arg, "--", "docs/data"), "git commit")
         actions.append("commit " + ids_arg)
-        push = git("push")
-        if push.returncode:
-            checked(git("pull", "--rebase", "--autostash"), "git pull после push")
-            push = git("push")
-        checked(push, "git push")
-        actions.append("push")
     else:
         actions.append("изменений нет")
+    # При прошлом неудачном push рабочие файлы уже могут совпадать с локальным коммитом.
+    push = git("push")
+    if push.returncode:
+        checked(git("pull", "--rebase", "--autostash"), "git pull после push")
+        push = git("push")
+    checked(push, "git push")
+    actions.append("push")
     return actions
 
 
@@ -146,11 +157,12 @@ def main():
         cfg = json.load(f)
     state, first_run = load_state()
     now = time.time()
-    new, errors = discover(cfg, state, first_run, now)
+    new, errors = discover(cfg, state, first_run)
     save_state(state)
+    errors.extend(request_pending(state, now))
     ready, ready_errors = find_ready(state, now)
     errors.extend(ready_errors)
-    actions = ["заказаны " + ",".join(map(str, new))] if new else []
+    actions = ["обнаружены " + ",".join(map(str, new))] if new else []
     if ready:
         try:
             actions.extend(process_ready(ready))
