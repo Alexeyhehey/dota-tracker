@@ -69,6 +69,7 @@ SLOTS_16x9 = LAYOUTS["pick"]
 REF_CROP = (0.1, 0.1, 0.8, 0.65)  # (x, y, ширина, высота) долями, как в crop()
 FEATURES_VERSION += ":%dx%d:%s" % (SAMPLE_W, SAMPLE_H, ",".join(map(str, REF_CROP)))
 EMPTY_DEVIATION = 6.0  # разброс яркости ниже этого — пустой/однотонный слот, не герой
+EMPTY_BRIGHTNESS = 18.0  # средняя яркость ниже этого — тёмный пустой слот (демо, тренировка), не портрет
 CALIBRATION_SHIFTS = tuple(-0.03 + i * 0.005 for i in range(13))
 CALIBRATION_SCALES = (0.8, 0.9, 1.0, 1.1, 1.25)
 
@@ -241,6 +242,8 @@ def _signature(image):
     lumas = [0.299 * rgb[i] + 0.587 * rgb[i + 1] + 0.114 * rgb[i + 2] for i in range(0, len(rgb), 3)]
     mean = sum(lumas) / len(lumas)
     deviation = math.sqrt(sum((v - mean) ** 2 for v in lumas) / len(lumas))
+    if mean < EMPTY_BRIGHTNESS:
+        return 0.0, (0.0,) * (SAMPLE_W * SAMPLE_H * 3)  # тёмный слот считаем пустым
     if deviation < 1e-6:
         return deviation, (0.0,) * (SAMPLE_W * SAMPLE_H * 3)
     return deviation, tuple((channel - mean) / deviation for channel in rgb)
@@ -332,9 +335,14 @@ def _scan(strip, references, layout, sides=("radiant", "dire")):
             continue
         key, distance, margin = _best_by_features(needle, prepared)
         if key is not None and distance <= MAX_DISTANCE and margin >= MARGIN:
-            picks["radiant" if index < 5 else "dire"].append(key)
-            count += 1
-            total += distance
+            picks["radiant" if index < 5 else "dire"].append((key, distance))
+    for side, found in picks.items():
+        # один герой в двух слотах одной стороны — это не пик, а ложное совпадение пустых слотов: выкидываем все копии
+        keys = [key for key, _distance in found]
+        kept = [(key, distance) for key, distance in found if keys.count(key) == 1]
+        picks[side] = [key for key, _distance in kept]
+        count += len(kept)
+        total += sum(distance for _key, distance in kept)
     result = {"radiant": picks["radiant"], "dire": picks["dire"], "confident": count > 0}
     return result, count, total
 
