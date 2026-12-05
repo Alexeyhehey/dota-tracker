@@ -11,7 +11,7 @@ function medal(rt) {
   if (!MEDALS[t - 1]) return String(rt);
   return t < 8 && s ? MEDALS[t - 1] + " " + ["I", "II", "III", "IV", "V"][s - 1] : MEDALS[t - 1];
 }
-const S = { idx: null, player: null, p: null, c: null, bench: null, ai: null, votes: null, draft: null };
+const S = { idx: null, player: null, p: null, c: null, bench: null, ai: null, votes: null, draft: null, aiIn: null };
 
 /* ---------- утилиты ---------- */
 function h(tag, cls, text) {
@@ -435,6 +435,117 @@ function aiArm(key, arm, exp) {
   if (ck.childNodes.length) box.append(ck);
   return box;
 }
+/* ---------- Разбор своим ключом (в браузере; ключ хранится только в этом браузере) ---------- */
+const LKEY = { key: "dt_ai_key", prov: "dt_ai_prov", res: "dt_ai_local:" };
+const PROV = {
+  gemini: { name: "Google Gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+    help: "https://aistudio.google.com/apikey" },
+  groq: { name: "Groq", url: "https://api.groq.com/openai/v1/chat/completions", help: "https://console.groq.com/keys" },
+};
+const NUM_RE = /\d+(?:[.,]\d+)?/g;
+function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
+function lsSet(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* приватный режим */ } }
+function numbersIn(v, acc) {
+  if (typeof v === "boolean" || v == null) return acc;
+  if (typeof v === "number") { acc.add(Math.round(v * 10) / 10); acc.add(Math.round(v)); }
+  else if (typeof v === "string") (v.match(NUM_RE) || []).forEach((n) => acc.add(Math.round(parseFloat(n.replace(",", ".")) * 10) / 10));
+  else if (Array.isArray(v)) v.forEach((x) => numbersIn(x, acc));
+  else if (typeof v === "object") Object.values(v).forEach((x) => numbersIn(x, acc));
+  return acc;
+}
+// Те же критичные проверки, что в tracker/ai.py: json, schema, rule_ids, numbers.
+function checkReply(raw, facts) {
+  const c = { json: 0, schema: 0, rule_ids: 0, numbers: 0 };
+  let out;
+  try { out = JSON.parse(raw); if (!out || typeof out !== "object" || Array.isArray(out)) throw 0; c.json = 1; } catch { return { c, out: null }; }
+  const goals = out.goals, allowed = new Set(facts.allowed_rule_ids || []);
+  let ok = typeof out.summaryRu === "string" && Array.isArray(goals) && typeof out.abstain === "boolean";
+  ok = ok && goals.every((g) => g && ["ruleId", "actionRu", "whyRu"].every((k) => typeof g[k] === "string" && g[k]));
+  ok = ok && (out.abstain ? goals.length === 0 : goals.length >= 1 && goals.length <= 2);
+  ok = ok && (out.abstain || allowed.size > 0) && (!allowed.size || !out.abstain);
+  c.schema = ok ? 1 : 0;
+  if (!ok) return { c, out };
+  const ids = goals.map((g) => g.ruleId);
+  c.rule_ids = ids.every((i) => allowed.has(i)) && new Set(ids).size === ids.length ? 1 : 0;
+  const known = numbersIn(facts, new Set([5, 10, 15, 20, 25, 30]));
+  const texts = [out.summaryRu, ...goals.flatMap((g) => [g.actionRu, g.whyRu])];
+  c.numbers = texts.every((t) => (t.match(NUM_RE) || []).every((n) => known.has(Math.round(parseFloat(n.replace(",", ".")) * 10) / 10))) ? 1 : 0;
+  return { c, out };
+}
+async function askModel(prov, key, model, system, user) {
+  const body = { model, temperature: 0.2, response_format: { type: "json_object" },
+    messages: [{ role: "system", content: system }, { role: "user", content: user }] };
+  if (model.includes("gpt-oss")) body.reasoning_effort = "low";
+  let r;
+  try {
+    r = await fetch(PROV[prov].url, { method: "POST", body: JSON.stringify(body),
+      headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" } });
+  } catch { throw new Error(PROV[prov].name + " не отвечает или не пускает запросы из браузера"); }
+  if (r.status === 401 || r.status === 403) throw new Error("ключ не подошёл (" + r.status + ")");
+  if (r.status === 429) throw new Error("лимит запросов, попробуйте через минуту");
+  if (!r.ok) throw new Error(PROV[prov].name + " " + r.status + ": " + (await r.text()).slice(0, 160));
+  const d = await r.json();
+  return { raw: d.choices?.[0]?.message?.content || "", model: d.model || model };
+}
+async function analyzeHere(id, prov, key, onStep) {
+  const inp = S.aiIn, facts = inp.matches[id];
+  const res = {};
+  for (const [name, arm] of Object.entries(inp.arms)) {
+    onStep("Вариант " + name + "…");
+    const f = arm.playbook ? facts : Object.fromEntries(Object.entries(facts).filter(([k]) => k !== "playbook"));
+    const model = prov === "groq" && arm.model.startsWith("groq:") ? arm.model.slice(5)
+      : (inp.fallback || "gemini:gemini-3.1-flash-lite").split(":").slice(1).join(":");
+    const t0 = Date.now();
+    const { raw, model: used } = await askModel(prov, key, model, inp.prompts[arm.prompt], JSON.stringify(f));
+    const { c, out } = checkReply(raw, f);
+    const ok = Object.values(c).every(Boolean);
+    res[name] = { ok, score: Math.round(Object.values(c).reduce((a, b) => a + b, 0) / 4 * 1000) / 1000, checks: c,
+      out: ok ? out : null, model: used, prompt: arm.prompt, ms: Date.now() - t0, local: true };
+  }
+  res._local = { at: Date.now(), prov };
+  lsSet(LKEY.res + id, JSON.stringify(res));
+  return res;
+}
+function localAi(id) { try { return JSON.parse(lsGet(LKEY.res + id) || "null"); } catch { return null; } }
+function keyForm(id, done) {
+  const box = h("div", "keyform");
+  const saved = lsGet(LKEY.key);
+  const sel = h("select");
+  Object.entries(PROV).forEach(([k, v]) => { const o = h("option", null, v.name); o.value = k; sel.append(o); });
+  sel.value = lsGet(LKEY.prov) || "gemini";
+  const inp = h("input");
+  inp.type = "password"; inp.autocomplete = "off"; inp.placeholder = saved ? "ключ сохранён в этом браузере" : "вставьте API-ключ";
+  const remember = h("input"); remember.type = "checkbox"; remember.checked = true;
+  const btn = h("button", null, "Разобрать");
+  const msg = h("p", "muted");
+  const help = h("p", "note");
+  const setHelp = () => { help.textContent = ""; help.append("Бесплатный ключ: ", link(PROV[sel.value].help, PROV[sel.value].name, null, true),
+    ". Ключ уходит только в выбранный сервис прямо из вашего браузера; на наш сайт и в репозиторий он не попадает."); };
+  setHelp();
+  sel.addEventListener("change", setHelp);
+  btn.addEventListener("click", async () => {
+    const key = inp.value.trim() || saved;
+    if (!key) { msg.textContent = "Вставьте ключ."; return; }
+    btn.disabled = true;
+    try {
+      const res = await analyzeHere(id, sel.value, key, (t) => { msg.textContent = t; });
+      lsSet(LKEY.prov, sel.value);
+      lsSet(LKEY.key, remember.checked ? key : null);
+      done(res);
+    } catch (e) { msg.textContent = "Не получилось: " + e.message; btn.disabled = false; }
+  });
+  const forget = saved ? h("button", "ghost", "Забыть ключ") : null;
+  if (forget) forget.addEventListener("click", () => { lsSet(LKEY.key, null); inp.placeholder = "вставьте API-ключ"; forget.remove(); });
+  add(box, h("p", null, "Разберите катку своим ключом прямо здесь:"),
+    add(h("div", "row"), sel, inp, btn, forget), add(h("label", "muted"), remember, " запомнить ключ в этом браузере"), msg, help);
+  return box;
+}
+function localArms(as, id, res) {
+  const g = h("div", "grid wide");
+  g.append(aiArm("A", res.A, null), aiArm("B", res.B, null));
+  as.append(h("p", "note", "Разбор сделан в вашем браузере вашим ключом и виден только здесь."), g);
+}
+
 function viewMatch(id) {
   const m = S.p.matches.find((x) => String(x.id) === id);
   if (!m) return add(h("div"), state("Матч не найден. Вернитесь к списку матчей."), add(h("p", "state"), link("#/matches", "К списку матчей")));
@@ -503,8 +614,16 @@ function viewMatch(id) {
   const ai = S.ai, rec = ai && ai.matches && ai.matches[id];
   const as = sec("Разбор ИИ");
   const quiet = rec && (rec._skip || ["A", "B"].every((k) => rec[k] && rec[k].ok && rec[k].out && rec[k].out.abstain));
-  if (!rec) as.append(h("p", "muted", "Разбора для этого матча пока нет."));
-  else if (quiet) {
+  const hasArm = rec && ["A", "B"].some((k) => rec[k] && rec[k].ok);
+  if (!rec || (!quiet && !hasArm)) {
+    const mine = localAi(id);
+    if (mine) localArms(as, id, mine);
+    else if (S.aiIn?.matches?.[id]) {
+      const none = h("p", "muted", "Разбора для этого матча пока нет.");
+      const form = keyForm(id, (res) => { none.remove(); form.remove(); localArms(as, id, res); });
+      as.append(none, form);
+    } else as.append(h("p", "muted", "Разбора для этого матча пока нет."));
+  } else if (quiet) {
     as.append(h("p", "words", m.parsed === false
       ? "Правила не нашли, что исправить. Реплей не разобран, поэтому крипы по минутам и тайминги предметов не проверены — только общий итог игры."
       : "Правила не нашли, что исправить: всё на уровне нормы профи или лучше. Модель не вызывалась, голосовать не за что."));
@@ -876,9 +995,10 @@ async function init() {
     const selected = new URLSearchParams(location.search).get("player");
     S.player = players.find((player) => String(player.account_id) === selected) || players[0];
     const optional = (path) => getJson(path, true).catch(() => null);
-    [S.p, S.c, S.bench, S.ai, S.votes, S.draft] = await Promise.all([
+    [S.p, S.c, S.bench, S.ai, S.votes, S.draft, S.aiIn] = await Promise.all([
       getJson("p" + S.player.account_id + ".json"), getJson("const.json"),
       optional("bench.json"), optional("ai.json"), optional("votes.json"), optional("draft.json"),
+      optional("ai_inputs.json"),
     ]);
     if (!Array.isArray(S.p?.matches) || !S.p.matches.every(record)
       || !record(S.p.heroes) || !record(S.p.overview?.mmr)) {
@@ -889,6 +1009,7 @@ async function init() {
     if (!record(S.ai?.matches)) S.ai = null;
     if (!record(S.votes?.votes)) S.votes = null;
     if (!record(S.draft?.heroes)) S.draft = null;
+    if (!record(S.aiIn?.matches) || !record(S.aiIn.arms) || !record(S.aiIn.prompts)) S.aiIn = null;
     S.p.matches.sort((a, b) => b.t - a.t);
     footer();
     window.addEventListener("hashchange", render);
