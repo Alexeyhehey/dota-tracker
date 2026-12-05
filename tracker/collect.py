@@ -500,7 +500,7 @@ def main():
         raise RuntimeError("не удалось получить запрошенные матчи: " + ", ".join(map(str, sorted(missing))))
     for hc in cfg["heroes"].values():
         used_i.update(hc["key_items"])
-    const = {"heroes": {str(h): [H[h]["name"], H[h]["img"]] for h in used_h if h in H},
+    const = {"hero_order": list(cfg["heroes"]), "heroes": {str(h): [H[h]["name"], H[h]["img"]] for h in used_h if h in H},
              "items": {k: [I[k].get("dname", k), (I[k].get("img") or "").split("?")[0]] for k in used_i if k in I},
              "costs": {k: I[k].get("cost") for hc in cfg["heroes"].values() for k in hc["key_items"]
                        if k in I and I[k].get("cost")},

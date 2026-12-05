@@ -82,7 +82,9 @@ def build():
             for hid, hero in cfg["heroes"].items()
         },
         "playbook": playbook,
+        "hero_order": my_ids,
     }
+    out["deltas"] = {hid: {eid: _delta(hid, eid, out) for eid in out["heroes"]} for hid in my_ids}
     save(OUTPUT, out)
     return out
 
@@ -92,6 +94,9 @@ def _stats(data, source, hero_id, enemy_id):
 
 
 def _delta(hero_id, enemy_id, data):
+    precomputed = data.get("deltas", {}).get(str(hero_id), {}).get(str(enemy_id))
+    if precomputed is not None:
+        return precomputed
     n_me, w_me = _stats(data, "me", hero_id, enemy_id)
     n_pro, w_pro = _stats(data, "pro", hero_id, enemy_id)
     return (w_me + 0.3 * w_pro + 5) / (n_me + 0.3 * n_pro + 10) - 0.5
@@ -116,14 +121,20 @@ def advise(enemy_ids, hero_id=None, data=None):
     enemies = _enemy_ids(enemy_ids, data)
     scored = []
     taken = set(enemies)  # герой, уже взятый врагом, мне недоступен
-    for hid in [h for h in data["core"] if h not in taken] or list(data["core"]):
+    for hid in data.get("hero_order", data["core"]):
+        if hid not in data["core"] or hid in taken:
+            continue
         score = sum(_delta(hid, eid, data) for eid in enemies)
         scored.append((hid, score))
     scored.sort(key=lambda row: row[1], reverse=True)
     ranking = [{"hero": hid, "score": round(score, 3)} for hid, score in scored]
-    selected = str(hero_id) if hero_id is not None else ranking[0]["hero"]
+    selected = str(hero_id) if hero_id is not None else (ranking[0]["hero"] if ranking else None)
+    if selected is None:
+        return {"ranking": [], "hero": None, "enemies": [], "items": [], "tips": []}
     if selected not in data["core"]:
-        raise ValueError("неизвестный мой герой: %s" % selected)
+        raise ValueError("герой не входит в пул: %s" % selected)
+    if selected in taken:
+        raise ValueError("свой герой уже указан среди врагов")
 
     enemy_rows = []
     for eid in enemies:
@@ -229,7 +240,7 @@ def draft_tips(enemy_names, hero_id=None, data=None):
     heroes = {hero[1]: hero[0] for hero in data["heroes"].values()}
     mine = str(hero_id) if hero_id is not None and str(hero_id) in data["core"] else None
     ids = [by_key[k] for k in keys if k in by_key]
-    advice = advise(ids, hero_id=mine or next(iter(data["core"])), data=data)
+    advice = advise(ids, hero_id=None if mine in map(str, ids) else mine, data=data)
     cat_of = {c["rule"]: cat for cat, c in COUNTERS.items()}
     active = {row["rule"]: row for row in advice["items"][1:]}
 
@@ -280,7 +291,9 @@ ALIASES = {"pa": "phantom_assassin", "am": "antimage", "cm": "crystal_maiden", "
 
 
 def resolve_hero(query, data):
-    query = str(query).casefold()
+    query = str(query).strip().casefold()
+    if not query:
+        return None
     query = ALIASES.get(query, query)
     exact = []
     prefixed = []
@@ -298,6 +311,9 @@ def resolve_hero(query, data):
 
 def print_advice(advice, data):
     selected = advice["hero"]
+    if selected is None:
+        print("Все герои из твоего пула уже заняты.")
+        return
     selected_name = data["heroes"][selected][0]
     score = next(row["score"] for row in advice["ranking"] if row["hero"] == selected)
     print("Враги: " + (", ".join(row["name"] for row in advice["enemies"]) or "не выбраны"))
@@ -317,6 +333,21 @@ def print_advice(advice, data):
     print("Советы: " + ("; ".join(advice["tips"]) or "дополнительных рекомендаций нет"))
 
 
+def advice_for_queries(enemies, hero, data):
+    if not 1 <= len(enemies) <= 5:
+        raise ValueError("укажи от одного до пяти вражеских героев")
+    enemy_ids = []
+    for name in enemies:
+        hid = resolve_hero(name, data)
+        if hid is None:
+            raise ValueError("неизвестный вражеский герой: " + name)
+        enemy_ids.append(hid)
+    hero_id = resolve_hero(hero, data) if hero else None
+    if hero and (hero_id is None or hero_id not in data["core"]):
+        raise ValueError("герой не входит в пул: " + hero)
+    return advise(enemy_ids, hero_id=hero_id, data=data)
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv == ["build"]:
@@ -327,18 +358,11 @@ def main(argv=None):
     parser.add_argument("enemies", nargs="+", help="имена или ключи вражеских героев")
     parser.add_argument("--hero", help="id, имя или ключ своего героя")
     args = parser.parse_args(argv)
-    with open(OUTPUT, encoding="utf-8") as f:
-        data = json.load(f)
-    enemy_ids = []
-    for name in args.enemies:
-        hid = resolve_hero(name, data)
-        if hid is None:
-            parser.error("неизвестный вражеский герой: " + name)
-        enemy_ids.append(hid)
-    hero_id = resolve_hero(args.hero, data) if args.hero else None
-    if args.hero and (hero_id is None or hero_id not in data["core"]):
-        parser.error("герой не входит в config.json: " + args.hero)
-    advice = advise(enemy_ids, hero_id=hero_id, data=data)
+    data = load_draft()
+    try:
+        advice = advice_for_queries(args.enemies, args.hero, data)
+    except ValueError as exc:
+        parser.error(str(exc))
     print_advice(advice, data)
 
 
