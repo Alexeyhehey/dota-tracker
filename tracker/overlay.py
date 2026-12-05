@@ -313,8 +313,8 @@ class OverlayModel:
         map_data = state.get("map") or {}
         game_state = map_data.get("game_state")
         # Снимок экрана (GetDC(NULL)+BitBlt) заставляет DWM синхронно отдать кадр из видеопамяти: замер 05.12 —
-        # фризы Доты 50–370 мс каждые ~2 с, пока шла съёмка. Поэтому снимаем только в выборе героев и стратегии,
-        # пока герой не под управлением; с PRE_GAME — finish(): до следующего матча съёмка не включится.
+        # фризы Доты 50–370 мс каждые ~2 с, пока шла съёмка. Поэтому снимаем в выборе героев и стратегии, а до горна
+        # (PRE_GAME) — не больше PREGAME_CAPTURES снимков и только если враги ещё не подтверждены; с горна — finish().
         if self._capture_closed == match_id:
             return
         if is_demo_map(map_data):
@@ -322,10 +322,17 @@ class OverlayModel:
             self._capture_closed = match_id
             getattr(self.screen_draft, "finish", self.screen_draft.stop)()
             return
+        team = (state.get("player") or {}).get("team_name")
         if game_state in (HERO_SELECTION, STRATEGY_TIME):
-            team = (state.get("player") or {}).get("team_name")
             self.screen_draft.start(match_id=match_id, own_team=team)
-        elif game_state in (PRE_GAME, IN_GAME, POST_GAME):
+        elif game_state == PRE_GAME:
+            # До горна (герой в фонтане): если на драфте враги не подтвердились, ещё до PREGAME_CAPTURES снимков
+            # чёткой игровой полосы. Пики, распознанные на драфте, копятся и не теряются (ScreenDraft._merge).
+            extend = getattr(self.screen_draft, "extend", None)
+            if extend is not None:
+                extend()
+                self.screen_draft.start(match_id=match_id, own_team=team)
+        elif game_state in (IN_GAME, POST_GAME):
             self._capture_closed = match_id
             getattr(self.screen_draft, "finish", self.screen_draft.stop)()
         else:

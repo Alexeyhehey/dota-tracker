@@ -41,6 +41,7 @@ MARGIN = 80.0          # минимальный отрыв верного гер
 CAPTURE_SEC = 2.0       # не чаще одного снимка в 2 с
 CAPTURE_MIN_GAP = 1.0   # даже если распознавание затянулось, между снимками не меньше секунды
 MAX_CAPTURES = 150      # жёсткий потолок снимков за матч (~5 минут драфта при 2 с)
+PREGAME_CAPTURES = 3    # до горна, если враги не подтверждены на драфте: 3 снимка, каждый — короткий фриз
 CONFIRM = 2             # столько снимков подряд с 5 врагами — и съёмка для матча закончена
 REGION_MARGIN = 0.01    # запас вокруг слотов при съёмке части полосы, доля ширины
 MAX_PORTRAIT_BYTES = 512 * 1024
@@ -320,7 +321,7 @@ def _best_by_features(needle, references):
     return best_key, best, second - best
 
 
-def _scan(strip, references, layout, sides=("radiant", "dire")):
+def _scan(strip, references, layout, sides=("radiant", "dire"), with_slots=False):
     prepared = _prepare(references)
     picks = {"radiant": [], "dire": []}
     count, total = 0, 0.0
@@ -335,25 +336,29 @@ def _scan(strip, references, layout, sides=("radiant", "dire")):
             continue
         key, distance, margin = _best_by_features(needle, prepared)
         if key is not None and distance <= MAX_DISTANCE and margin >= MARGIN:
-            picks["radiant" if index < 5 else "dire"].append((key, distance))
+            picks["radiant" if index < 5 else "dire"].append((index % 5, key, distance))
+    slots = {}
     for side, found in picks.items():
         # один герой в двух слотах одной стороны — это не пик, а ложное совпадение пустых слотов: выкидываем все копии
-        keys = [key for key, _distance in found]
-        kept = [(key, distance) for key, distance in found if keys.count(key) == 1]
-        picks[side] = [key for key, _distance in kept]
+        keys = [key for _pos, key, _distance in found]
+        kept = [item for item in found if keys.count(item[1]) == 1]
+        picks[side] = [key for _pos, key, _distance in kept]
+        slots[side] = {pos: key for pos, key, _distance in kept}
         count += len(kept)
-        total += sum(distance for _key, distance in kept)
+        total += sum(distance for _pos, _key, distance in kept)
     result = {"radiant": picks["radiant"], "dire": picks["dire"], "confident": count > 0}
+    if with_slots:
+        result["slots"] = slots  # номер слота 0–4 → герой: ScreenDraft копит пики между снимками
     return result, count, total
 
 
-def recognize(strip, references, layout=None, sides=("radiant", "dire")):
+def recognize(strip, references, layout=None, sides=("radiant", "dire"), with_slots=False):
     """Пробует обе раскладки (экран выбора и игра) с калибровочным сдвигом; побеждает больше уверенных слотов."""
     layout = layout or {"dx": 0.0, "scale": 1.0}
     prepared = _prepare(references)
     best = None
     for name in LAYOUTS:
-        result, count, total = _scan(strip, prepared, dict(layout, name=name), sides)
+        result, count, total = _scan(strip, prepared, dict(layout, name=name), sides, with_slots)
         if best is None or (-count, total) < best[0]:
             best = ((-count, total), result)
     return best[1]
@@ -797,6 +802,10 @@ class ScreenDraft:
         self.debug_match = None
         self.complete_count = 0
         self.captures = 0          # снимков в текущем матче
+        self.limit = MAX_CAPTURES  # предел снимков в матче; extend() добавляет немного на стадию до горна
+        self.extended = False
+        self.memory = {"radiant": {}, "dire": {}}  # слот → герой из прошлых снимков матча
+        self.last_image = None     # последний снимок матча: пишем в topbar_<id>_last.bmp при finish() для разбора
         self.total_captures = 0
         self.done = False
         self.running = False       # для threaded=False: «поток» был бы запущен
@@ -813,6 +822,10 @@ class ScreenDraft:
         self.debug_match = None
         self.complete_count = 0
         self.captures = 0
+        self.limit = MAX_CAPTURES
+        self.extended = False
+        self.memory = {"radiant": {}, "dire": {}}
+        self.last_image = None
         self.done = False
 
     def reset(self, match_id=None):
@@ -853,11 +866,29 @@ class ScreenDraft:
         if event:
             event.set()
 
+    def extend(self, extra=None):
+        """Стадия до горна: если враги ещё не подтверждены, разрешить ещё несколько снимков (один раз на матч).
+        Верхняя полоса в игре чёткая и полная, а каждый снимок — короткий фриз, поэтому их мало."""
+        extra = PREGAME_CAPTURES if extra is None else extra
+        with self.lock:
+            if self.extended or self.complete_count >= CONFIRM:
+                return False
+            self.extended = True
+            self.limit = self.captures + extra
+            self.done = False
+            return True
+
     def finish(self):
         """Окно драфта для этого матча закрылось: до смены матча больше не снимать."""
         with self.lock:
             self.done = True
+            image, match_id, self.last_image = self.last_image, self.match_id, None
         self.stop()
+        if image is not None:
+            try:
+                save_debug(image, "%s_last" % (match_id or "unknown"), self.cache_dir)
+            except OSError:
+                pass
 
     def picks(self):
         with self.lock:
@@ -890,14 +921,14 @@ class ScreenDraft:
         if not references:
             return _empty()
         enemy = {"radiant": "dire", "dire": "radiant"}.get(self.own_team)  # только вражеская сторона: в 2 раза дешевле
-        return recognize(image, references, self.layout, (enemy,) if enemy else ("radiant", "dire"))
+        return recognize(image, references, self.layout, (enemy,) if enemy else ("radiant", "dire"), with_slots=True)
 
     def step(self):
         """Один снимок и распознавание. False — съёмка для этого матча закончена (или запрещена)."""
         with self.lock:
             if self.done:
                 return False
-            if self.captures >= MAX_CAPTURES:
+            if self.captures >= self.limit:
                 self.done = True
                 return False
             self.captures += 1
@@ -911,6 +942,9 @@ class ScreenDraft:
         with self.lock:
             if self.match_id != match_id:  # матч сменился, пока снимали: результат не наш
                 return not self.done
+            if image is not None:
+                self.last_image = image
+            result = self._merge(result)
             if result != self.result:
                 self.result = result
                 self.version += 1
@@ -918,9 +952,26 @@ class ScreenDraft:
             sides = (enemy_side,) if enemy_side else ("radiant", "dire")
             full = result["confident"] and all(len(result[s]) == 5 for s in sides)
             self.complete_count = self.complete_count + 1 if full else 0
-            if self.complete_count >= CONFIRM or self.captures >= MAX_CAPTURES:
+            if self.complete_count >= CONFIRM or self.captures >= self.limit:
                 self.done = True
             return not self.done
+
+    def _merge(self, result):
+        """Копим пики по слотам между снимками: верный герой, распознанный раньше, не теряется, если в следующем
+        снимке слот не прочитался (переход экранов, анимация). Новый уверенный герой в слоте заменяет старого;
+        если герой переехал в другой слот, старая запись удаляется. Под self.lock."""
+        slots = result.pop("slots", None)
+        if slots is None:
+            return result
+        for side in ("radiant", "dire"):
+            memory = self.memory[side]
+            for pos, key in slots.get(side, {}).items():
+                for old_pos in [p for p, k in memory.items() if k == key and p != pos]:
+                    del memory[old_pos]
+                memory[pos] = key
+        merged = {side: [self.memory[side][p] for p in sorted(self.memory[side])] for side in ("radiant", "dire")}
+        return {"radiant": merged["radiant"], "dire": merged["dire"],
+                "confident": bool(merged["radiant"] or merged["dire"])}
 
     def _run(self, stop_event):
         prepare_capture_thread()
