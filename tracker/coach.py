@@ -265,7 +265,10 @@ class GSIHandler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", ""))
         except ValueError:
             length = -1
-        if self.client_address[0] != "127.0.0.1":
+        # Браузер шлёт Origin, а при подмене DNS — чужое имя в Host; Dota не делает ни того, ни другого.
+        host = (self.headers.get("Host") or "127.0.0.1").rsplit(":", 1)[0].lower()
+        if (self.client_address[0] != "127.0.0.1" or self.headers.get("Origin") is not None
+                or host not in ("127.0.0.1", "localhost")):
             code = 403
         elif not 0 <= length <= MAX_BODY:
             code = 413 if length > MAX_BODY else 400

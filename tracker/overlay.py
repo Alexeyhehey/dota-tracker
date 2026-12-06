@@ -58,6 +58,7 @@ SAMPLE_PATH = os.path.join(ROOT, ".cache", "gsi_draft_sample.json")
 SAMPLE_MAX = 64 * 1024
 STALE_SEC = 35        # heartbeat GSI — 30 секунд, ещё 5 секунд на задержку
 POST_GAME_SEC = 30    # после конца игры окно ещё висит столько секунд
+IDLE_AFTER_SEC = 900  # столько секунд без единого пакета GSI — Dota закрыта, матча нет
 
 RENDER_MS = 250       # цикл опроса модели; окно перерисовывается только при изменении кадра
 TOPMOST_CHECK_SEC = 5  # как часто проверять topmost (поднимаем, только если флаг пропал или Дота выше)
@@ -461,7 +462,9 @@ class OverlayModel:
 
     def idle(self):
         """Вызывается под lock. Потеря сигнала во время матча не означает, что матч закончился."""
-        return (self._game_state is None or (
+        in_menu = self.state is not None and not self.state.get("map")  # матч брошен или закончен: Dota в меню
+        closed = self.seen_at is not None and self.clock() - self.seen_at >= IDLE_AFTER_SEC
+        return (self._game_state is None or in_menu or closed or (
             self._game_state == POST_GAME and self.post_game_at is not None
             and self.clock() - self.post_game_at >= POST_GAME_SEC))
 

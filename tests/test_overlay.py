@@ -572,6 +572,21 @@ class SelfUpdateTest(unittest.TestCase):
         clock.t += overlay.POST_GAME_SEC
         self.assertTrue(model.idle())
 
+    def test_abandoned_match_allows_reload(self):
+        """Матч брошен без экрана итогов: в меню Dota шлёт пакеты без map, а закрытая Dota молчит."""
+        clock = Clock()
+        model = overlay.OverlayModel(clock=clock, sample_path=None, levels={})
+        model.handle(state(8))
+        self.assertFalse(model.idle())
+        model.handle({"provider": {"name": "Dota 2"}, "player": {}})  # главное меню
+        self.assertTrue(model.idle())
+        model.handle(state(1, match="2"))  # новая игра — снова занят
+        self.assertFalse(model.idle())
+        clock.t += overlay.IDLE_AFTER_SEC - 1
+        self.assertFalse(model.idle())
+        clock.t += 1
+        self.assertTrue(model.idle())
+
     def test_failed_exec_leaves_gsi_and_capture_running(self):
         window = overlay.OverlayWindow.__new__(overlay.OverlayWindow)
         screen = FakeScreenDraft()
