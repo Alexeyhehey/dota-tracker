@@ -3,6 +3,8 @@
 python tracker/ai.py [--limit N] [--match ID] [--force]
 Ключи берутся из окружения: GROQ_API_KEY, GEMINI_API_KEY. Нет ключей — тихо выходит.
 Результат: docs/data/ai.json (сайт показывает A и B рядом, Алекс голосует).
+Без ключей тоже полезен: пишет docs/data/ai_inputs.json — промпты и факты каток без разбора, чтобы сайт мог
+разобрать катку ключом пользователя прямо в браузере (ключ остаётся в браузере, в репозиторий не попадает).
 """
 import hashlib
 import json
@@ -228,10 +230,39 @@ def analyze_match(match, exp, facts, prompts, published, pending, *, force=False
     return (published if published.get("_pair") else result), result, attempted
 
 
+INPUTS_MAX = 15  # сколько последних каток без разбора отдавать сайту
+
+
+def write_inputs(cfg, exp, prompts, const, bench, ai):
+    """Факты последних каток без готового разбора — для разбора ключом пользователя на сайте."""
+    out = {}
+    for p in cfg["players"]:
+        pdata = load(os.path.join(DATA, "p%d.json" % p["account_id"]), {})
+        for m in sorted(pdata.get("matches", []), key=lambda x: x.get("t", 0), reverse=True):
+            hid = str(m["hero"])
+            if len(out) >= INPUTS_MAX:
+                break
+            if m.get("lite") or hid not in cfg["heroes"]:
+                continue
+            if not any(f["sev"] in ("bad", "warn") for f in m.get("flags") or []):
+                continue
+            rec = ai["matches"].get(str(m["id"])) or {}
+            if rec.get("_pair") or any((rec.get(k) or {}).get("ok") for k in exp["arms"]):
+                continue
+            try:
+                out[str(m["id"])] = facts_for(m, cfg["heroes"][hid], bench.get(hid), pdata["heroes"][hid]["series"],
+                                              const.get("heroes", {}), const.get("items", {}), with_playbook=True)
+            except (KeyError, TypeError, ValueError):
+                continue
+    data = {"exp": exp["id"], "fallback": exp.get("fallback"), "limits": LIMITS,
+            "arms": {k: {"prompt": v["prompt"], "model": v["model"], "playbook": bool(v.get("playbook"))}
+                     for k, v in exp["arms"].items()},
+            "prompts": prompts, "matches": out}
+    save(os.path.join(DATA, "ai_inputs.json"), data)
+    return len(out)
+
+
 def main():
-    if not any(os.environ.get(env) for _, env in PROVIDERS.values()):
-        print("ai: ключей моделей нет — пропускаю")
-        return
     args = sys.argv[1:]
     limit = int(args[args.index("--limit") + 1]) if "--limit" in args else 8
     only = int(args[args.index("--match") + 1]) if "--match" in args else None
@@ -244,6 +275,10 @@ def main():
     bench = load(os.path.join(DATA, "bench.json"), {}).get("heroes", {})
     path = os.path.join(DATA, "ai.json")
     ai = load(path, {"matches": {}})
+    if not any(os.environ.get(env) for _, env in PROVIDERS.values()):
+        print("ai: ключей моделей нет — разбор на сайте, каток для него: %d"
+              % write_inputs(cfg, exp, prompts, const, bench, ai))
+        return
     pending = ai.setdefault("pending", {})
     done = 0
     for p in cfg["players"]:
@@ -278,6 +313,7 @@ def main():
                 done += 1
                 save(path, finish(ai, exp))
     save(path, finish(ai, exp))
+    write_inputs(cfg, exp, prompts, const, bench, ai)
     print("ai: разобрано %d" % done)
 
 
