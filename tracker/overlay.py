@@ -6,8 +6,8 @@ Integration (Valve сама шлёт JSON на 127.0.0.1), файлов трек
 для мыши и не забирает фокус.
 Чтобы окно было видно поверх игры, Dota должна идти в режиме «Окно без рамки» (borderless).
 
-Окно рисуется на tkinter Canvas: скруглённая панель, крупная метрика крипов с полоской до контрольной минуты, строка
-ключевого предмета, смерти точками, акцентная плашка контрольной точки и совет. Модель отдаёт структурированный кадр
+Окно рисуется на tkinter Canvas: темп крипов, план предметов, предупреждения и советы по драфту.
+Модель отдаёт структурированный кадр
 (dict), окно только рисует и перерисовывает его лишь когда кадр изменился.
 
 Производительность (06.12, главное — не мешать FPS Доты). Окно поверх borderless-игры композитит DWM, поэтому
@@ -29,6 +29,7 @@ Integration (Valve сама шлёт JSON на 127.0.0.1), файлов трек
         python tracker/overlay.py --bench — процессорное время модели и решений о перерисовке на 40-минутном матче
 """
 import argparse
+import errno
 import json
 import math
 import os
@@ -42,7 +43,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from coach import (CHECKPOINTS, HERO_IDS, PORT, POST_GAME, PRE_GAME, ROOT, Coach, GSIServer,  # noqa: E402
                    goal_level, item_names, load_json, trim_log)
 from icons import Heroes, IconStore, load_const  # noqa: E402
-from rules import GOAL_LEVELS, pro_lh_at  # noqa: E402
+from rules import pro_lh_at  # noqa: E402
 
 IN_GAME = "DOTA_GAMERULES_STATE_GAME_IN_PROGRESS"
 HERO_SELECTION = "DOTA_GAMERULES_STATE_HERO_SELECTION"
@@ -54,9 +55,7 @@ DRAFT_LABELS = ("СБОРКА", "ПЛАН", "ДРАКИ")
 NO_DRAFT_TEXT = "пик врагов Дота не передаёт"
 SAMPLE_PATH = os.path.join(ROOT, ".cache", "gsi_draft_sample.json")
 SAMPLE_MAX = 64 * 1024
-STALE_SEC = 20        # нет данных GSI дольше — прячем окно
-TOAST_SEC = 12        # сколько держится сообщение о контрольной точке
-TIP_SEC = 45          # смена совета
+STALE_SEC = 35        # heartbeat GSI — 30 секунд, ещё 5 секунд на задержку
 POST_GAME_SEC = 30    # после конца игры окно ещё висит столько секунд
 
 RENDER_MS = 250       # цикл опроса модели; окно перерисовывается только при изменении кадра
@@ -139,17 +138,20 @@ def load_last_goal():
         ai = load_json(os.path.join(data, "ai.json"))["matches"]
     except (OSError, ValueError, KeyError, IndexError):
         return {}
-    goals = {}
+    goals, seen = {}, set()
     for m in sorted(matches, key=lambda m: -m.get("t", 0)):
         hid = m.get("hero")
-        if hid in goals or str(m.get("id")) not in ai:
+        if hid in seen:
             continue
-        arms = ai[str(m["id"])]
+        seen.add(hid)
+        arms = ai.get(str(m.get("id"))) or {}
         for arm in ("B", "A"):
             out = (arms.get(arm) or {}).get("out") or {}
             if (arms.get(arm) or {}).get("ok") and out.get("goals"):
-                goals[hid] = out["goals"][0].get("actionRu")
-                break
+                goal = out["goals"][0].get("actionRu")
+                if goal:
+                    goals[hid] = goal
+                    break
     return goals
 
 
@@ -162,53 +164,42 @@ def load_item_names():
 
 
 def _team_picks(team, heroes):
-    """Ключи героев из блока команды GSI: pick0_class / pick0_id, ... Формат не подтверждён, разбираем защитно."""
-    rows = {}
-    for k, v in (team or {}).items():
-        m = re.fullmatch(r"pick(\d+)_(id|class)", str(k))
-        if m:
-            rows.setdefault(int(m.group(1)), {})[m.group(2)] = v
-    out = []
-    for n in sorted(rows):
-        key = None
-        cls = rows[n].get("class")
+    """Ключи героев по слотам команды GSI: pick0_class / pick0_id, ..."""
+    if not isinstance(team, dict):
+        return {}
+    out = {}
+    for n in range(5):
+        cls = team.get("pick%d_class" % n)
         cls = cls.strip().casefold().removeprefix("npc_dota_hero_") if isinstance(cls, str) else ""
-        if cls and HERO_KEY_RE.fullmatch(cls):
-            key = cls
-        else:
-            key = heroes.key_for_id(rows[n].get("id")) if str(rows[n].get("id") or "0") != "0" else None
-        if key and key not in out:
-            out.append(key)
+        key = cls
+        if not HERO_KEY_RE.fullmatch(cls):
+            hid = team.get("pick%d_id" % n)
+            key = heroes.key_for_id(hid) if hid and hid != "0" else None
+        if key and key not in out.values():
+            out[n] = key
     return out
 
 
 def enemy_picks(state, heroes, own_key=None):
-    """Пики вражеской команды из state["draft"]: список ключей героев. Нет данных или своя команда неизвестна — []."""
+    """Сторона врага и её пики по слотам GSI. Свою сторону можно определить по герою."""
     draft = state.get("draft")
-    if not isinstance(draft, dict):
-        return []
-    teams = {k: v for k, v in draft.items() if k in ("team2", "team3") and isinstance(v, dict)}
-    own = {"radiant": "team2", "dire": "team3"}.get(str((state.get("player") or {}).get("team_name") or "").casefold())
-    if own is None and own_key:  # team_name не пришёл: свою команду находим по своему герою
-        own = next((t for t, v in teams.items() if own_key in _team_picks(v, heroes)), None)
-    if own is None:
-        return []
-    return _team_picks(teams.get("team3" if own == "team2" else "team2"), heroes)
-
-
-def screen_enemy_picks(state, screen_draft):
-    """Противоположная player.team_name сторона из снимка; неизвестная команда или ошибка захвата — []."""
-    if screen_draft is None or is_demo_map(state.get("map") or {}):
-        return []
+    draft = draft if isinstance(draft, dict) else {}
+    sides = {"radiant": "team2", "dire": "team3"}
     own = str((state.get("player") or {}).get("team_name") or "").casefold()
+    if own not in sides and own_key:
+        own = next((s for s, t in sides.items() if own_key in _team_picks(draft.get(t), heroes).values()), None)
     enemy = {"radiant": "dire", "dire": "radiant"}.get(own)
-    if enemy is None:
-        return []
+    return enemy, _team_picks(draft.get(sides.get(enemy)), heroes)
+
+
+def screen_enemy_picks(enemy, screen_draft):
+    """Слоты вражеской команды из снимка."""
+    if screen_draft is None or enemy is None:
+        return {}
     try:
-        picks = screen_draft.picks()
-        return list((picks or {}).get(enemy) or [])[:5]
-    except Exception:  # noqa: BLE001 — экранный fallback не должен ломать GSI-оверлей
-        return []
+        return screen_draft.picks()["slots"][enemy]
+    except Exception:  # noqa: BLE001 — сбой захвата не должен ломать оверлей
+        return {}
 
 
 class OverlayModel:
@@ -222,12 +213,12 @@ class OverlayModel:
         self.heroes = Heroes(load_const() if const is None else const)
         self.draft_data = draft_data
         self.screen_draft = screen_draft
-        self.sample_path = sample_path
-        self.sample_match = None
-        self.sample_has_draft = False
         self._tips_cache = (None, [])
         self.coach = Coach(say=lambda _text: None, log_path=None, config=config, bench=bench, levels=levels)
         self.config = self.coach.config
+        self.sample_path = sample_path if (self.config.get("overlay") or {}).get("capture_debug") is True else None
+        self.sample_match = None
+        self.sample_has_draft = False
         self.bench = self.coach.bench
         self.last_goals = load_last_goal() if last_goals is None else last_goals
         self.item_ru = load_item_names() if item_ru is None else item_ru
@@ -273,12 +264,22 @@ class OverlayModel:
             # matchid — без этого съёмка экрана, закрытая в прошлой игре, не включилась бы).
             # Поздний пакет выбора в активном матче не должен открывать захват заново.
             redraft = game_state == HERO_SELECTION and self._game_state is not None and self._game_state not in SHOW_STATES
-            if (match_id and match_id != self.match_id) or redraft:
-                self._new_match(match_id or self.match_id)
+            if redraft:
+                self._new_match(match_id)
+            elif match_id and match_id != self.match_id and (match_id != "0" or self.match_id is None):
+                if self.match_id in (None, "", "0") and self._game_state in DRAFT_STATES:
+                    self.match_id = match_id  # в том же драфте появился ID, сохраняем бюджет снимков
+                else:
+                    self._new_match(match_id)
             if game_state:
                 self._game_state = game_state
+            if (self.screen_draft is not None and not self._capture_closed
+                    and game_state in DRAFT_STATES and state.get("draft")):
+                hero = (state.get("hero") or {}).get("name", "").removeprefix("npc_dota_hero_")
+                if len(enemy_picks(state, self.heroes, hero)[1]) == 5:
+                    self._capture_closed = True
+                    self.screen_draft.finish()
             self._update_screen_draft(state, self.match_id)
-            self._save_draft_sample(state, match_id)
             self.coach.handle(state)
             self.state = state
             self.seen_at = self.clock()
@@ -286,7 +287,8 @@ class OverlayModel:
                 self.post_game_at = self.clock()
                 self._publish(map_data, match_id)
             self._track_core(state)
-            self._key = key  # только после успешной обработки: упавший пакет не заглушит такой же следующий
+            # После сбоя записи такой же пакет сможет повторить попытку.
+            self._key = key if self._save_draft_sample(state, match_id) else None
             if isinstance(stamp, (int, float)):
                 self._provider_time = stamp
 
@@ -352,11 +354,10 @@ class OverlayModel:
         """Первый пакет выбора героев / стратегии каждого матча — как есть в .cache/gsi_draft_sample.json (перезапись,
         не больше SAMPLE_MAX): так видно, шлёт ли Дота обычному игроку пики врагов. Если draft пришёл позже — пишем снова."""
         if not self.sample_path or (state.get("map") or {}).get("game_state") not in (HERO_SELECTION, STRATEGY_TIME):
-            return
+            return True
         has_draft = isinstance(state.get("draft"), dict)
         if self.sample_match == match_id and (self.sample_has_draft or not has_draft):
-            return
-        self.sample_match, self.sample_has_draft = match_id, has_draft
+            return True
         try:
             public_state = {k: v for k, v in state.items() if k != "auth"}
             text = json.dumps(public_state, ensure_ascii=False, indent=1)
@@ -370,7 +371,9 @@ class OverlayModel:
                 fh.write(text)
             os.replace(tmp, self.sample_path)
         except (OSError, TypeError, ValueError):
-            pass
+            return False
+        self.sample_match, self.sample_has_draft = match_id, has_draft
+        return True
 
     def _tips(self, enemies, hero_id):
         """Три совета по пику врагов (кэш: кадр строится десять раз в секунду). Нет данных драфта — []."""
@@ -431,7 +434,7 @@ class OverlayModel:
         with self.lock:
             now = self.clock()
             stale = self.state is None or now - self.seen_at > STALE_SEC
-            ended = self.post_game_at is not None and now - self.post_game_at > POST_GAME_SEC
+            ended = self.post_game_at is not None and now - self.post_game_at >= POST_GAME_SEC
             screen = getattr(self.screen_draft, "version", None) if self.screen_draft is not None else 0
             if screen is None:  # экранный источник без счётчика версий (тесты): кадр не кэшируем
                 self._nocache += 1
@@ -450,7 +453,7 @@ class OverlayModel:
         map_data = st.get("map") or {}
         game_state = map_data.get("game_state")
         if game_state == POST_GAME:
-            if now - (self.post_game_at or now) > POST_GAME_SEC:
+            if self.post_game_at is not None and now - self.post_game_at >= POST_GAME_SEC:
                 return hidden_frame()
         elif game_state not in SHOW_STATES:
             return hidden_frame()
@@ -469,32 +472,29 @@ class OverlayModel:
                        "hero_icon": "heroes/" + hero_raw if hero_raw in self.heroes.by_key else None,
                        "clock": CLOCK_TEXT.get(game_state) or (mmss(minute) if minute > 0 else "до горна")}
 
+        hero_bench = (self.bench.get("heroes") or {}).get(str(hero_id)) or {}
+        lh_bench = hero_bench.get("lh") or {}
         if game_state == POST_GAME:
-            res = self.coach.checkpoint_results
-            f["end"] = {"results": [
-                {"minute": m, "last_hits": res[m]["last_hits"], "target": res[m]["target"],
-                 "color": cs_color(res[m]["last_hits"] - res[m]["target"])}
-                for m in CHECKPOINTS if m in res]}
+            results = []
+            for m in CHECKPOINTS:
+                result = self.coach.checkpoint_results.get(m)
+                if result:
+                    lh, target = result["last_hits"], result["target"]
+                    results.append({"minute": m, "last_hits": lh, "target": target, "color": cs_color(lh - target)})
+                elif m <= minute and lh_bench:
+                    results.append({"minute": m, "last_hits": None, "target": None, "color": MUTED})
+            f["end"] = {"results": results}
             f["lines"] = frame_lines(f)
             return f
 
-        hero_bench = (self.bench.get("heroes") or {}).get(str(hero_id)) or {}
-        lh_bench = hero_bench.get("lh") or {}
         levels = self.coach.levels.get(hero_id) or {}
         if hero_id and lh_bench and minute > 0:
             level = goal_level(levels, minute)
             pace = round(pro_lh_at(lh_bench, minute, level))
             diff = lh - pace
-            cs = {"lh": lh, "pace": pace, "diff": diff, "color": cs_color(diff), "per_min": None, "next": None}
-            nxt = next((m for m in CHECKPOINTS if m > minute), None)
-            if nxt:
-                target = round(pro_lh_at(lh_bench, nxt, goal_level(levels, nxt)))
-                cs["next"] = {"minute": nxt, "target": target, "left": max(0, target - lh),
-                              "label": GOAL_LEVELS[goal_level(levels, nxt)],
-                              "progress": ratio(lh, target), "pace_mark": ratio(pace, target)}
-            f["cs"] = cs
+            f["cs"] = {"lh": lh, "pace": pace, "diff": diff, "color": cs_color(diff)}
         elif minute > 0:
-            f["cs"] = {"lh": lh, "pace": None, "diff": None, "color": TEXT, "per_min": lh / minute, "next": None}
+            f["cs"] = {"lh": lh, "pace": None, "diff": None, "color": TEXT, "per_min": lh / minute}
 
         if f["cs"] is not None:
             f["cs"]["gold"] = gold_split(player, minute)
@@ -536,11 +536,13 @@ class OverlayModel:
         enemies = []
         early_screen = game_state == IN_GAME and minute < 2 and self.screen_draft is not None
         if (game_state in DRAFT_STATES or early_screen) and not is_demo_map(map_data):
-            enemies = enemy_picks(st, self.heroes, hero_raw)
-            source = "gsi"
-            if not enemies:
-                enemies = screen_enemy_picks(st, self.screen_draft)
-                source = "screen"
+            side, slots = enemy_picks(st, self.heroes, hero_raw)
+            source = "gsi" if slots else "screen"
+            if len(slots) < 5:
+                for n, key in screen_enemy_picks(side, self.screen_draft).items():
+                    if n not in slots and key not in slots.values():
+                        slots[n] = key
+            enemies = [slots[n] for n in sorted(slots)]
             extras = self._extras(enemies, hero_id, game_state == HERO_SELECTION) if enemies else {}
             f["draft"] = {"known": bool(enemies), "source": source,
                           "pick": extras.get("pick"), "threat": extras.get("threat"),
@@ -579,8 +581,9 @@ def stage_frame(stages, minute, items, timings, item_ru):
     # не купленное на прошлых этапах идёт первым: Радиант не отменяется оттого, что наступила 18-я минута
     carry = [spec for prev in stages[:idx] for spec in prev.get("items") or [] if not _owned(spec, items)]
     for spec in carry + list(cur.get("items") or []):
-        key = spec.split("|")[0]
-        done = _owned(spec, items)
+        keys = spec.split("|")
+        key = next((k for k in keys if k in items), keys[0])
+        done = key in items
         chip = {"key": key, "name": item_ru.get(key) or key.replace("_", " ").title(), "icon": "items/" + key,
                 "done": done}
         chips.append(chip)
@@ -597,11 +600,6 @@ def stage_frame(stages, minute, items, timings, item_ru):
     return {"n": idx + 1, "of": len(stages), "span": span, "mode": mode,
             "mode_color": WARN if mode.startswith("агрес") else GOOD, "goal": cur.get("goal") or "",
             "items": chips, "next": nxt}
-
-
-def ratio(value, total):
-    """Доля 0..1 для полоски прогресса."""
-    return max(0.0, min(1.0, value / total)) if total else 0.0
 
 
 def cs_color(diff):
@@ -716,12 +714,18 @@ def render_plan(last, f, icons_same=True):
     return "full"
 
 
+def checkpoint_text(result):
+    if result["last_hits"] is None:
+        return "нет данных"
+    return signed(result["last_hits"] - result["target"])
+
+
 def frame_lines(f):
     """Плоский текстовый вид кадра [(текст, цвет)] — для консоли (--test) и проверок."""
     h = f["header"]
     lines = [("%s · %s" % (h["hero"], h["clock"]), MUTED)]
     if f["end"]:
-        done = " · ".join("%d мин %s" % (r["minute"], signed(r["last_hits"] - r["target"]))
+        done = " · ".join("%d мин %s" % (r["minute"], checkpoint_text(r))
                           for r in f["end"]["results"] if r["minute"] in (10, 20, 30))
         lines.append(("Игра окончена. Крипы против нужных: %s" % (done or "до 10-й минуты не дошли"), TEXT))
         return lines
@@ -934,7 +938,6 @@ class OverlayWindow:
         self.drawn_icons = -1   # версия набора иконок, с которой нарисован кадр
         self.alpha = max(0.3, min(1.0, float(alpha)))
         self.autoreload = autoreload
-        self.server = None  # HTTP-сервер GSI: перед перезапуском закрываем, чтобы освободить порт
         self.scale = font_size / 12
         self.width = round(PANEL_WIDTH * self.scale)
         # Windows: углы прозрачны через цвет-ключ. Иначе обычный прямоугольник (backdrop — только для превью).
@@ -1255,14 +1258,15 @@ class OverlayWindow:
         title_f, chip_f = self.font(13, semi=True), self.font(9, semi=True)
         self._text(pad, y, "Игра окончена", title_f, COLORS[TEXT])
         y += self.line_h(title_f) + round(8 * s)
-        if not end["results"]:
-            self._text(pad, y, "Контрольных точек не было", self.font(9), COLORS[MUTED])
+        results = [r for r in end["results"] if r["minute"] in (10, 20, 30)]
+        if not results:
+            self._text(pad, y, "Нет данных о контрольных точках", self.font(9), COLORS[MUTED])
             return y + self.line_h(self.font(9))
         self._text(pad, y, "КРИПЫ ПРОТИВ НУЖНЫХ", self.font(8, semi=True), DIM)
         y += self.line_h(self.font(8, semi=True)) + round(6 * s)
         x, ch, gap = pad, self.line_h(chip_f) + round(8 * s), round(6 * s)
-        for r in [r for r in end["results"] if r["minute"] in (10, 20, 30)]:
-            txt = "%d мин  %s" % (r["minute"], signed(r["last_hits"] - r["target"]))
+        for r in results:
+            txt = "%d мин  %s" % (r["minute"], checkpoint_text(r))
             cw = self.text_w(chip_f, txt) + round(16 * s)
             if x + cw > W - pad:
                 x, y = pad, y + ch + gap
@@ -1296,8 +1300,8 @@ class OverlayWindow:
         self.stats["patch"] += 1
         return True
 
-    def show(self, visible, animate=False):
-        """Показать или спрятать окно — сразу (animate оставлен для совместимости, анимации нет)."""
+    def show(self, visible):
+        """Сразу показать или спрятать окно."""
         if visible == self.want:
             return
         self.want = visible
@@ -1329,7 +1333,7 @@ class OverlayWindow:
     def hidden(self):
         return not self.want
 
-    def update(self, f, animate=False):
+    def update(self, f):
         """Один такт: по render_plan перерисовать, поменять тексты или ничего; затем показать или спрятать."""
         plan = render_plan(self.last, f, self.drawn_icons == self.icons.version)
         if plan == "full" or (plan == "patch" and not self._patch(f)):
@@ -1367,12 +1371,7 @@ class OverlayWindow:
                 self.restart()
 
     def restart(self):
-        """Код обновился, игры нет: закрываем HTTP-сервер (порт 3010 свободен) и запускаем процесс заново."""
-        if self.model.screen_draft is not None:
-            self.model.screen_draft.stop()
-        if self.server is not None:
-            self.server.shutdown()
-            self.server.server_close()
+        """Перезапускаем процесс. Сокет не наследуется, а при сбое execv ресурсы остаются открыты."""
         os.execv(sys.executable, restart_argv())
 
     def run(self):
@@ -1452,7 +1451,7 @@ def _bench_strip(sd, refs, keys, width=2560, height=100):
         r = random.Random(5)
         return sd.Image(width, height, bytes(r.randrange(256) for _ in range(width * height * 3)))
     pixels = bytearray(bytes((12, 14, 18)) * (width * height))
-    for index, (x, y, w, h) in enumerate(sd.layout_slots(None)):
+    for index, (x, y, w, h) in enumerate(sd.LAYOUTS["pick"]):
         if keys[index] is None:
             continue
         x0, y0, x1, y1 = round(x * width), round(y * height), round((x + w) * width), round((y + h) * height)
@@ -1500,8 +1499,7 @@ def bench(minutes=40, recognized=True, out=print):
 
     clock = Clock()
     with tempfile.TemporaryDirectory(prefix="overlay-bench-") as tmp:
-        screen = sd.ScreenDraft(store=Store(), capture=fake_capture, cache_dir=tmp,
-                                layout_path=os.path.join(tmp, "none.json"), clock=clock, threaded=False)
+        screen = sd.ScreenDraft(store=Store(), capture=fake_capture, cache_dir=tmp, clock=clock, threaded=False)
     model = OverlayModel(clock=clock, sample_path=None, screen_draft=screen)
     posts = [(t, json.dumps(st).encode()) for t, st in bench_states(minutes)]
     cpu = {"gsi": 0.0, "frame": 0.0, "plan": 0.0, "capture": 0.0}
@@ -1595,9 +1593,16 @@ def main():
             win.root.after(0, win.root.destroy)
         threading.Thread(target=feed, daemon=True).start()
     else:
-        server = GSIServer(("127.0.0.1", PORT), model, token=os.environ.get("DOTA_GSI_TOKEN"))
+        token = os.environ.get("DOTA_GSI_TOKEN")
+        try:
+            server = GSIServer(("127.0.0.1", PORT), model, token=token)
+        except OSError as exc:
+            if os.name != "nt" or getattr(exc, "winerror", None) != errno.WSAEADDRINUSE:
+                raise
+            # В Windows новый процесс может дойти до bind, пока старый ещё освобождает порт.
+            time.sleep(0.5)
+            server = GSIServer(("127.0.0.1", PORT), model, token=token)
         threading.Thread(target=server.serve_forever, name="gsi", daemon=True).start()
-        win.server = server
     win.run()
 
 

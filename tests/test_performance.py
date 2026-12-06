@@ -137,8 +137,7 @@ class CaptureScheduleTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.store = FakeStore(self.refs)
-        return sd.ScreenDraft(store=self.store, capture=capture, cache_dir=tmp.name,
-                              layout_path=os.path.join(tmp.name, "none.json"), threaded=False)
+        return sd.ScreenDraft(store=self.store, capture=capture, cache_dir=tmp.name, threaded=False)
 
     def test_stops_for_good_once_enemies_confirmed(self):
         s = self.screen(self.full)
@@ -183,6 +182,33 @@ class CaptureScheduleTest(unittest.TestCase):
             s.step()
             m.handle(state(-1, game_state=overlay.PRE_GAME, match=""))
         self.assertEqual(len(self.calls), sd.PREGAME_CAPTURES)
+
+    def test_assigning_match_id_keeps_draft_capture_budget(self):
+        s = self.screen(None)
+        s.clock = Clock()
+        m = model(s.clock, screen_draft=s)
+        m.handle(state(0, game_state=overlay.HERO_SELECTION, match=""))
+        for _ in range(sd.MAX_CAPTURES - 1):
+            self.assertTrue(s.step())
+        m.handle(state(0, game_state=overlay.STRATEGY_TIME, match="20"))
+        self.assertFalse(s.step())  # последний разрешённый снимок сделан, дальше нельзя
+        self.assertFalse(s.step())
+        self.assertEqual(len(self.calls), 150)
+        m.handle(state(0, game_state=overlay.HERO_SELECTION, match="21"))
+        self.assertTrue(s.step())
+
+    def test_capture_at_or_after_horn_is_blocked(self):
+        clock = Clock()
+        s = self.screen(None)
+        s.clock = clock
+        m = model(clock, screen_draft=s)
+        m.handle(state(-0.05, game_state=overlay.PRE_GAME))
+        clock.t += 3
+        self.assertFalse(s.step())
+        m.handle(state(0, game_state=overlay.PRE_GAME))
+        m.handle(state(-0.05, game_state=overlay.PRE_GAME))
+        self.assertFalse(s.step())
+        self.assertEqual(self.calls, [])
 
     def test_capture_expires_without_gsi_and_at_horn(self):
         clock = Clock()
@@ -300,6 +326,27 @@ class CaptureScheduleTest(unittest.TestCase):
         self.assertTrue(0 < x0 < 0.15 and 0.85 < x1 < 1 and 0.6 < y1 < 0.8)
         self.assertLess((x1 - x0) * y1, 0.65)  # меньше двух третей полосы
 
+    def test_capture_interval_and_gap_after_slow_recognition(self):
+        s = self.screen(None)
+        clock = s.clock = Clock()
+        times, durations = [], iter((0.125, 2.125, 0))
+        start = clock.t
+
+        def capture(region=None):
+            times.append(clock.t - start)
+            clock.t += next(durations)
+
+        def wait(delay):
+            clock.t += delay
+
+        s.capture = capture
+        s.start("1", "radiant")
+        event = mock.Mock()
+        event.is_set.side_effect = lambda: len(times) >= 3
+        event.wait.side_effect = wait
+        s._run(event)
+        self.assertEqual(times, [0, 2, 5.125])
+
     def test_threaded_loop_ends_by_itself_and_respects_interval(self):
         s = self.screen(self.full)
         times = []
@@ -325,7 +372,7 @@ class RegionCropTest(unittest.TestCase):
         rgb = b"".join(full.rgb[(y * full.width + ox) * 3:(y * full.width + ox + w) * 3] for y in range(h))
         part = sd.Image(w, h, rgb, ox=ox, fw=full.width, fh=full.height)
         for name in sd.LAYOUTS:
-            for slot in sd.layout_slots({"name": name}):
+            for slot in sd.LAYOUTS[name]:
                 self.assertEqual(sd.crop(part, slot), sd.crop(full, slot))
         self.assertEqual(sd.recognize(part, refs), sd.recognize(full, refs))
         padded = sd.full_strip(part)
@@ -423,7 +470,7 @@ class CaptureThreadTest(unittest.TestCase):
         store = mock.Mock()
         store.features.return_value = {}
         with tempfile.TemporaryDirectory() as d:
-            draft = sd.ScreenDraft(store=store, capture=capture, cache_dir=d, layout_path=os.path.join(d, "l.json"))
+            draft = sd.ScreenDraft(store=store, capture=capture, cache_dir=d)
             draft.start("1", "radiant")
             self.assertTrue(entered.wait(5))
             old = draft.thread

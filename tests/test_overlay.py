@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 import unittest.mock
+from pathlib import Path
 
 from tracker import collect, draft, overlay
 
@@ -48,7 +49,9 @@ class OverlayTest(unittest.TestCase):
         self.assertFalse(self.m.frame()["visible"])
         self.m.handle(state(5, 20))
         self.assertTrue(self.m.frame()["visible"])
-        self.clock.t += overlay.STALE_SEC + 1
+        self.clock.t += 31  # heartbeat приходит каждые 30 секунд
+        self.assertTrue(self.m.frame()["visible"])
+        self.clock.t += overlay.STALE_SEC
         self.assertFalse(self.m.frame()["visible"])
 
     def test_cs_pace_against_pro_median(self):
@@ -61,7 +64,6 @@ class OverlayTest(unittest.TestCase):
         self.m.handle(state(10, 40))
         self.assertFalse(any(t.startswith("»") for t in self.texts()))
         self.assertIsNone(self.m.frame()["toast"])
-        self.clock.t += overlay.TOAST_SEC + 1
         self.m.handle(state(11, 44))
         self.assertFalse(any(t.startswith("»") for t in self.texts()))
 
@@ -72,6 +74,27 @@ class OverlayTest(unittest.TestCase):
         self.assertIn(("Radiance опоздал на 1:48", overlay.BAD), self.m.frame()["lines"])
         self.m.handle(state(21, 95, items={"slot2": {"name": "item_radiance"}}))
         self.assertIn("Radiance ✓ 21:00", self.texts())
+
+    def test_juggernaut_farming_items_share_one_slot(self):
+        cfg = overlay.load_json(Path(overlay.ROOT, "config.json"))
+        stages = cfg["heroes"]["8"]["stages"]
+        timing = {"bfury": 14, "maelstrom": 12, "manta": 24}
+        for farm in ("bfury", "maelstrom", "mjollnir", "gleipnir"):
+            items = {"phase_boots", farm}
+            later = overlay.stage_frame(stages, 21, items, timing, {})
+            self.assertEqual((later["next"]["key"], later["next"]["status"]), ("manta", "у про к 24:00"))
+            self.assertIsNone(overlay.stage_frame(stages, 21, items | {"manta"}, timing, {})["next"])
+            early = overlay.stage_frame(stages, 13, items, timing, {})
+            self.assertEqual([(c["key"], c["done"]) for c in early["items"]], [("phase_boots", True), (farm, True)])
+
+    def test_load_goal_uses_only_latest_match_for_each_hero(self):
+        advice = {"B": {"ok": True, "out": {"goals": [{"actionRu": "Ставь варды"}]}}}
+        index = {"players": [{"account_id": 1}]}
+        matches = {"matches": [{"id": 1, "hero": 67, "t": 10}, {"id": 2, "hero": 67, "t": 20},
+                               {"id": 3, "hero": 8, "t": 15}]}
+        ai = {"matches": {"1": advice, "3": advice}}
+        with unittest.mock.patch.object(overlay, "load_json", side_effect=[index, matches, ai]):
+            self.assertEqual(overlay.load_last_goal(), {8: "Ставь варды"})
 
     def test_last_game_goal_only_before_first_minute_and_no_tips(self):
         self.m.handle(state(0, 3))
@@ -86,8 +109,9 @@ class OverlayTest(unittest.TestCase):
         self.m.handle(state(10, 50))
         self.m.handle(state(40, 200, game_state=overlay.POST_GAME))
         self.assertTrue(any(t.startswith("Игра окончена") for t in self.texts()))
-        self.clock.t += overlay.POST_GAME_SEC + 1
-        self.m.handle(state(40, 200, game_state=overlay.POST_GAME))
+        self.clock.t += overlay.POST_GAME_SEC - 1
+        self.assertTrue(self.m.frame()["visible"])
+        self.clock.t += 2
         self.assertFalse(self.m.frame()["visible"])
 
     def test_publishes_once_when_game_ends(self):
@@ -143,21 +167,13 @@ class StructuredFrameTest(unittest.TestCase):
         self.assertEqual(f["header"], {"hero": "Spectre", "hero_icon": "heroes/spectre", "clock": "10:00"})
         cs = f["cs"]
         self.assertEqual((cs["lh"], cs["pace"], cs["diff"], cs["color"]), (50, 48, 2, overlay.GOOD))
-        nxt = cs["next"]
-        self.assertEqual((nxt["minute"], nxt["target"], nxt["left"], nxt["label"]), (15, 88, 38, "медиана профи"))
-        self.assertAlmostEqual(nxt["progress"], 50 / 88)
-        self.assertAlmostEqual(nxt["pace_mark"], 48 / 88)
+        self.assertNotIn("next", cs)
         self.assertIsNone(f["end"])
 
     def test_cs_colors_by_gap(self):
         for lh, color in ((48, overlay.GOOD), (40, overlay.WARN), (30, overlay.BAD)):
             self.m.handle(state(10, lh))
             self.assertEqual(self.m.frame()["cs"]["color"], color)
-
-    def test_progress_is_clamped(self):
-        self.m.handle(state(14, 500))
-        self.assertEqual(self.m.frame()["cs"]["next"]["progress"], 1.0)
-        self.assertEqual(overlay.ratio(5, 0), 0.0)
 
     def test_pre_horn_header_and_no_cs(self):
         self.m.handle(state(0, 0, game_state=overlay.PRE_GAME))
@@ -192,14 +208,18 @@ class StructuredFrameTest(unittest.TestCase):
         self.m.handle(state(5, 20))
         self.assertIsNone(self.m.frame()["deaths"])
 
-    def test_end_frame_results(self):
+    def test_end_frame_keeps_missed_checkpoints_unknown(self):
         self.m.handle(state(10, 50))
-        self.m.handle(state(40, 200, game_state=overlay.POST_GAME))
+        self.m.handle(state(21, 150))
+        self.m.handle(state(30, 200))
+        self.m.handle(state(40, 210, game_state=overlay.POST_GAME))
         f = self.m.frame()
         self.assertIsNone(f["cs"])
         res = {r["minute"]: r for r in f["end"]["results"]}
         self.assertEqual(res[10], {"minute": 10, "last_hits": 50, "target": 48, "color": overlay.GOOD})
         self.assertEqual(res[30], {"minute": 30, "last_hits": 200, "target": 240, "color": overlay.BAD})
+        self.assertEqual(set(self.m.coach.checkpoint_results), {10, 30})
+        self.assertIn("20 мин нет данных", f["lines"][1][0])
 
     def test_lines_match_structure(self):
         self.m.handle(state(10, 50, deaths=1))
@@ -229,33 +249,35 @@ class DraftPanelTest(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         self.sample = os.path.join(self.dir.name, "cache", "gsi_draft_sample.json")
-        self.m = overlay.OverlayModel(config=CONFIG, bench=BENCH, levels={67: {"10": 0, "20": 0, "30": 0}},
+        config = dict(CONFIG, overlay={"capture_debug": True})
+        self.m = overlay.OverlayModel(config=config, bench=BENCH, levels={67: {"10": 0, "20": 0, "30": 0}},
                                       item_ru={"radiance": "Radiance"}, last_goals={67: "Не умирай"},
                                       clock=self.clock, const=CONST, draft_data=DRAFT_DATA, sample_path=self.sample)
         self.heroes = self.m.heroes
 
     def test_enemy_picks_by_class_and_by_id(self):
         st = draft_state(overlay.HERO_SELECTION, ["npc_dota_hero_sven", "lion", {"pick2_id": 32}])
-        self.assertEqual(overlay.enemy_picks(st, self.heroes), ["sven", "lion", "riki"])
+        self.assertEqual(overlay.enemy_picks(st, self.heroes), ("dire", {0: "sven", 1: "lion", 2: "riki"}))
 
     def test_enemy_picks_dire_side(self):
         st = draft_state(overlay.HERO_SELECTION, ["sven"], team="dire")
         # свои пики радиант-блок: мы dire, значит враг — team2 (здесь это блок с sven после обмена)
-        self.assertEqual(overlay.enemy_picks(st, self.heroes), ["sven"])
-        self.assertEqual(overlay.enemy_picks({**st, "player": {"team_name": "radiant"}}, self.heroes), ["spectre"])
+        self.assertEqual(overlay.enemy_picks(st, self.heroes), ("radiant", {0: "sven"}))
+        self.assertEqual(overlay.enemy_picks({**st, "player": {"team_name": "radiant"}}, self.heroes),
+                         ("dire", {0: "spectre"}))
 
     def test_enemy_picks_own_team_from_hero_when_team_name_missing(self):
         st = draft_state(overlay.HERO_SELECTION, ["sven"])
         del st["player"]["team_name"]
-        self.assertEqual(overlay.enemy_picks(st, self.heroes, own_key="spectre"), ["sven"])
-        self.assertEqual(overlay.enemy_picks(st, self.heroes), [])  # без команды и героя — не гадаем
+        self.assertEqual(overlay.enemy_picks(st, self.heroes, own_key="spectre"), ("dire", {0: "sven"}))
+        self.assertEqual(overlay.enemy_picks(st, self.heroes), (None, {}))
 
     def test_enemy_picks_defensive(self):
         for bad in (None, [], "x", {"team2": 5, "team3": None}, {"team3": {"pick0_class": 7, "pick1_id": "abc",
                                                                           "pick2_class": "", "pick2_id": 0,
                                                                           "pick3_class": "../x y"}}):
             st = {"player": {"team_name": "radiant"}, "draft": bad}
-            self.assertEqual(overlay.enemy_picks(st, self.heroes), [])
+            self.assertEqual(overlay.enemy_picks(st, self.heroes), ("dire", {}))
 
     def test_frame_with_enemies_has_icons_and_three_tips(self):
         self.m.handle(draft_state(overlay.STRATEGY_TIME, ["sven", "lion", "riki"]))
@@ -326,6 +348,18 @@ class DraftPanelTest(unittest.TestCase):
         self.m.handle(draft_state(overlay.HERO_SELECTION, ["lion"], match="2"))  # новый матч
         self.assertTrue(os.path.exists(self.sample))
 
+    def test_sample_requires_debug_and_retries_failed_write(self):
+        st = draft_state(overlay.HERO_SELECTION, ["sven"])
+        disabled = overlay.OverlayModel(config=CONFIG, bench=BENCH, levels={}, sample_path=self.sample)
+        disabled.handle(st)
+        self.assertFalse(os.path.exists(self.sample))
+        with unittest.mock.patch.object(overlay.os, "replace", side_effect=OSError("файл занят")):
+            self.m.handle(st)
+        self.assertFalse(os.path.exists(self.sample))
+        self.m.handle(st)
+        with open(self.sample, encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh)["draft"], st["draft"])
+
     def test_sample_not_written_in_game_and_size_capped(self):
         self.m.handle(state(5, 20, match="3"))
         self.assertFalse(os.path.exists(self.sample))
@@ -339,7 +373,7 @@ class DraftPanelTest(unittest.TestCase):
 
 class FakeScreenDraft:
     def __init__(self, radiant=None, dire=None):
-        self.data = {"radiant": radiant or [], "dire": dire or [], "confident": bool(radiant or dire)}
+        self.data = {"slots": {"radiant": dict(enumerate(radiant or [])), "dire": dict(enumerate(dire or []))}}
         self.started = []
         self.stopped = 0
         self.finished = 0
@@ -407,13 +441,19 @@ class ScreenDraftPanelTest(unittest.TestCase):
         self.assertFalse(overlay.is_demo_map({"name": "start", "customgamename": ""}))
         self.assertFalse(overlay.is_demo_map({}))
 
-    def test_gsi_draft_has_priority_over_screen(self):
-        self.screen.data["dire"] = ["axe"]
+    def test_gsi_fills_its_slots_and_full_draft_stops_capture(self):
+        self.screen.data["slots"]["dire"] = {0: "riki", 2: "axe", 4: "sven"}
         m = self.model()
-        m.handle(draft_state(overlay.HERO_SELECTION, ["sven", "lion"]))
+        m.handle(draft_state(overlay.HERO_SELECTION, [{"pick2_class": "lion"}]))
         d = m.frame()["draft"]
         self.assertEqual(d["source"], "gsi")
-        self.assertEqual([e["icon"] for e in d["enemies"]], ["heroes/sven", "heroes/lion"])
+        self.assertEqual([e["icon"] for e in d["enemies"]], ["heroes/riki", "heroes/lion", "heroes/sven"])
+        self.assertEqual(len(self.screen.started), 1)
+        full = draft_state(overlay.STRATEGY_TIME, ["sven", "lion", "riki", "axe", "juggernaut"])
+        m.handle(full)
+        m.handle(full)
+        self.assertEqual(len(m.frame()["draft"]["enemies"]), 5)
+        self.assertEqual((len(self.screen.started), self.screen.finished), (1, 1))
 
     def test_three_screen_enemies_already_produce_three_tips(self):
         m = self.model()
@@ -517,8 +557,18 @@ class SelfUpdateTest(unittest.TestCase):
         clock.t += overlay.POST_GAME_SEC
         self.assertTrue(model.idle())
 
+    def test_failed_exec_leaves_gsi_and_capture_running(self):
+        window = overlay.OverlayWindow.__new__(overlay.OverlayWindow)
+        screen = FakeScreenDraft()
+        window.model = overlay.OverlayModel(config=CONFIG, bench=BENCH, levels={}, screen_draft=screen)
+        window.server = unittest.mock.Mock()
+        with unittest.mock.patch.object(overlay.os, "execv", side_effect=OSError("сбой запуска")):
+            with self.assertRaises(OSError):
+                window.restart()
+        self.assertEqual(screen.stopped, 0)
+        self.assertEqual(window.server.mock_calls, [])
+
     def test_data_snapshot_rejects_corruption_and_mid_read_updates(self):
-        from pathlib import Path
         root = Path(__file__).resolve().parents[1]
         baseline = overlay.watched_data(root)
         self.assertTrue(overlay.data_ready(baseline))

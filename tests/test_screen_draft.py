@@ -3,6 +3,7 @@ import struct
 import tempfile
 import unittest
 import zlib
+from unittest import mock
 
 from tracker import screen_draft as sd
 
@@ -55,10 +56,10 @@ def references():
     return {"hero%02d" % i: portrait(i) for i in range(10)}
 
 
-def synthetic_strip(refs, layout=None):
+def synthetic_strip(refs, layout="pick"):
     strip = sd.Image(2048, 81, bytes((12, 14, 18)) * (2048 * 81))
     pixels = bytearray(strip.rgb)
-    for index, slot in enumerate(sd.layout_slots(layout)):
+    for index, slot in enumerate(sd.LAYOUTS[layout]):
         x, y, w, h = slot
         x0, y0 = round(x * strip.width), round(y * strip.height)
         x1, y1 = round((x + w) * strip.width), round((y + h) * strip.height)
@@ -80,6 +81,15 @@ class PngTest(unittest.TestCase):
                 image = sd.decode_png(make_png(4, 2, rows, mode))
                 self.assertEqual((image.width, image.height), (4, 2))
                 self.assertEqual(image.rgb, b"".join(rows))
+
+    def test_oversize_and_overlong_portrait_rejected(self):
+        with self.assertRaisesRegex(ValueError, "размер PNG"):
+            sd.decode_png(make_png(1025, 1, [bytes(1025 * 3)], 0))
+        # Лишний байт распознаётся даже без конца потока zlib.
+        header = png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+        data = png_chunk(b"IDAT", zlib.compress(bytes(5))[:-4])
+        with self.assertRaisesRegex(ValueError, "длина PNG"):
+            sd.decode_png(sd.PNG_MAGIC + header + data + png_chunk(b"IEND", b""))
 
 
 class RecognitionTest(unittest.TestCase):
@@ -119,15 +129,12 @@ class RecognitionTest(unittest.TestCase):
         result = sd.recognize(synthetic_strip(grey), self.refs)
         self.assertEqual(result, {"radiant": [], "dire": [], "confident": False})
 
-    def test_calibrate_finds_two_percent_shift_and_saves_layout(self):
-        shifted = {"dx": 0.02, "scale": 1.0}
-        strip = synthetic_strip(self.refs, shifted)
-        with tempfile.TemporaryDirectory() as directory:
-            path = os.path.join(directory, "cache", "layout.json")
-            layout = sd.calibrate(strip, self.refs, path)
-            self.assertAlmostEqual(layout["dx"], 0.02)
-            self.assertEqual(sd.load_layout(path), layout)
-            result = sd.recognize(strip, self.refs, layout)
+    def test_standard_layouts_work_without_reading_calibration(self):
+        with mock.patch("builtins.open", wraps=open) as opened:
+            sd.ScreenDraft(store=object(), threaded=False)
+        opened.assert_not_called()
+        for layout in sd.LAYOUTS:
+            result = sd.recognize(synthetic_strip(self.refs, layout), self.refs)
             self.assertEqual(result["radiant"] + result["dire"], list(self.refs))
 
 
