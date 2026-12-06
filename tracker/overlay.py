@@ -44,6 +44,7 @@ from coach import (CHECKPOINTS, HERO_IDS, PORT, POST_GAME, PRE_GAME, ROOT, Coach
                    goal_level, item_names, load_json, trim_log)
 from icons import Heroes, IconStore, load_const  # noqa: E402
 from rules import pro_lh_at  # noqa: E402
+import winprob  # noqa: E402
 
 IN_GAME = "DOTA_GAMERULES_STATE_GAME_IN_PROGRESS"
 HERO_SELECTION = "DOTA_GAMERULES_STATE_HERO_SELECTION"
@@ -63,7 +64,7 @@ TOPMOST_CHECK_SEC = 5  # как часто проверять topmost (подн�
 RELOAD_CHECK_SEC = 60  # как часто смотреть, не обновился ли код оверлея
 LOG_PATH = os.path.join(ROOT, ".cache", "overlay.log")
 LOG_EVERY_SEC = 60    # одна и та же ошибка цикла пишется в лог не чаще раза в минуту
-WATCHED_FILES = ("overlay.py", "coach.py", "rules.py", "draft.py", "icons.py", "screen_draft.py")
+WATCHED_FILES = ("overlay.py", "coach.py", "rules.py", "draft.py", "icons.py", "screen_draft.py", "winprob.py")
 
 GOOD, BAD, WARN, TEXT, MUTED = "good", "bad", "warn", "text", "muted"
 COLORS = {GOOD: "#6fdc8c", BAD: "#ff6b6b", WARN: "#ffca5c", TEXT: "#eef1f5", MUTED: "#b4bcc8"}
@@ -117,6 +118,7 @@ def relevant_key(state):
     его сюда, иначе оно не будет обновляться."""
     m, h, p = state.get("map") or {}, state.get("hero") or {}, state.get("player") or {}
     return (m.get("matchid"), m.get("game_state"), m.get("clock_time"), is_demo_map(m),
+            m.get("radiant_score"), m.get("dire_score"),
             h.get("name"), h.get("alive"), h.get("buyback_cost"),
             p.get("last_hits"), p.get("deaths"), p.get("gold"), p.get("team_name"),
             p.get("gold_from_hero_kills"), p.get("gold_from_creep_kills"),
@@ -206,8 +208,13 @@ class OverlayModel:
     """Чистая логика оверлея: принимает состояние GSI, отдаёт кадр — список строк (текст, цвет). Без окна, тестируется."""
 
     def __init__(self, config=None, bench=None, levels=None, item_ru=None, last_goals=None, clock=time.monotonic,
-                 const=None, draft_data=None, sample_path=SAMPLE_PATH, screen_draft=None, publisher=None):
+                 const=None, draft_data=None, sample_path=SAMPLE_PATH, screen_draft=None, publisher=None,
+                 winprob_model=None):
         self.clock = clock
+        self.winprob = winprob_model  # коэффициенты шанса победы; None — строки шанса нет
+        self.fights = winprob.Fights()
+        self._enemy_ids = []          # id распознанных врагов: нужны шансу и после драфта
+        self._chance_was = None       # шанс по прошлому пакету — точка отсчёта для драки
         self.publisher = publisher    # publish_after_game в настоящем запуске; в тестах и демо — None
         self._published = set()       # матчи, для которых публикация уже запущена
         self.heroes = Heroes(load_const() if const is None else const)
@@ -287,6 +294,7 @@ class OverlayModel:
                 self.post_game_at = self.clock()
                 self._publish(map_data, match_id)
             self._track_core(state)
+            self._track_chance(state)
             # После сбоя записи такой же пакет сможет повторить попытку.
             self._key = key if self._save_draft_sample(state, match_id) else None
             if isinstance(stamp, (int, float)):
@@ -311,8 +319,38 @@ class OverlayModel:
         self.sample_has_draft = False
         self._capture_closed = False
         self._horn_deadline = None
+        self.fights = winprob.Fights()
+        self._enemy_ids = []
+        self._chance_was = None
         if self.screen_draft is not None:
             self.screen_draft.reset(match_id)
+
+    def _chance(self, state):
+        """Шанс победы по пакету: (вероятность, секунда игры, свой счёт, чужой счёт) или None, если считать не из чего."""
+        m, p = state.get("map") or {}, state.get("player") or {}
+        side = str(p.get("team_name") or "").casefold()
+        if self.winprob is None or side not in ("radiant", "dire") or is_demo_map(m):
+            return None
+        hero_raw = (state.get("hero") or {}).get("name", "").removeprefix("npc_dota_hero_")
+        hero_id = HERO_IDS.get(hero_raw) or self.heroes.id_for_key(hero_raw)
+        if not hero_id and not self._enemy_ids:
+            return None
+        clock = float(m.get("clock_time") or 0)
+        own = int(m.get(side + "_score") or 0)
+        enemy = int(m.get(("dire" if side == "radiant" else "radiant") + "_score") or 0)
+        minute = clock / 60 if m.get("game_state") == IN_GAME else None  # до горна — только драфт
+        value = winprob.chance(self.winprob, side == "radiant", [hero_id] if hero_id else [], self._enemy_ids,
+                               minute, own - enemy)
+        return value, clock, own, enemy
+
+    def _track_chance(self, state):
+        """Раз на пакет: счёт изменился — проверить, не драка ли это, и запомнить сдвиг шанса."""
+        cur = self._chance(state)
+        if cur is None:
+            return
+        if (state.get("map") or {}).get("game_state") == IN_GAME:
+            self.fights.feed(cur[1], cur[2], cur[3], cur[0] if self._chance_was is None else self._chance_was, cur[0])
+        self._chance_was = cur[0]
 
     def _track_core(self, state):
         """Минута сборки ключевого предмета (раньше считалось в frame(), теперь — один раз на пакет)."""
@@ -549,6 +587,15 @@ class OverlayModel:
                           "enemies": [{"name": self.heroes.name_for_key(k) or k.replace("_", " ").title(),
                                        "icon": "heroes/" + k if k in self.heroes.by_key else None}
                                       for k in enemies]}
+        if enemies:
+            self._enemy_ids = [i for i in (self.heroes.id_for_key(k) for k in enemies) if i]
+        cur = self._chance(st)
+        if cur:
+            in_game = game_state == IN_GAME
+            fight = self.fights.recent(cur[1]) if in_game else None
+            f["chance"] = {"pct": round(cur[0] * 100), "basis": "счёт %d:%d" % cur[2:] if in_game else "по драфту",
+                           "fight": fight and {"delta": round(fight["delta"] * 100), "won": fight["won"],
+                                               "lost": fight["lost"]}}
         goal = self.last_goals.get(hero_id)
         if goal and minute < 1 and not enemies:
             f["note"] = {"kind": "goal", "label": "Цель на игру", "text": goal}
@@ -558,7 +605,7 @@ class OverlayModel:
 
 def hidden_frame():
     return {"visible": False, "header": None, "end": None, "cs": None, "item": None, "stage": None, "deaths": None,
-            "toast": None, "note": None, "draft": None, "lines": []}
+            "toast": None, "note": None, "draft": None, "chance": None, "lines": []}
 
 
 def _owned(spec, items):
@@ -696,7 +743,7 @@ def layout_key(f):
     return (f["visible"], h.get("hero"), h.get("hero_icon"), f["end"],
             None if cs is None else cs["pace"] is None,
             None if it is None else (it["name"], it.get("icon")),
-            f["deaths"], f["toast"] is None, f["note"], f["draft"], stage_layout(f.get("stage")))
+            f["deaths"], f["toast"] is None, f["note"], f["draft"], stage_layout(f.get("stage")), f.get("chance"))
 
 
 def render_plan(last, f, icons_same=True):
@@ -711,6 +758,17 @@ def render_plan(last, f, icons_same=True):
     if layout_key(f) == layout_key(last):
         return "patch"
     return "full"
+
+
+def chance_text(ch):
+    """Строка шанса победы: «57 % · счёт 12:9», после драки — ещё «драка 3:1 +8»."""
+    fight = ch["fight"]
+    return "%d %% · %s" % (ch["pct"], ch["basis"]) + (
+        " · драка %d:%d %s" % (fight["won"], fight["lost"], signed(fight["delta"])) if fight else "")
+
+
+def chance_color(ch):
+    return GOOD if ch["pct"] >= 55 else BAD if ch["pct"] <= 45 else TEXT
 
 
 def checkpoint_text(result):
@@ -748,6 +806,8 @@ def frame_lines(f):
     d = f["deaths"]
     if d:
         lines.append(("Смертей %d — лимит %d" % (d["count"], d["limit"]), d["color"]))
+    if f.get("chance"):
+        lines.append(("Шанс победы " + chance_text(f["chance"]), chance_color(f["chance"])))
     if f["toast"]:
         lines.append(("» " + f["toast"], WARN))
     n = f["note"]
@@ -1042,7 +1102,7 @@ class OverlayWindow:
             y = self._draw_end(f["end"], y + gap, pad)
         else:
             for part, draw in (("cs", self._draw_cs), ("item", self._draw_item), ("stage", self._draw_stage),
-                               ("deaths", self._draw_deaths),
+                               ("deaths", self._draw_deaths), ("chance", self._draw_chance),
                                ("toast", self._draw_toast), ("note", self._draw_note), ("draft", self._draw_draft)):
                 if f[part]:
                     y = draw(f[part], y + gap, pad)
@@ -1175,6 +1235,20 @@ class OverlayWindow:
             x += step
         self._text(W - pad, cy, "%d / %d" % (d["count"], d["limit"]), num_f, color, anchor="e")
         return y + rh
+
+    def _draw_chance(self, ch, y, pad):
+        """Шанс победы: число справа, слева — на чём оно основано (драфт, счёт, последняя драка)."""
+        s, W = self.scale, self.width
+        label_f, num_f = self.font(8, semi=True), self.font(10, semi=True)
+        rh = self.line_h(num_f)
+        cy = y + rh / 2
+        self._hair(y - round(6 * s), pad)
+        self._text(pad, cy, "ШАНС ПОБЕДЫ", label_f, DIM, anchor="w")
+        text = chance_text(ch)
+        pct, rest = text.split(" · ", 1)
+        self._text(W - pad, cy, pct, num_f, COLORS[chance_color(ch)], anchor="e")
+        self._text(pad, y + rh + round(2 * s), rest, self.font(9), COLORS[MUTED], width=W - 2 * pad)
+        return y + rh + round(2 * s) + self.line_h(self.font(9))
 
     def _draw_toast(self, text, y, pad):
         c, s, W = self.canvas, self.scale, self.width
@@ -1581,7 +1655,9 @@ def main():
         from screen_draft import ScreenDraft
         screen_draft = ScreenDraft(debug=cfg.get("capture_debug") is True, on_error=log_error)
     publisher = publish_after_game if publish and not args.demo else None
-    model = OverlayModel(screen_draft=screen_draft, publisher=publisher)
+    chance_on = cfg.get("winprob", True) is not False  # false — без строки шанса победы
+    model = OverlayModel(screen_draft=screen_draft, publisher=publisher,
+                         winprob_model=winprob.load() if chance_on else None)
     win = OverlayWindow(model, x=x, y=y, font_size=font, alpha=alpha, autoreload=not args.demo)
     if args.demo:
         def feed():
