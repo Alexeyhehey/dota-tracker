@@ -66,7 +66,7 @@ TOPMOST_CHECK_SEC = 5  # как часто проверять topmost (подн�
 RELOAD_CHECK_SEC = 60  # как часто смотреть, не обновился ли код оверлея
 LOG_PATH = os.path.join(paths.LOG_DIR, "overlay.log")
 LOG_EVERY_SEC = 60    # одна и та же ошибка цикла пишется в лог не чаще раза в минуту
-WATCHED_FILES = ("overlay.py", "coach.py", "rules.py", "draft.py", "icons.py", "screen_draft.py", "winprob.py", "paths.py")
+WATCHED_FILES = ("overlay.py", "coach.py", "rules.py", "draft.py", "draft_core.py", "icons.py", "screen_draft.py", "winprob.py", "paths.py")
 
 GOOD, BAD, WARN, TEXT, MUTED = "good", "bad", "warn", "text", "muted"
 COLORS = {GOOD: "#6fdc8c", BAD: "#ff6b6b", WARN: "#ffca5c", TEXT: "#eef1f5", MUTED: "#b4bcc8"}
@@ -421,7 +421,7 @@ class OverlayModel:
         if self._tips_cache[0] != key:
             tips = []
             try:
-                import draft
+                import draft_core as draft
                 if self.draft_data is None:
                     self.draft_data = draft.load_draft()
                 tips = draft.draft_tips(enemies, hero_id, self.draft_data)
@@ -439,7 +439,7 @@ class OverlayModel:
             return cache[1]
         out = {"pick": None, "threat": None}
         try:
-            import draft
+            import draft_core as draft
             if self.draft_data is None:
                 self.draft_data = draft.load_draft()
             data = draft.current_data(self.draft_data)
