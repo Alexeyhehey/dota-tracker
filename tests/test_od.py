@@ -47,6 +47,21 @@ class CacheTest(unittest.TestCase):
                     with open(fn, encoding="utf-8") as f:
                         self.assertEqual({"fresh": 1}, json.load(f))
 
+    def test_cache_is_written_atomically(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = os.path.join(tmp, "od")  # папки ещё нет: запись создаёт её сама
+            with patch.object(od, "CACHE", cache), patch.object(od, "_req", return_value={"fresh": 1}), \
+                    patch.object(od.os, "fsync", wraps=os.fsync) as fsync:
+                self.assertEqual({"fresh": 1}, od.get("constants/heroes", ttl=86400))
+            fsync.assert_called_once()
+            self.assertEqual(["constants%2Fheroes.json"], os.listdir(cache))
+
+    def test_no_cache_without_ttl(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(od, "CACHE", tmp), patch.object(od, "_req", return_value=[1]):
+                self.assertEqual([1], od.get("players/1/recentMatches"))
+            self.assertEqual([], os.listdir(tmp))
+
 
 if __name__ == "__main__":
     unittest.main()

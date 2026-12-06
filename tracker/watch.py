@@ -164,7 +164,9 @@ def poll():
         cfg = json.load(f)
     state, first_run, problem = read_state()
     now = time.time()
-    new, errors = discover(cfg, state, first_run)
+    # last == 0 — мы ещё не знаем ни одной катки (например, --after-game начал с чистого состояния и ничего
+    # не нашёл): только запоминаем последнюю, иначе все 20 недавних каток уйдут на повторный разбор.
+    new, errors = discover(cfg, state, first_run or not state["last"])
     if problem:
         errors.insert(0, problem)
     save_state(state)

@@ -278,11 +278,24 @@ class WatchTest(unittest.TestCase):
 
     def test_after_game_with_corrupt_state_logs_and_continues(self):
         self.write_raw_state(b"\0" * 32)
-        with patch.object(watch.od, "get", return_value=[]), patch.object(watch.od, "post"),                 patch.object(watch.time, "time", side_effect=[NOW, NOW, NOW, NOW, NOW + 10_000, NOW + 10_000,
-                                                              NOW + 10_000, NOW + 10_000, NOW + 10_000]):
+        clock = [NOW]
+
+        def tick():  # каждое обращение к часам — плюс 5 минут: ожидание катки истекает само
+            clock[0] += 300
+            return clock[0]
+
+        with patch.object(watch.od, "get", return_value=[]), patch.object(watch.od, "post"), \
+                patch.object(watch.time, "time", side_effect=tick):
             self.assertFalse(watch.after_game(105, sleep=lambda sec: None))
         self.assertIn("повреждён", self.log())
-        self.assertTrue(os.path.exists(watch.STATE + ".bad"))
+        with open(watch.STATE + ".bad", "rb") as f:
+            self.assertEqual(b"\0" * 32, f.read())
+        self.assertEqual({"last": 0, "pending": {}}, self.state())
+        # Следующий плановый проход не должен принять все недавние катки за новые.
+        _, post, run = self.run_watch([{"match_id": 102, "hero_id": 67}, {"match_id": 101, "hero_id": 67}])
+        post.assert_not_called()
+        run.assert_not_called()
+        self.assertEqual({"last": 102, "pending": {}}, self.state())
 
     def test_cli_after_game_failure_goes_to_log(self):
         with patch.object(watch, "after_game", side_effect=RuntimeError("kaput")) as after:
