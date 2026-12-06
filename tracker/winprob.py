@@ -4,7 +4,12 @@ import json
 import math
 import os
 
-PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "data", "winprob.json")
+try:
+    import paths
+except ImportError:
+    from . import paths
+
+PATH = os.path.join(paths.DATA_DIR, "winprob.json")
 FIGHT_DEATHS = 3   # драка: столько смертей героев…
 FIGHT_SEC = 30     # …за столько секунд игрового времени
 FIGHT_SHOW = 45    # сколько секунд после драки показывать её вклад
