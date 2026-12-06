@@ -134,6 +134,7 @@ class ValidationTest(unittest.TestCase):
             ("numbers", {"goals": [{**goal, "whyRu": "Было 20 смертей."}]}),
             ("numbers", {"summaryRu": "Смертей: 20."}),
             ("numbers", {"summaryRu": "Добито 400 крипов."}),
+            ("numbers", {"goals": [{**goal, "actionRu": "Купи предмет к 99-й минуте."}]}),
             ("rule_ids", {"goals": [{**goal, "ruleId": "R-OTHER"}]}),
             ("priority", {"goals": [{**goal, "ruleId": "R-GPM"}]}),
             ("result", {"summaryRu": "Победа."}),
@@ -206,6 +207,9 @@ class VoteTest(unittest.TestCase):
             data = {"votes": {"12": "B"}}
             votes.close_published(data, issues)
             api.assert_not_called()
+            mixed = {"_pair": PAIR, "A": answer(), "B": answer("other")}
+            votes.collect_votes(path, data, {"12": mixed}, issues)
+            self.assertEqual(data["votes"], {"12": "B"})  # пара из разных моделей голосов не собирает
             pair = {"_pair": PAIR, "A": answer(), "B": answer()}
             votes.collect_votes(path, data, {"12": pair}, issues)
             api.assert_not_called()
