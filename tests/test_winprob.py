@@ -1,0 +1,171 @@
+"""Шанс победы: формула, поиск драк, строка в оверлее и подгонка на синтетике."""
+import importlib.util
+import json
+import math
+import os
+import random
+import tempfile
+import unittest
+
+from tracker import overlay, winprob
+
+MODEL = {"draft": {"bias": 0.1, "heroes": {"67": 0.2, "18": -0.3, "26": 0.1}},
+         "live": {"bias": 0.05, "draft": 1.0, "kills": 0.1, "kills_time": -0.06, "max_min": 60}}
+CONST = {"heroes": {"67": ["Spectre", "/x/spectre.png"], "18": ["Sven", "/x/sven.png"], "26": ["Lion", "/x/lion.png"]},
+         "items": {}}
+CONFIG = {"heroes": {}, "goals": {"deaths_max": 9}}
+
+
+def sig(z):
+    return 1 / (1 + math.exp(-z))
+
+
+def state(game_state, seconds=0, own=0, enemy=0, side="radiant", enemies=("sven",), match="7", hero="spectre"):
+    other = "dire" if side == "radiant" else "radiant"
+    st = {"map": {"clock_time": seconds, "game_state": game_state, "matchid": match,
+                  side + "_score": own, other + "_score": enemy},
+          "hero": {"name": "npc_dota_hero_" + hero if hero else ""}, "player": {"team_name": side}, "items": {}}
+    if game_state != overlay.IN_GAME:
+        st["draft"] = {"team3" if side == "radiant" else "team2":
+                       {"pick%d_class" % n: "npc_dota_hero_" + key for n, key in enumerate(enemies)}}
+    return st
+
+
+class ChanceTest(unittest.TestCase):
+    def test_draft_only(self):
+        self.assertAlmostEqual(winprob.chance(MODEL, True, [67], [18]), sig(0.1 + 0.2 + 0.3))
+        self.assertAlmostEqual(winprob.chance(MODEL, False, [67], [18]), sig(-0.1 + 0.2 + 0.3))
+        self.assertAlmostEqual(winprob.chance(MODEL, True, [67, 999], []), sig(0.1 + 0.2))  # незнакомый герой — ноль
+
+    def test_in_game(self):
+        self.assertAlmostEqual(winprob.chance(MODEL, True, [67], [18], 30, 5), sig(0.05 + 0.6 + 5 * (0.1 - 0.03)))
+        self.assertAlmostEqual(winprob.chance(MODEL, False, [67], [18], 0, -4), sig(-0.05 + 0.4 - 4 * 0.1))
+        self.assertEqual(winprob.chance(MODEL, True, [], [], 90, 3), winprob.chance(MODEL, True, [], [], 60, 3))
+        self.assertGreater(winprob.chance(MODEL, True, [], [], 10, 3), winprob.chance(MODEL, True, [], [], 10, 2))
+
+    def test_load(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "w.json")
+            self.assertIsNone(winprob.load(path))
+            for text in ("{", "[]", json.dumps({"draft": {"bias": 0, "heroes": {}}})):
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+                self.assertIsNone(winprob.load(path), text)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(MODEL, f)
+            self.assertEqual(winprob.load(path), MODEL)
+
+
+class FightsTest(unittest.TestCase):
+    def test_three_deaths_in_30_seconds(self):
+        f = winprob.Fights()
+        f.feed(100, 0, 0, 0.5, 0.5)
+        f.feed(110, 1, 0, 0.5, 0.52)
+        f.feed(120, 2, 0, 0.52, 0.55)
+        self.assertIsNone(f.recent(120))  # двух смертей мало
+        f.feed(125, 2, 1, 0.55, 0.53)
+        fight = f.recent(125)
+        self.assertEqual((fight["won"], fight["lost"]), (2, 1))
+        self.assertAlmostEqual(fight["delta"], 0.03)  # от шанса до первой смерти драки
+        self.assertIsNotNone(f.recent(125 + winprob.FIGHT_SHOW))
+        self.assertIsNone(f.recent(125 + winprob.FIGHT_SHOW + 1))
+
+    def test_slow_deaths_are_not_a_fight(self):
+        f = winprob.Fights()
+        f.feed(100, 0, 0, 0.5, 0.5)
+        for clock, own in ((110, 1), (135, 2), (166, 3)):
+            f.feed(clock, own, 0, 0.5, 0.5)
+        self.assertIsNone(f.last)
+        f.feed(170, 4, 0, 0.5, 0.6)
+        self.assertIsNone(f.last)  # 166 и 170 — только две смерти в окне
+
+    def test_several_deaths_in_one_packet(self):
+        f = winprob.Fights()
+        f.feed(100, 5, 5, 0.5, 0.5)
+        f.feed(101, 5, 8, 0.5, 0.4)
+        self.assertEqual((f.last["won"], f.last["lost"], round(f.last["delta"], 2)), (0, 3, -0.1))
+
+
+class OverlayChanceTest(unittest.TestCase):
+    def setUp(self):
+        self.m = overlay.OverlayModel(config=CONFIG, bench={}, levels={}, item_ru={}, last_goals={}, const=CONST,
+                                      draft_data={"heroes": {}}, sample_path=None, winprob_model=MODEL)
+
+    def line(self, st, model=None):
+        model = model or self.m
+        model.handle(st)
+        return next((t for t, _ in model.frame()["lines"] if t.startswith("Шанс победы")), None)
+
+    def test_draft_then_game_then_fight(self):
+        self.assertEqual(self.line(state(overlay.HERO_SELECTION)), "Шанс победы %d %% · по драфту" % round(100 * sig(0.6)))
+        self.assertEqual(self.line(state(overlay.IN_GAME, 600)),  # враги из драфта учитываются и в игре
+                         "Шанс победы %d %% · счёт 0:0" % round(100 * sig(0.05 + 0.6)))
+        self.line(state(overlay.IN_GAME, 610, own=1))
+        self.line(state(overlay.IN_GAME, 620, own=2))
+        text = self.line(state(overlay.IN_GAME, 625, own=3))
+        z = 0.05 + 0.6 + 3 * (0.1 - 0.06 * 625 / 3600)
+        delta = round(100 * (sig(z) - sig(0.05 + 0.6)))
+        self.assertEqual(text, "Шанс победы %d %% · счёт 3:0 · драка 3:0 +%d" % (round(100 * sig(z)), delta))
+        self.assertGreater(delta, 0)
+        self.assertNotIn("драка", self.line(state(overlay.IN_GAME, 625 + winprob.FIGHT_SHOW + 1, own=3)))
+
+    def test_dire_side_and_lost_fight(self):
+        self.line(state(overlay.STRATEGY_TIME, side="dire"))
+        self.line(state(overlay.IN_GAME, 300, side="dire"))
+        text = self.line(state(overlay.IN_GAME, 301, own=0, enemy=3, side="dire"))
+        self.assertIn("счёт 0:3 · драка 0:3 −", text)
+
+    def test_score_change_updates_frame(self):
+        before = self.line(state(overlay.IN_GAME, 600))
+        self.assertNotEqual(self.line(state(overlay.IN_GAME, 600, own=4)), before)
+
+    def test_no_line_without_model_side_or_heroes(self):
+        plain = overlay.OverlayModel(config=CONFIG, bench={}, levels={}, item_ru={}, last_goals={}, const=CONST,
+                                     draft_data={"heroes": {}}, sample_path=None)
+        self.assertIsNone(self.line(state(overlay.IN_GAME, 600), plain))
+        self.assertIsNone(self.line(state(overlay.HERO_SELECTION, enemies=(), hero="")))  # ни своего героя, ни врагов
+        st = state(overlay.IN_GAME, 600)
+        st["player"] = {}
+        self.assertIsNone(self.line(st))
+
+    def test_new_match_forgets_enemies_and_fight(self):
+        self.line(state(overlay.HERO_SELECTION))
+        self.line(state(overlay.IN_GAME, 600))
+        self.line(state(overlay.IN_GAME, 601, own=3))
+        text = self.line(state(overlay.HERO_SELECTION, match="8", enemies=("lion",)))
+        self.assertEqual(text, "Шанс победы %d %% · по драфту" % round(100 * sig(0.1 + 0.2 - 0.1)))
+        self.assertNotIn("драка", self.line(state(overlay.IN_GAME, 602, match="8")))
+
+
+class FitTest(unittest.TestCase):
+    def setUp(self):
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "winprob_fit.py")
+        spec = importlib.util.spec_from_file_location("winprob_fit", path)
+        self.fit = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.fit)
+
+    def test_solve(self):
+        x = self.fit.solve([[4.0, 1.0], [1.0, 3.0]], [1.0, 2.0])
+        self.assertAlmostEqual(x[0], 1 / 11)
+        self.assertAlmostEqual(x[1], 7 / 11)
+
+    def test_fit_recovers_weights(self):
+        rnd = random.Random(1)
+        true = [0.3, 1.5, -1.0]
+        rows = []
+        for _ in range(4000):
+            x = [(0, 1.0), (1, rnd.choice((-1.0, 0.0, 1.0))), (2, rnd.choice((-1.0, 0.0, 1.0)))]
+            rows.append((x, int(rnd.random() < sig(sum(true[i] * v for i, v in x)))))
+        w = self.fit.fit_logistic(rows, 3, 0.0)
+        for got, want in zip(w, true):
+            self.assertAlmostEqual(got, want, delta=0.15)
+        strong = self.fit.fit_logistic(rows, 3, 1000.0)
+        self.assertLess(abs(strong[1]), abs(w[1]))  # штраф прижимает веса…
+        self.assertAlmostEqual(strong[0], w[0], delta=0.3)  # …но не смещение
+        s = self.fit.score(rows, w)
+        self.assertLess(s["logloss"], math.log(2))
+        self.assertEqual(sum(b[0] for b in s["calibration"]), 4000)
+
+
+if __name__ == "__main__":
+    unittest.main()
