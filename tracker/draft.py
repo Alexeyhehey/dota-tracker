@@ -9,11 +9,10 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import od  # noqa: E402
 import rules  # noqa: E402
-from collect import constants, load, save  # noqa: E402
+from collect import DATA, ROOT, constants, load, save  # noqa: E402
 
-ROOT = od.ROOT
-DATA = os.path.join(ROOT, "docs", "data")
-CONFIG = os.path.join(ROOT, "config.json")
+CONFIG = os.environ.get("DOTA_CONFIG") or os.path.join(ROOT, "config.json")
+
 OUTPUT = os.path.join(DATA, "draft.json")
 
 COUNTERS = {

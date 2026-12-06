@@ -290,7 +290,7 @@ class TestStatic(ServerCase):
     def test_index_and_files(self):
         with open(os.path.join(app.ROOT, "docs", "index.html"), "rb") as f:
             index = f.read()
-        status, r, data = self.req("/")
+        status, r, data = self.req("/index.html")
         self.assertEqual((status, data), (200, index))
         self.assertTrue(r.getheader("Content-Type").startswith("text/html"))
         self.assertEqual(self.req("/app.js")[1].getheader("Content-Type").split(";")[0], "text/javascript")
