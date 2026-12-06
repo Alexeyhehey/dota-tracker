@@ -1,6 +1,7 @@
 """HTTP-сервер: вход через Steam, сессии, страницы и данные игроков, статический сайт из docs/."""
 import hashlib
 import hmac
+import html
 import json
 import mimetypes
 import os
@@ -14,7 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import db as dbm
-from . import jobs, pipeline, steam
+from . import devices, jobs, pipeline, steam
 
 ROOT = Path(__file__).resolve().parent.parent
 SESSION_TTL = 30 * 86400
@@ -24,6 +25,7 @@ TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
          ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8"}
 JSON = "application/json; charset=utf-8"
 DATA_FILES = ("index", "const", "bench", "ai", "ai_inputs", "draft", "votes")  # и p<account_id> самого игрока
+CLIENT_PATHS = ("/api/v1/device/start", "/api/v1/device/poll", "/api/v1/device/revoke", "/api/v1/client/match_end")
 USER_PATH = re.compile(r"^/u/(\d{1,10})(/.*)?$")
 STATUS_PATH = re.compile(r"^/api/u/(\d{1,10})/status$")
 PAGE = ('<!doctype html><html lang="ru"><head><meta charset="utf-8">%s<title>Dota 2: трекер прогресса</title>'
@@ -31,6 +33,12 @@ PAGE = ('<!doctype html><html lang="ru"><head><meta charset="utf-8">%s<title>Dot
         '</body></html>')
 LANDING = PAGE % ("", '<p><a href="/auth/steam">Войти через Steam</a></p><p class="muted">В настройках Dota 2 должен '
                       'быть включён общий доступ к истории матчей, иначе сервису нечего показать.</p>')
+LINK = PAGE % ("", '<p>Привязать приложение «%s» к вашему аккаунту?</p><p class="muted">Подтверждайте, только если '
+                   'сами только что запустили приложение и видите в нём этот же код: %s.</p>'
+                   '<form method="post" action="/api/device/approve"><input type="hidden" name="code" value="%s">'
+                   '<button>Привязать</button></form>')
+LINK_ASK = PAGE % ("", '<form method="get" action="/link"><p>Код из приложения: <input name="code" '
+                       'autocomplete="off" maxlength="12"> <button>Дальше</button></p></form>%s')
 WAITING = PAGE % ('<meta http-equiv="refresh" content="10">', "<p>Собираем ваши матчи, страница обновится сама.</p>%s")
 
 
@@ -144,6 +152,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.player(db, int(account_id), rest)
             elif STATUS_PATH.match(url.path):
                 self.json(status(db, int(STATUS_PATH.match(url.path).group(1))))
+            elif url.path == "/link":
+                self.link(db, urllib.parse.parse_qs(url.query).get("code", [""])[0])
             elif url.path == "/healthz":
                 n = db.execute("SELECT COUNT(*) FROM jobs WHERE state='queued'").fetchone()[0]
                 self.send(200, f"ok queued={n}\n".encode())
@@ -165,6 +175,63 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403, "Вход не удался. Попробуйте ещё раз.\n".encode())
         token = login(db, sid, int(time.time()))
         self.redirect("/", [self.cookie("sid", token, SESSION_TTL), self.cookie("login_state", "", 0)])
+
+    def link(self, db, code):
+        """Страница подтверждения кода устройства; без входа — сначала вход."""
+        now = int(time.time())
+        if user_of(db, self.token("sid"), now) is None:
+            return self.send(200, LANDING.encode(), TYPES[".html"])
+        row = devices.pending(db, code, now) if code else None
+        if row is None:
+            note = '<p class="muted">Код не найден или устарел. Запросите новый в приложении.</p>' if code else ""
+            return self.send(200, (LINK_ASK % note).encode(), TYPES[".html"])
+        shown = row["user_code"][:4] + "-" + row["user_code"][4:]
+        self.send(200, (LINK % (html.escape(row["name"] or "Dota Tracker"), shown, shown)).encode(), TYPES[".html"])
+
+    def bearer(self):
+        kind, _, token = self.headers.get("Authorization", "").partition(" ")
+        return token.strip() if kind.lower() == "bearer" else ""
+
+    def body(self):
+        """Тело запроса как dict (JSON или форма) или None: слишком большое либо не разобралось."""
+        size = self.headers.get("Content-Length") or "0"
+        if not size.isdigit() or int(size) > MAX_BODY:
+            return None
+        raw = self.rfile.read(int(size))
+        try:
+            if self.headers.get("Content-Type", "").startswith("application/json"):
+                data = json.loads(raw or b"{}")
+            else:
+                data = {k: v[0] for k, v in urllib.parse.parse_qs(raw.decode()).items()}
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
+
+    def client_api(self, path, db, now):
+        """Запросы настольного клиента: без cookie, поэтому без проверки Origin; вход — токен устройства."""
+        data = self.body()
+        if data is None:
+            return self.send(400, b"bad request\n")
+        if path == "/api/v1/device/start":
+            out = devices.start(db, data.get("name"), now)
+            if out is None:
+                return self.send(429, b"too many codes\n")
+            return self.json(dict(out, verify_url=self.server.cfg.base_url + "/link"))
+        if path == "/api/v1/device/poll":
+            state, token = devices.poll(db, data.get("device_code", ""), now)
+            return self.json({"status": state, "token": token} if token else {"status": state})
+        u = devices.user_of(db, self.bearer())
+        if u is None:
+            return self.send(401, b"device token required\n")
+        if path == "/api/v1/device/revoke":
+            devices.revoke(db, self.bearer())
+            return self.json({"ok": True})
+        match_id = data.get("match_id")  # /api/v1/client/match_end
+        if type(match_id) is not int or not 0 < match_id < 2 ** 53:
+            return self.send(400, b"bad match_id\n")
+        db.execute("UPDATE users SET last_seen=? WHERE id=?", (now, u["id"]))
+        pipeline.match_ended(db, u["account_id"], match_id)
+        self.json({"ok": True})
 
     def player(self, db, account_id, rest):
         """Страница игрока: тот же сайт из docs/, а его data/*.json — из каталога игрока."""
@@ -205,13 +272,20 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.close_connection = True
+        path, now = urllib.parse.urlsplit(self.path).path, int(time.time())
+        if path in CLIENT_PATHS:
+            db = dbm.connect(self.server.cfg.db)
+            try:
+                return self.client_api(path, db, now)
+            finally:
+                db.close()
         if self.headers.get("Origin") != self.server.cfg.base_url:
             return self.send(403, b"bad origin\n")
         size = self.headers.get("Content-Length") or "0"
         if not size.isdigit() or int(size) > MAX_BODY:
             return self.send(413, b"too large\n")
-        path, token, now = urllib.parse.urlsplit(self.path).path, self.token("sid"), int(time.time())
-        if path not in ("/api/logout", "/api/sync"):
+        token = self.token("sid")
+        if path not in ("/api/logout", "/api/sync", "/api/device/approve"):
             return self.send(404, b"not found\n")
         db = dbm.connect(self.server.cfg.db)
         try:
@@ -222,6 +296,11 @@ class Handler(BaseHTTPRequestHandler):
             u = user_of(db, token, now)
             if u is None:
                 return self.send(401, b"login required\n")
+            if path == "/api/device/approve":
+                ok = devices.approve(db, (self.body() or {}).get("code", ""), u["id"], now)
+                text = ("Готово: приложение привязано, окно можно закрыть." if ok
+                        else "Код не найден или устарел. Запросите новый в приложении.")
+                return self.send(200 if ok else 410, (PAGE % ("", "<p>%s</p>" % text)).encode(), TYPES[".html"])
             key = str(u["account_id"])  # собрать свои матчи вне расписания, не чаще раза в минуту
             if db.execute("SELECT 1 FROM jobs WHERE kind='sync' AND key=? AND created > ?", (key, now - 60)).fetchone():
                 return self.send(429, b"too often\n")

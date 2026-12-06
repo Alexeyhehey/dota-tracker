@@ -1,0 +1,172 @@
+"""Привязка приложения к аккаунту: клиент tracker/account.py против настоящего сервера server/app.py на 127.0.0.1."""
+import os
+import sys
+import threading
+import unittest
+from unittest.mock import patch
+
+from server import devices
+from tracker import account, dpapi
+
+try:
+    from test_server import STEAM_ID, ServerCase
+except ImportError:  # запуск как tests.test_account
+    from tests.test_server import STEAM_ID, ServerCase
+
+AID = STEAM_ID - 76561197960265728
+
+
+class AccountCase(ServerCase):
+    def setUp(self):
+        super().setUp()
+        self.token_path = os.path.join(self.tmp.name, "client", "token.bin")
+        if sys.platform != "win32":  # DPAPI нет: подменяем шифрование, остальное настоящее
+            for name, fn in (("protect", lambda raw: b"enc:" + raw[::-1]), ("unprotect", lambda b: b[4:][::-1])):
+                p = patch.object(dpapi, name, fn)
+                p.start()
+                self.addCleanup(p.stop)
+        self.sid = self.login()
+        self.shown = []
+
+    def approve(self, code, sid=None, origin=None):
+        return self.req("/api/device/approve", "POST", body="code=" + code, headers={
+            "Cookie": "sid=" + (self.sid if sid is None else sid), "Origin": self.base if origin is None else origin,
+            "Content-Type": "application/x-www-form-urlencoded"})[0]
+
+    def link(self, approve=True):
+        """Полный поток: человек «вводит код» во время первого ожидания клиента."""
+        def sleep(_):
+            if approve and self.shown and not sleep.done:
+                sleep.done = True
+                self.assertEqual(self.approve(self.shown[0][0]), 200)
+            self.now[0] += 5
+        sleep.done = False
+        self.now = [0]
+        return account.link(self.base, self.token_path, "ПК <b>дома</b>", lambda *a: self.shown.append(a),
+                            sleep=sleep, clock=lambda: self.now[0])
+
+
+class LinkTest(AccountCase):
+    def test_link_then_match_end_then_unlink(self):
+        self.assertFalse(account.linked(self.token_path))
+        self.assertTrue(self.link())
+        code, url = self.shown[0]
+        self.assertRegex(code, r"^[A-Z2-9]{4}-[A-Z2-9]{4}$")
+        self.assertEqual(url, self.base + "/link")
+        self.assertTrue(account.linked(self.token_path))
+        token = dpapi.load_token(self.token_path)
+        with open(self.token_path, "rb") as f:
+            self.assertNotIn(token.encode(), f.read())
+        self.assertEqual(self.count("devices"), 1)
+        self.assertEqual(self.count("device_codes"), 0)  # код одноразовый
+        self.assertIsNone(self.db.execute("SELECT 1 FROM devices WHERE token_hash=?", (token,)).fetchone())  # в базе хэш
+
+        self.assertEqual(account.match_end(self.base, self.token_path, 8123456789, "0.1.0"), {"ok": True})
+        job = self.db.execute("SELECT kind, key FROM jobs WHERE kind='followup'").fetchone()
+        self.assertEqual(tuple(job), ("followup", "%d:8123456789:0" % AID))
+        for bad in ("не число", 0, -5, 2 ** 60, True, None):
+            with self.assertRaises(OSError):
+                account.match_end(self.base, self.token_path, bad, "0.1.0")
+        self.assertEqual(self.count("jobs"), 2)  # sync от входа и одна проверка матча
+
+        account.unlink(self.base, self.token_path)
+        self.assertFalse(os.path.exists(self.token_path))
+        self.assertEqual(self.db.execute("SELECT revoked FROM devices").fetchone()[0], 1)
+        with patch.object(dpapi, "load_token", lambda path: token):  # украденная копия отозванного токена
+            with self.assertRaises(account.Unlinked):
+                account.match_end(self.base, self.token_path, 1, "0.1.0")
+
+    def test_not_approved_code_expires(self):
+        with patch.object(devices, "CODE_TTL", 20):
+            self.assertFalse(self.link(approve=False))
+        self.assertFalse(account.linked(self.token_path))
+        self.assertEqual(self.count("devices"), 0)
+        self.assertEqual(self.now[0], 20)  # ждали весь срок кода и не дольше
+
+    def test_revoked_token_is_deleted_on_401(self):
+        self.assertTrue(self.link())
+        self.db.execute("UPDATE devices SET revoked=1")
+        with self.assertRaises(account.Unlinked):
+            account.match_end(self.base, self.token_path, 1, "0.1.0")
+        self.assertFalse(os.path.exists(self.token_path))
+        with self.assertRaises(account.Unlinked):  # токена нет — запрос не уходит
+            account.call(self.base, self.token_path, "/api/v1/client/match_end", {}, post=None)
+
+    def test_token_goes_only_over_https(self):
+        for url in ("http://example.com", "ftp://127.0.0.1", "http://127.0.0.1.example.com"):
+            with self.assertRaises(ValueError):
+                account.check_base(url)
+        self.assertEqual(account.check_base("https://example.com/"), "https://example.com")
+        self.assertEqual(account.check_base("http://localhost:8080"), "http://localhost:8080")
+
+
+class ServerRulesTest(AccountCase):
+    def start(self):
+        code, reply = account.post(self.base, "/api/v1/device/start", {"name": "x"})
+        self.assertEqual(code, 200)
+        return reply
+
+    def poll(self, device_code):
+        return account.post(self.base, "/api/v1/device/poll", {"device_code": device_code})[1]
+
+    def test_approve_needs_login_and_own_origin(self):
+        s = self.start()
+        self.assertEqual(self.approve(s["user_code"], sid="wrong"), 401)
+        self.assertEqual(self.approve(s["user_code"], origin="https://evil.example"), 403)
+        self.assertEqual(self.poll(s["device_code"]), {"status": "pending"})
+        self.assertEqual(self.approve("ZZZZ-ZZZZ"), 410)
+        self.assertEqual(self.approve(s["user_code"].lower().replace("-", " ")), 200)  # как ввёл человек
+        self.assertEqual(self.approve(s["user_code"]), 410)  # второй раз нельзя
+
+    def test_token_is_given_once(self):
+        s = self.start()
+        self.approve(s["user_code"])
+        first, second = self.poll(s["device_code"]), self.poll(s["device_code"])
+        self.assertEqual((first["status"], len(first["token"]) >= 43), ("ok", True))
+        self.assertEqual(second, {"status": "expired"})
+        self.assertEqual(self.poll("нет такого"), {"status": "expired"})
+
+    def test_expired_code_cannot_be_approved_or_polled(self):
+        s = self.start()
+        self.db.execute("UPDATE device_codes SET expires=0")
+        self.assertEqual(self.approve(s["user_code"]), 410)
+        self.assertEqual(self.poll(s["device_code"]), {"status": "expired"})
+
+    def test_too_many_pending_codes(self):
+        with patch.object(devices, "MAX_PENDING", 2):
+            self.start(), self.start()
+            self.assertEqual(account.post(self.base, "/api/v1/device/start", {})[0], 429)
+
+    def test_client_api_needs_device_token_not_cookie(self):
+        for path in ("/api/v1/client/match_end", "/api/v1/device/revoke"):
+            status = self.req(path, "POST", body='{"match_id": 5}', headers={
+                "Cookie": "sid=" + self.sid, "Origin": self.base, "Content-Type": "application/json"})[0]
+            self.assertEqual(status, 401, path)
+            self.assertEqual(account.post(self.base, path, {"match_id": 5}, token="forged")[0], 401)
+        self.assertEqual(self.count("jobs"), 1)  # только sync от входа
+
+    def test_link_page(self):
+        s = self.start()
+        cookie = {"Cookie": "sid=" + self.sid}
+        status, _, page = self.req("/link?code=" + s["user_code"], headers=cookie)
+        self.assertEqual(status, 200)
+        self.assertIn(s["user_code"].encode(), page)
+        self.assertIn(b'action="/api/device/approve"', page)
+        self.assertIn("Код не найден".encode(), self.req("/link?code=AAAA-AAAA", headers=cookie)[2])
+        self.assertIn(b"/auth/steam", self.req("/link?code=" + s["user_code"])[2])  # без входа — сначала вход
+        self.db.execute("UPDATE device_codes SET name='<script>x</script>'")
+        self.assertNotIn(b"<script>x", self.req("/link?code=" + s["user_code"], headers=cookie)[2])
+
+    def test_parallel_polls_give_one_token(self):
+        s = self.start()
+        self.approve(s["user_code"])
+        got = []
+        threads = [threading.Thread(target=lambda: got.append(self.poll(s["device_code"]))) for _ in range(6)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        self.assertEqual(sum(1 for g in got if g.get("token")), 1)
+        self.assertEqual(self.count("devices"), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
