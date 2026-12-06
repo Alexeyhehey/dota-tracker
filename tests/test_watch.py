@@ -234,6 +234,67 @@ class WatchTest(unittest.TestCase):
         run.assert_not_called()
         self.assertIn("105", self.state()["pending"])
 
+    def write_raw_state(self, raw):
+        os.makedirs(os.path.dirname(watch.STATE), exist_ok=True)
+        with open(watch.STATE, "wb") as f:
+            f.write(raw)
+
+    def test_zeroed_state_is_set_aside_and_watcher_restarts(self):
+        self.write_raw_state(b"\0" * 32)
+        _, post, _ = self.run_watch([{"match_id": 102, "hero_id": 67}, {"match_id": 101, "hero_id": 67}])
+        post.assert_not_called()  # старые катки заново не заказываются
+        self.assertIn("повреждён", self.log())
+        with open(watch.STATE + ".bad", "rb") as f:
+            self.assertEqual(b"\0" * 32, f.read())
+        self.assertEqual({"last": 102, "pending": {}}, self.state())
+
+    def test_wrong_type_state_is_corrupt(self):
+        for raw in (b"[]", b'{"last": "x"}', b'{"last": 1, "pending": []}', b'{"last": true}',
+                    b'{"last": -1}', b'{"last": 1, "pending": {"5": "x"}}'):
+            with self.subTest(raw=raw):
+                self.write_raw_state(raw)
+                state, first_run, problem = watch.read_state()
+                self.assertTrue(first_run)
+                self.assertIn("повреждён", problem)
+                self.assertEqual({"last": 0, "pending": {}}, state)
+                self.assertFalse(os.path.exists(watch.STATE))
+                with open(watch.STATE + ".bad", "rb") as f:
+                    self.assertEqual(raw, f.read())
+
+    def test_valid_state_has_no_problem(self):
+        self.write_raw_state(b'{"pending": {"5": null, "6": 12}}')
+        self.assertEqual(({"last": 0, "pending": {"5": None, "6": 12}}, False, None), watch.read_state())
+
+    def test_poll_crash_is_logged(self):
+        with patch.object(watch, "poll", side_effect=RuntimeError("boom")):
+            watch.main()
+        log = self.log()
+        self.assertIn("boom", log)
+        self.assertIn("RuntimeError", log)
+
+    def test_write_log_accepts_exception_objects(self):
+        watch.write_log(1, 0, [], [RuntimeError("x")], False)
+        self.assertIn("ошибки: x", self.log())
+
+    def test_after_game_with_corrupt_state_logs_and_continues(self):
+        self.write_raw_state(b"\0" * 32)
+        with patch.object(watch.od, "get", return_value=[]), patch.object(watch.od, "post"),                 patch.object(watch.time, "time", side_effect=[NOW, NOW, NOW, NOW, NOW + 10_000, NOW + 10_000,
+                                                              NOW + 10_000, NOW + 10_000, NOW + 10_000]):
+            self.assertFalse(watch.after_game(105, sleep=lambda sec: None))
+        self.assertIn("повреждён", self.log())
+        self.assertTrue(os.path.exists(watch.STATE + ".bad"))
+
+    def test_cli_after_game_failure_goes_to_log(self):
+        with patch.object(watch, "after_game", side_effect=RuntimeError("kaput")) as after:
+            watch.cli(["--after-game", "105"])
+        after.assert_called_once_with(105)
+        self.assertIn("kaput", self.log())
+
+    def test_cli_without_args_runs_main(self):
+        with patch.object(watch, "main") as main:
+            watch.cli([])
+        main.assert_called_once_with()
+
 
 if __name__ == "__main__":
     unittest.main()
