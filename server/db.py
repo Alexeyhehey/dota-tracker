@@ -24,6 +24,10 @@ CREATE TABLE events (
     id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL, match_id INTEGER, t INTEGER NOT NULL,
     kind TEXT NOT NULL, payload TEXT);
 CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT);
+""", """
+CREATE TABLE device_codes (
+    device_hash TEXT PRIMARY KEY, user_code TEXT NOT NULL UNIQUE, name TEXT,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL);
 """]
 
 
