@@ -2,7 +2,7 @@
 
 FILES = (
     "account.py", "client_files.py", "coach.py", "dpapi.py", "draft.py", "ed25519.py", "gsi_setup.py", "icons.py", "launcher.py",
-    "overlay.py", "paths.py", "release.py", "release_keys.py", "rules.py", "screen_draft.py", "settings.py", "updater.py", "version.py",
+    "outbox.py", "overlay.py", "paths.py", "release.py", "release_keys.py", "rules.py", "screen_draft.py", "settings.py", "updater.py", "version.py",
     "winprob.py",
     "collect.py", "od.py",  # временно, до разделения draft: draft.py импортирует od и collect
 )
