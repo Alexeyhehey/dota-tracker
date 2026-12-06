@@ -100,15 +100,14 @@ if __name__ == "__main__":
         match(sys.argv[2])
     elif cmd == "refresh":
         sys.path.insert(0, os.path.join(ROOT, "tracker"))
-        import ai
-        import collect
+        import local_ai
         import publish
 
         try:
             with publish.update_lock(ROOT):
-                collect.main()
-                sys.argv = ["ai.py", "--limit", "5"]
-                ai.main()
+                result = publish.run(ROOT, [sys.executable, "tracker/collect.py"], None)
+                print(publish.checked(result, "collect"))
+                print(local_ai.generate(ROOT, "5", None))
                 brief()
-        except publish.Busy as exc:
+        except RuntimeError as exc:
             raise SystemExit(str(exc)) from None

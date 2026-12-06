@@ -9,20 +9,18 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOG = os.path.join(ROOT, ".cache", "local_ai.log")
 
 
-def generate(checkout):
+def generate(checkout, limit="10", timeout=900):
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
-    result = publish.run(checkout, [sys.executable, "tracker/ai.py", "--limit", "10"], 900, env=env)
-    return publish.checked(result, "ai")
+    result = publish.run(checkout, [sys.executable, "tracker/ai.py", "--limit", limit], timeout, env=env)
+    return publish.summary(publish.checked(result, "ai"), result.stderr)
 
 
 def main():
     if not (os.environ.get("GROQ_API_KEY") or os.environ.get("GEMINI_API_KEY")):
         return
     try:
-        with publish.update_lock(ROOT):
-            output = publish.publish(ROOT, ["docs/data/ai.json"], "ai: разбор каток", generate)
-    except publish.Busy:
-        return
+        output, notices = publish.publish(ROOT, publish.AI_PATHS, "ai: разбор каток", generate)
+        output = "; ".join([output, *notices])
     except Exception as exc:  # задача запускается без консоли
         output = "ошибка: %s" % exc
     os.makedirs(os.path.dirname(LOG), exist_ok=True)

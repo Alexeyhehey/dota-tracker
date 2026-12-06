@@ -1,13 +1,19 @@
+import io
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from tracker import collect
+from tracker import collect, rules
 
 PLAYER = {"account_id": 1, "name": "Alex", "mmr_anchor": 2800, "anchor_time": 0,
           "mmr_target": 4000, "mmr_per_game": 25}
 CFG = {"heroes": {"67": {"core": "radiance", "boots": "power_treads"}}, "detail_days": 400, "parse_request_days": 10}
+
+
+HERO_CFG = {"core": "radiance", "boots": "power_treads", "lane_role": 1, "key_items": ["radiance"]}
+MAIN_CFG = {**CFG, "players": [PLAYER], "heroes": {"67": HERO_CFG}}
 
 
 def row(mid):
@@ -67,3 +73,121 @@ class CollectTest(unittest.TestCase):
     def test_reached_mmr_target_is_zero_games(self):
         player = {**PLAYER, "mmr_anchor": 4010}
         self.assertEqual(collect.mmr_block(player, [], {})["games_needed"], 0)
+
+
+    def test_refetch_writes_successful_matches_even_when_another_detail_fails(self):
+        def get(path):
+            if "/matches?" in path:
+                return [row(1), row(2)]
+            if path == "matches/1":
+                raise OSError("детали недоступны")
+            return detail(2) if path == "matches/2" else {}
+
+        with TemporaryDirectory() as tmp, patch.object(collect, "ROOT", tmp), patch.object(collect, "DATA", tmp), \
+                patch.object(collect, "update_bench", return_value={}), \
+                patch.object(collect, "constants", return_value=({}, {}, {})), \
+                patch.object(collect.od, "get", side_effect=get), \
+                patch("sys.argv", ["collect.py", "--refetch", "1,2"]), redirect_stdout(io.StringIO()) as out:
+            collect.save(Path(tmp) / "config.json", MAIN_CFG)
+            collect.main()
+            matches = collect.load(Path(tmp) / "p1.json", {})["matches"]
+        self.assertEqual({m["id"]: m.get("parsed") for m in matches}, {1: None, 2: True})
+        self.assertEqual(out.getvalue().splitlines()[-1], "refetched: [2]")
+
+    def test_const_includes_hero_without_any_matches(self):
+        hero = {"id": 2, "localized_name": "Axe", "name": "npc_dota_hero_axe", "img": "/axe.png?2"}
+
+        def get(path, **_):
+            if path == "constants/heroes":
+                return {"2": hero}
+            return [] if "/matches?" in path else {}
+
+        with TemporaryDirectory() as tmp, patch.object(collect, "ROOT", tmp), patch.object(collect, "DATA", tmp), \
+                patch.object(collect, "update_bench", return_value={}), \
+                patch.object(collect.od, "get", side_effect=get), \
+                patch("sys.argv", ["collect.py"]), redirect_stdout(io.StringIO()):
+            collect.save(Path(tmp) / "config.json", MAIN_CFG)
+            collect.main()
+            self.assertEqual(collect.load(Path(tmp) / "const.json", {})["heroes"]["2"], ["Axe", "/axe.png"])
+
+    def test_lobby_mmr_filters_missing_after_taking_ten_ranked(self):
+        matches = [{"t": t, "ranked": True, "lobby_mmr": 4000 if t == 0 else None if t == 10 else 3000}
+                   for t in range(11)]
+        matches.append({"t": 11, "ranked": False, "lobby_mmr": 5000})
+        mmr = collect.mmr_block(PLAYER, matches, {})
+        self.assertEqual((mmr["lobby_mmr"], mmr["lobby_n"]), (3000, 9))
+
+    def test_ranked_dire_loss_and_win_change_mmr_in_opposite_directions(self):
+        for radiant_win, delta in ((True, -25), (False, 25)):
+            with self.subTest(radiant_win=radiant_win):
+                match = collect.lite({**row(1), "player_slot": 128, "radiant_win": radiant_win}, {})
+                self.assertEqual(collect.mmr_block(PLAYER, [match], {})["est_raw"], PLAYER["mmr_anchor"] + delta)
+
+    def test_goals_use_five_known_values_per_minute(self):
+        matches = [{"id": t, "t": t, "win": True, "ranked": True, "gpm": 500, "d": 2,
+                    "lh5": [None, 20 if t != 7 else None, None, 10 * t if t != 6 else None,
+                            None, 100 * t if t in (1, 2, 4) else None]} for t in range(1, 8)]
+        bench = {"lh": {str(t): [50, 70, 100] for t in (10, 20, 30)}, "timing": {}}
+        goals = {g["key"]: g for g in collect.hero_block("67", HERO_CFG, matches, bench, {})["goals"]}
+        self.assertEqual((goals["lh20"]["value"], goals["lh20"].get("n")), (42, 5))
+        self.assertEqual((goals["lh30"]["value"], goals["lh30"].get("n")), (233.3, 3))
+
+
+class BenchTest(unittest.TestCase):
+    def test_fallback_role_and_nulls_are_used_in_compiled_flags(self):
+        row = {"hero_id": 67, "lane_role": 3, "n": 12, "g50": None, "g75": None, "dw": None, "dl": None}
+        row.update({f"l{t}_{q}": q if t == 10 else None for t in (10, 20, 30) for q in (50, 75, 90)})
+        with TemporaryDirectory() as tmp, patch.object(collect, "DATA", tmp), \
+                patch.object(collect.od, "explorer", side_effect=[[row], []]):
+            out = collect.update_bench(MAIN_CFG)
+        bench = out["heroes"]["67"]
+        self.assertEqual((bench["lane_role"], bench["gpm"], bench["lh"]["20"]), (3, [None, None], [None] * 3))
+        match = {"parsed": True, "dur": 1800, "d": 7, "lh5": [0, 10, 0, 100, 0, 120]}
+        flags = {f["id"]: f for f in rules.flags(match, HERO_CFG, bench, None, str, str)}
+        self.assertIn("сложная линия", flags["R-CS10"]["text"])
+        self.assertNotIn("R-CS20", flags)
+        self.assertEqual(flags["R-DEATHS"]["ev"], {"deaths": 7})
+        self.assertEqual(rules.pro_lh_at(bench["lh"], 20, 0), 100)
+
+    def test_sql_uses_median_and_upper_quartile_for_each_minute(self):
+        with TemporaryDirectory() as tmp, patch.object(collect, "DATA", tmp), \
+                patch.object(collect.od, "explorer", return_value=[]) as explorer:
+            collect.update_bench(MAIN_CFG)
+        sql = explorer.call_args_list[0].args[0]
+        for minute in (10, 20, 30):
+            for percentile, suffix in ((0.5, 50), (0.75, 75)):
+                self.assertIn(f"percentile_cont({percentile}) within group (order by pm.lh_t[{minute + 1}]) "
+                              f"l{minute}_{suffix}", sql)
+
+
+class RulesTest(unittest.TestCase):
+    def flags(self, match, bench=None, baseline=None):
+        return {f["id"]: f for f in rules.flags(match, HERO_CFG, bench, baseline, str, str)}
+
+    def test_deaths_bad_flag_starts_at_seven(self):
+        self.assertNotIn("R-DEATHS", self.flags({"d": 6}))
+        self.assertEqual(self.flags({"d": 7}).get("R-DEATHS", {}).get("sev"), rules.BAD)
+
+    def test_gpm_warning_starts_at_minus_fifteen_percent(self):
+        self.assertNotIn("R-GPM", self.flags({"gpm": 430}, baseline=500))
+        self.assertEqual(self.flags({"gpm": 425}, baseline=500).get("R-GPM", {}).get("sev"), rules.WARN)
+
+    def test_core_warning_requires_more_than_two_minutes_late(self):
+        bench = {"timing": {"radiance": 18}}
+        self.assertNotIn("R-CORE", self.flags({"buys": {"radiance": 20}}, bench))
+        flags = self.flags({"buys": {"radiance": 20.1}}, bench)
+        self.assertEqual(flags.get("R-CORE", {}).get("sev"), rules.WARN)
+
+    def test_equal_timing_is_at_the_median(self):
+        buys = {"radiance": 18.2, "power_treads": 7}
+        flags = self.flags({"buys": buys}, {"timing": buys})
+        for rule in ("R-CORE", "R-BOOTS"):
+            self.assertEqual(flags[rule]["sev"], rules.GOOD)
+            self.assertIn("на уровне медианы профи", flags[rule]["text"])
+
+    def test_total_cs_after_thirty_labels_estimate_for_both_severities(self):
+        bench = {"lh": {"10": [30, 40, 50], "20": [100, 120, 140], "30": [200, 240, 280]}}
+        for lh, severity in ((200, rules.WARN), (400, rules.GOOD)):
+            flag = self.flags({"dur": 40 * 60, "lh": lh}, bench)["R-CSTOTAL"]
+            self.assertEqual(flag["sev"], severity)
+            self.assertIn("оценка по темпу 20–30 минут", flag["text"])

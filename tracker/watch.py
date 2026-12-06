@@ -10,8 +10,10 @@ import json
 import os
 import sys
 import time
+from contextlib import ExitStack, contextmanager
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import local_ai  # noqa: E402
 import od  # noqa: E402
 import publish  # noqa: E402
 from collect import save  # noqa: E402
@@ -26,6 +28,14 @@ AFTER_GAME_LIMIT_MIN = 20  # дольше не ждём: дальше катку
 LOCK_WAIT_SEC = 300        # --after-game ждёт, пока плановый запуск отпустит update.lock
 
 
+def valid_id(key):
+    try:
+        mid = int(key)
+        return mid > 0 and str(mid) == key
+    except ValueError:
+        return False
+
+
 def _valid_state(state):
     if not isinstance(state, dict):
         return False
@@ -35,7 +45,12 @@ def _valid_state(state):
     pending = state.get("pending", {})
     if not isinstance(pending, dict):
         return False
-    return all(v is None or (isinstance(v, (int, float)) and not isinstance(v, bool)) for v in pending.values())
+    seen = state.get("seen", {})
+    return (isinstance(seen, dict)
+            and all(isinstance(ids, list) and all(type(mid) is int and mid > 0 for mid in ids)
+                    for ids in seen.values())
+            and all(v is None or (isinstance(v, (int, float)) and not isinstance(v, bool))
+                    for k, v in pending.items() if valid_id(k)))
 
 
 def read_state():
@@ -59,44 +74,46 @@ def read_state():
     return state, False, None
 
 
-def load_state():
-    state, first_run, _ = read_state()
-    return state, first_run
-
-
 def save_state(state):
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     save(STATE, state)
 
 
-def discover(cfg, state, first_run):
-    old_last = state["last"]
-    last = old_last
-    new = []
-    errors = []
+def recent_matches(cfg):
+    recent, errors = {}, []
     for player in cfg["players"]:
         aid = player["account_id"]
         try:
-            rows = od.get("players/%d/recentMatches" % aid)
+            recent[str(aid)] = od.get("players/%d/recentMatches" % aid)
         except Exception as e:  # noqa: BLE001
             errors.append("recentMatches %d: %s" % (aid, e))
-            continue
+    return recent, errors
+
+
+def discover(cfg, state, recent):
+    # Старый last остаётся границей миграции и больше не продвигается.
+    new = []
+    seen = state.setdefault("seen", {})
+    known = {mid for ids in seen.values() for mid in ids}
+    for aid, rows in recent.items():
+        first = aid not in seen and not state["last"]
+        player_ids = set(seen.get(aid, []))
         for row in rows:
             mid = row["match_id"]
-            last = max(last, mid)
-            if first_run or mid <= old_last or str(mid) in state["pending"]:
-                continue
-            if str(row["hero_id"]) not in cfg["heroes"]:
-                continue
-            state["pending"][str(mid)] = None
-            new.append(mid)
-    state["last"] = last
-    return new, errors
+            key = str(mid)
+            if (not first and mid > state["last"] and mid not in known
+                    and key not in state["pending"] and str(row["hero_id"]) in cfg["heroes"]):
+                state["pending"][key] = None
+                new.append(mid)
+            known.add(mid)
+            player_ids.add(mid)
+        seen[aid] = sorted(player_ids)
+    return new
 
 
-def request_pending(state, now):
+def request_pending(pending, now):
     errors = []
-    for key, ordered in state["pending"].items():
+    for key, ordered in pending.items():
         if ordered is not None:
             continue
         try:
@@ -104,40 +121,51 @@ def request_pending(state, now):
         except Exception as e:  # noqa: BLE001
             errors.append("request %s: %s" % (key, e))
         else:
-            state["pending"][key] = int(now)
-            save_state(state)
+            pending[key] = int(now)
     return errors
 
 
-def find_ready(state, now):
+def find_ready(pending, now):
     ready = []
     errors = []
-    for key, ordered in state["pending"].items():
+    for key, ordered in pending.items():
+        expired = ordered is not None and now - ordered >= POLL_TIMEOUT_MIN * 60
         try:
-            detail = od.get("matches/%s" % key)
+            parsed = od.get("matches/%s" % key).get("version")
         except Exception as e:  # noqa: BLE001
             errors.append("matches %s: %s" % (key, e))
-            continue
-        if detail.get("version") or (ordered is not None and now - ordered > POLL_TIMEOUT_MIN * 60):
+            parsed = False
+        if parsed or expired:
             ready.append(int(key))
-    return sorted(ready), errors
+    return ready, errors
 
 
 def process_ready(ids):
     ids_arg = ",".join(str(mid) for mid in ids)
-    def generate(checkout):
-        env = {**os.environ, "PYTHONIOENCODING": "utf-8", "DOTA_OD_CACHE": od.CACHE}
-        publish.checked(publish.run(checkout, [sys.executable, "tracker/collect.py", "--refetch", ids_arg], 600,
-                                    env=env), "collect")
-        actions = ["collect " + ids_arg]
-        # С ключами — разбор моделью; без ключей ai.py только пишет ai_inputs.json для разбора на сайте.
-        publish.checked(publish.run(checkout, [sys.executable, "tracker/ai.py", "--limit", "3"], 600,
-                                    env=env), "ai")
-        actions.append("ai" if os.environ.get("GROQ_API_KEY") or os.environ.get("GEMINI_API_KEY") else "ai_inputs")
-        return actions
 
-    actions = publish.publish(ROOT, ["docs/data"], "watch: катка " + ids_arg, generate)
-    return actions + ["данные опубликованы"]
+    def generate(checkout):
+        env = {**publish.child_env(), "DOTA_OD_CACHE": od.CACHE}
+        args = [sys.executable, "tracker/collect.py", "--refetch", ids_arg]
+        result = publish.run(checkout, args, 600, env=env)
+        output = publish.checked(result, "collect")
+        lines = output.splitlines()
+        # Старый сборщик при пропуске возвращал ошибку; его успешный результат означает полный набор.
+        done = ids
+        if lines and lines[-1].startswith("refetched: "):
+            done = json.loads(lines.pop().split(": ", 1)[1])
+        return done, publish.summary("\n".join(lines), result.stderr)
+
+    (done, summary), notices = publish.publish(ROOT, ["docs/data"], "watch: катка " + ids_arg, generate)
+    return set(done), ["collect " + ids_arg, summary, *notices]
+
+
+def process_ai(actions, errors):
+    try:
+        summary, notices = publish.publish(ROOT, publish.AI_PATHS, "watch: разбор каток",
+                                           lambda checkout: local_ai.generate(checkout, "3", 600))
+        actions.extend(["ai", summary, *notices])
+    except Exception as e:  # noqa: BLE001
+        errors.append("разбор моделью: %s" % e)
 
 
 def write_log(new_count, waiting, actions, errors, had_ready):
@@ -146,7 +174,7 @@ def write_log(new_count, waiting, actions, errors, had_ready):
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
     clean = lambda s: " ".join(str(s).split())
     line = time.strftime("%Y-%m-%d %H:%M ") + "новых %d, ждут %d; %s" % (
-        new_count, waiting, clean("; ".join(map(str, actions)) or "обработки не было"))
+        new_count, waiting, clean("; ".join(str(a) for a in actions if a) or "обработки не было"))
     lines = [line]
     if errors:
         lines.append("ошибки: " + clean(" | ".join(map(str, errors)))[-1500:])
@@ -162,35 +190,57 @@ def write_log(new_count, waiting, actions, errors, had_ready):
 def poll():
     with open(CONFIG, encoding="utf-8") as f:
         cfg = json.load(f)
-    state, first_run, problem = read_state()
+    recent, errors = recent_matches(cfg)
+    with publish.update_lock(ROOT):
+        state, _, problem = read_state()
+        if problem:
+            errors.insert(0, problem)
+        new = discover(cfg, state, recent)
+        save_state(state)
+    pending = {}
+    for key, ordered in state["pending"].items():
+        if valid_id(key):
+            pending[key] = ordered
+        else:
+            errors.append("некорректный ID в pending: %r" % key)
+
     now = time.time()
-    # last == 0 — мы ещё не знаем ни одной катки (например, --after-game начал с чистого состояния и ничего
-    # не нашёл): только запоминаем последнюю, иначе все 20 недавних каток уйдут на повторный разбор.
-    new, errors = discover(cfg, state, first_run or not state["last"])
-    if problem:
-        errors.insert(0, problem)
-    save_state(state)
-    errors.extend(request_pending(state, now))
-    ready, ready_errors = find_ready(state, now)
+    errors.extend(request_pending(pending, now))
+    ready, ready_errors = find_ready(pending, now)
     errors.extend(ready_errors)
+    with publish.update_lock(ROOT):
+        state, _, problem = read_state()
+        if problem:
+            errors.append(problem)
+        queue = state["pending"]
+        for key, ordered in pending.items():
+            if ordered is not None and key in queue and queue[key] is None:
+                queue[key] = ordered
+        save_state(state)
+        ids = sorted(mid for mid in set(new) | set(ready) if str(mid) in queue)
+
     actions = ["обнаружены " + ",".join(map(str, new))] if new else []
-    # Новые публикуем сразу (без разбора) и оставляем ждать разбора; готовые — окончательно.
-    ids = sorted(set(new) | set(ready))
     if ids:
         try:
-            actions.extend(process_ready(ids))
-            for mid in ready:
-                state["pending"].pop(str(mid), None)
-            save_state(state)
+            done, notices = process_ready(ids)
+            actions.extend(notices)
         except Exception as e:  # noqa: BLE001
             errors.append("обработка %s: %s" % (",".join(map(str, ids)), e))
+        else:
+            with publish.update_lock(ROOT):
+                state, _, problem = read_state()
+                if problem:
+                    errors.append(problem)
+                for mid in done.intersection(ready):
+                    state["pending"].pop(str(mid), None)
+                save_state(state)
+            process_ai(actions, errors)
     write_log(len(new), len(state["pending"]), actions, errors, bool(ids))
 
 
 def main():
     try:
-        with publish.update_lock(ROOT):
-            poll()
+        poll()
     except publish.Busy:
         return
     except Exception as exc:  # задача запускается без консоли
@@ -198,6 +248,22 @@ def main():
             write_log(0, 0, [], ["сбой: %s: %s" % (type(exc).__name__, exc)], False)
         except OSError:
             pass
+
+
+@contextmanager
+def after_game_lock(sleep):
+    deadline = time.time() + LOCK_WAIT_SEC
+    while True:
+        with ExitStack() as stack:
+            try:
+                stack.enter_context(publish.update_lock(ROOT))
+            except publish.Busy:
+                if time.time() >= deadline:
+                    raise
+            else:
+                yield
+                return
+        sleep(5)
 
 
 def appeared(cfg, match_id):
@@ -213,58 +279,54 @@ def after_game(match_id, sleep=time.sleep):
     """Конец катки: заказать её у OpenDota, дождаться появления и сразу опубликовать. Пишет итог в лог."""
     with open(CONFIG, encoding="utf-8") as f:
         cfg = json.load(f)
-    state, _, problem = read_state()
-    if problem:
-        write_log(0, 0, [], [problem], False)
-    prev_last = state["last"]
-    # Плановый запуск не должен публиковать её второй раз, но после разбора — должен: держим в pending.
-    state["last"] = max(state["last"], match_id)
-    state["pending"].setdefault(str(match_id), None)
-    save_state(state)
+    key = str(match_id)
+    with after_game_lock(sleep):
+        state, _, problem = read_state()
+        if problem:
+            save_state(state)
+            write_log(0, 0, [], [problem], False)
+        queued = key in state["pending"]
+        ordered = state["pending"].get(key)
     errors, actions = [], []
     started = time.time()
-    requested = found = False
     while True:
-        try:
-            if not requested:
+        if ordered is None:
+            try:
                 od.post("request/%d" % match_id)  # Steam мог ещё не отдать катку — тогда повторим
-                requested = True
-                state, _ = load_state()
-                if str(match_id) in state["pending"]:
-                    state["pending"][str(match_id)] = int(time.time())
-                    save_state(state)
+                ordered = int(time.time())
+            except Exception as e:  # noqa: BLE001
+                errors = ["OpenDota: %s" % e]
+        try:
             found = appeared(cfg, match_id)
         except Exception as e:  # noqa: BLE001
             errors = ["OpenDota: %s" % e]
+            found = False
         if found or time.time() - started > AFTER_GAME_LIMIT_MIN * 60:
             break
         sleep(AFTER_GAME_STEP_SEC)
     if found:
-        errors = []
-        deadline = time.time() + LOCK_WAIT_SEC
-        while True:
-            try:
-                with publish.update_lock(ROOT):
-                    actions = process_ready([match_id])
-                actions.insert(0, "после игры за %d с" % (time.time() - started))
-                break
-            except publish.Busy:
-                if time.time() >= deadline:
-                    errors.append("обработка %d: занято плановым запуском" % match_id)
-                    break
-                sleep(5)
-            except Exception as e:  # noqa: BLE001
-                errors.append("обработка %d: %s" % (match_id, e))
-                break
+        if ordered is not None:
+            errors = []
+        try:
+            with after_game_lock(sleep):
+                state, _, problem = read_state()
+                if problem:
+                    errors.append(problem)
+                pending = state["pending"]
+                if queued and key not in pending and not problem:
+                    return True  # плановый запуск уже закончил обработку
+                if pending.get(key) is None:
+                    pending[key] = ordered
+                save_state(state)
+            _, notices = process_ready([match_id])
+            actions = ["после игры за %d с" % (time.time() - started), *notices]
+            process_ai(actions, errors)
+        except Exception as e:  # noqa: BLE001
+            errors.append("обработка %d: %s" % (match_id, e))
     else:
         errors.append("катка %d не появилась в OpenDota за %d мин (лобби с ботами туда не попадают)"
                       % (match_id, AFTER_GAME_LIMIT_MIN))
-        state, _ = load_state()  # вернуть как было: если катка всё же появится, её найдёт плановый запуск
-        state["pending"].pop(str(match_id), None)
-        if state["last"] == match_id:
-            state["last"] = prev_last
-        save_state(state)
-    write_log(0, len(load_state()[0]["pending"]), actions, errors, found)
+    write_log(0, len(state["pending"]), actions, errors, found)
     return found
 
 

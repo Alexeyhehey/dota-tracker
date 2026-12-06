@@ -37,21 +37,25 @@ class WatchTest(unittest.TestCase):
         with open(watch.CONFIG, "w", encoding="utf-8") as f:
             json.dump(cfg, f)
 
-    def run_watch(self, recent, detail=None, changes=False, state=None, request_error=None, push_code=0):
+    def run_watch(self, recent, detail=None, changes=False, state=None, request_error=None, push_code=0,
+                  collect_out=None, ai_code=0):
         if state is not None:
             watch.save_state(state)
         self.commands = []
 
         def fake_get(path):
-            if path == "players/1/recentMatches":
-                return recent
+            if path.endswith("/recentMatches"):
+                return recent(path) if callable(recent) else recent
             if path.startswith("matches/"):
-                return detail or {}
+                return detail(path) if callable(detail) else detail or {}
             raise AssertionError(path)
 
         def fake_run(checkout, cmd, *args, **kwargs):
             self.commands.append((cmd, kwargs))
-            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            if cmd[1] == "tracker/ai.py":
+                return subprocess.CompletedProcess(cmd, ai_code, stdout="ошибка модели", stderr="предупреждение AI")
+            stdout, stderr = collect_out or ("refetched: [%s]" % cmd[-1], "")
+            return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr=stderr)
 
         def fake_publish(root, paths, message, generate):
             actions = generate(Path(self.tmp.name))
@@ -59,13 +63,14 @@ class WatchTest(unittest.TestCase):
                 self.commands.append((["publish", message, *paths], {}))
             if push_code:
                 raise RuntimeError("git push")
-            return actions
+            return actions, ["данные опубликованы"]
 
         get = Mock(side_effect=fake_get)
         post = Mock(side_effect=request_error)
         run = Mock(side_effect=fake_run)
         with patch.object(watch.od, "get", get), patch.object(watch.od, "post", post), \
-                patch.object(watch.publish, "run", run), patch.object(watch.publish, "publish", side_effect=fake_publish):
+                patch.object(watch.publish, "run", run), \
+                patch.object(watch.publish, "publish", side_effect=fake_publish):
             watch.main()
         return get, post, run
 
@@ -77,12 +82,12 @@ class WatchTest(unittest.TestCase):
         expected = [sys.executable, "tracker/collect.py", "--refetch", str(match_id)]
         self.assertTrue(any(cmd == expected for cmd, _ in self.commands))
 
-    def test_first_run_only_remembers_last(self):
+    def test_first_run_only_remembers_recent_ids(self):
         _, post, run = self.run_watch([
             {"match_id": 102, "hero_id": 67},
             {"match_id": 101, "hero_id": 67},
         ])
-        self.assertEqual({"last": 102, "pending": {}}, self.state())
+        self.assertEqual({"last": 0, "pending": {}, "seen": {"1": [101, 102]}}, self.state())
         post.assert_not_called()
         run.assert_not_called()
 
@@ -94,12 +99,12 @@ class WatchTest(unittest.TestCase):
         post.assert_called_once_with("request/101")
         self.assert_collect(101)  # на сайт сразу, не дожидаясь разбора
         self.assertTrue(any(cmd == ["publish", "watch: катка 101", "docs/data"] for cmd, _ in self.commands))
-        self.assertEqual({"last": 101, "pending": {"101": NOW}}, self.state())  # и ещё раз после разбора
+        self.assertEqual({"last": 100, "pending": {"101": NOW}, "seen": {"1": [101]}}, self.state())
 
-    def test_request_failure_is_durable_and_retried_after_cursor_moves(self):
+    def test_request_failure_is_durable_and_retried_after_discovery(self):
         self.run_watch([{"match_id": 101, "hero_id": 67}], state={"last": 100, "pending": {}},
                        request_error=OSError("temporary"))
-        self.assertEqual(self.state(), {"last": 101, "pending": {"101": None}})
+        self.assertEqual(self.state(), {"last": 100, "pending": {"101": None}, "seen": {"1": [101]}})
         _, post, _ = self.run_watch([])
         post.assert_called_once_with("request/101")
         self.assertEqual(self.state()["pending"], {"101": NOW})
@@ -118,7 +123,7 @@ class WatchTest(unittest.TestCase):
         )
         post.assert_not_called()
         run.assert_not_called()
-        self.assertEqual({"last": 101, "pending": {}}, self.state())
+        self.assertEqual({"last": 100, "pending": {}, "seen": {"1": [101]}}, self.state())
 
     def test_version_refetches_and_commits(self):
         self.run_watch(
@@ -147,6 +152,76 @@ class WatchTest(unittest.TestCase):
         self.assertEqual({}, self.state()["pending"])
 
 
+    def test_pending_updates_from_another_writer_survive_detail_wait(self):
+        def detail(_):
+            with watch.publish.update_lock(watch.ROOT):
+                state, _, _ = watch.read_state()
+                state["pending"]["102"] = NOW
+                watch.save_state(state)
+            return {"version": 1}
+
+        self.run_watch([], detail=detail, state={"last": 100, "pending": {"101": NOW}})
+        self.assertEqual(self.state()["pending"], {"102": NOW})
+
+    def test_partial_refetch_publishes_ready_match_and_keeps_expired_unavailable_one(self):
+        def detail(path):
+            if path == "matches/101":
+                raise OSError("детали недоступны")
+            return {"version": 1}
+
+        self.run_watch([], detail=detail, changes=True, collect_out=("refetched: [102]", ""),
+                       state={"last": 100, "pending": {"101": NOW - 45 * 60, "102": NOW}})
+        self.assert_collect("101,102")
+        self.assertIn((["publish", "watch: катка 101,102", "docs/data"], {}), self.commands)
+        self.assertEqual(self.state()["pending"], {"101": NOW - 45 * 60})
+
+    def test_model_failure_happens_after_data_publication_and_queue_update(self):
+        self.run_watch([], detail={"version": 1}, changes=True, ai_code=1,
+                       state={"last": 100, "pending": {"101": NOW}})
+        self.assertEqual([cmd[1] for cmd, _ in self.commands],
+                         ["tracker/collect.py", "watch: катка 101", "tracker/ai.py"])
+        self.assertEqual(self.state()["pending"], {})
+        self.assertIn("данные опубликованы", self.log())
+        self.assertIn("ошибка модели", self.log())
+
+    def test_model_keys_reach_only_ai_child(self):
+        with patch.dict(os.environ, {"GROQ_API_KEY": "groq-test", "GEMINI_API_KEY": "gemini-test"}):
+            self.run_watch([], detail={"version": 1}, state={"last": 100, "pending": {"101": NOW}})
+        collect_env, ai_env = [kwargs["env"] for _, kwargs in self.commands]
+        for key in ("GROQ_API_KEY", "GEMINI_API_KEY"):
+            self.assertNotIn(key, collect_env)
+            self.assertTrue(ai_env[key])
+
+    def test_late_lower_id_for_another_player_is_discovered(self):
+        with open(watch.CONFIG, "w", encoding="utf-8") as f:
+            json.dump({"players": [{"account_id": 1}, {"account_id": 2}], "heroes": {"67": {}}}, f)
+
+        def first(path):
+            if path.startswith("players/2/"):
+                raise OSError("временно недоступно")
+            return [{"match_id": 110, "hero_id": 67}]
+
+        self.run_watch(first, detail={"version": 1}, state={"last": 100, "pending": {}})
+        _, post, _ = self.run_watch(lambda path: [{"match_id": 105 if "/2/" in path else 110, "hero_id": 67}])
+        post.assert_called_once_with("request/105")
+
+    def test_invalid_pending_ids_do_not_block_valid_match(self):
+        bad = {"-1": None, "0": None, "bad": "ошибочная запись"}
+        _, post, _ = self.run_watch([], detail={"version": 1}, state={"last": 100, "pending": {**bad, "101": NOW}})
+        post.assert_not_called()
+        self.assert_collect(101)
+        self.assertEqual(self.state()["pending"], bad)
+        self.assertIn("некорректный ID", self.log())
+
+    def test_child_warnings_from_stdout_and_stderr_are_bounded(self):
+        self.run_watch([], detail={"version": 1},
+                       collect_out=("эталоны не обновлены: " + "x" * 900 + "\nrefetched: [101]", "stderr collect"),
+                       state={"last": 100, "pending": {"101": NOW}})
+        log = self.log()
+        for warning in ("эталоны не обновлены", "stderr collect", "предупреждение AI"):
+            self.assertIn(warning, log)
+        self.assertNotIn("x" * 401, log)
+
     def run_after_game(self, appear_after, changes=True, state=None, post_error=None, busy=0):
         """appear_after — с какой по счёту проверки катка видна в списке матчей (None — не появится)."""
         watch.save_state(state or {"last": 100, "pending": {}})
@@ -168,7 +243,7 @@ class WatchTest(unittest.TestCase):
             actions = generate(Path(self.tmp.name))
             if changes:
                 self.commands.append(["publish", message, *paths])
-            return actions
+            return actions, ["данные опубликованы"]
 
         real_lock = watch.publish.update_lock
 
@@ -196,7 +271,8 @@ class WatchTest(unittest.TestCase):
             return f.read()
 
     def test_after_game_waits_for_opendota_then_publishes(self):
-        found, post, checks = self.run_after_game(appear_after=3)
+        found, post, checks = self.run_after_game(appear_after=3, state={"last": 100, "pending": {},
+                                                                      "seen": {"1": [105]}})
         self.assertTrue(found)
         post.assert_called_once_with("request/105")
         self.assertEqual(3, len(checks))
@@ -204,7 +280,7 @@ class WatchTest(unittest.TestCase):
         self.assertIn([sys.executable, "tracker/collect.py", "--refetch", "105"], self.commands)
         self.assertIn(["publish", "watch: катка 105", "docs/data"], self.commands)
         # Плановый запуск её не перепубликует сразу, но после разбора — да.
-        self.assertEqual({"last": 105, "pending": {"105": NOW}}, self.state())
+        self.assertEqual({"last": 100, "pending": {"105": NOW}, "seen": {"1": [105]}}, self.state())
         self.assertIn("после игры за 60 с", self.log())
 
     def test_after_game_retries_request_when_steam_is_late(self):
@@ -219,7 +295,7 @@ class WatchTest(unittest.TestCase):
         self.assertEqual([5, 5], self.sleeps)
         self.assertIn(["publish", "watch: катка 105", "docs/data"], self.commands)
 
-    def test_after_game_gives_up_and_restores_state(self):
+    def test_after_game_gives_up_and_keeps_state(self):
         found, _, checks = self.run_after_game(appear_after=None)
         self.assertFalse(found)
         self.assertEqual([], self.commands)
@@ -246,7 +322,7 @@ class WatchTest(unittest.TestCase):
         self.assertIn("повреждён", self.log())
         with open(watch.STATE + ".bad", "rb") as f:
             self.assertEqual(b"\0" * 32, f.read())
-        self.assertEqual({"last": 102, "pending": {}}, self.state())
+        self.assertEqual({"last": 0, "pending": {}, "seen": {"1": [101, 102]}}, self.state())
 
     def test_wrong_type_state_is_corrupt(self):
         for raw in (b"[]", b'{"last": "x"}', b'{"last": 1, "pending": []}', b'{"last": true}',
@@ -295,7 +371,7 @@ class WatchTest(unittest.TestCase):
         _, post, run = self.run_watch([{"match_id": 102, "hero_id": 67}, {"match_id": 101, "hero_id": 67}])
         post.assert_not_called()
         run.assert_not_called()
-        self.assertEqual({"last": 102, "pending": {}}, self.state())
+        self.assertEqual({"last": 0, "pending": {}, "seen": {"1": [101, 102]}}, self.state())
 
     def test_cli_after_game_failure_goes_to_log(self):
         with patch.object(watch, "after_game", side_effect=RuntimeError("kaput")) as after:
