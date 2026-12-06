@@ -24,7 +24,7 @@ Integration (Valve сама шлёт JSON на 127.0.0.1), файлов трек
 - процесс — с приоритетом BELOW_NORMAL, фоновые потоки — LOWEST. Замер: overlay.py --bench.
 
 Запуск: pythonw tracker/overlay.py        — оверлей (заменяет голосовой coach.py, порт тот же: 3010)
-        python tracker/overlay.py --demo  — показать окно на симуляции 32 минут за ~30 секунд
+        python tracker/overlay.py --demo  — окно симуляции на 33 минуты игры, по игровой минуте в секунду
         python tracker/overlay.py --test  — напечатать кадры симуляции в консоль, без окна
         python tracker/overlay.py --bench — процессорное время модели и решений о перерисовке на 40-минутном матче
 """
@@ -376,7 +376,7 @@ class OverlayModel:
         return True
 
     def _tips(self, enemies, hero_id):
-        """Три совета по пику врагов (кэш: кадр строится десять раз в секунду). Нет данных драфта — []."""
+        """Три совета по пику врагов (опрос модели до 4 раз в секунду). Нет данных драфта — []."""
         key = (tuple(enemies), hero_id)
         if self._tips_cache[0] != key:
             tips = []
@@ -524,10 +524,9 @@ class OverlayModel:
         if f["item"]:
             f["item"]["icon"] = "items/" + core
 
-        if deaths >= (self.config.get("goals") or {}).get("deaths_max", 4):  # только когда лимит уже набран
-            limit = (self.config.get("goals") or {}).get("deaths_max", 4)
-            f["deaths"] = {"count": deaths, "limit": limit,
-                           "color": GOOD if deaths < limit else WARN if deaths == limit else BAD}
+        limit = (self.config.get("goals") or {}).get("deaths_max", 4)
+        if deaths >= limit:
+            f["deaths"] = {"count": deaths, "limit": limit, "color": WARN if deaths == limit else BAD}
 
         # всплывающие фразы и советы во время игры убраны по просьбе Алекса (05.12): только 1–2 главных числа.
         # Исключения — две короткие плашки по делу (05.12): нет выкупа после 25-й и напоминание о стаке.

@@ -54,9 +54,9 @@ def _valid_state(state):
 
 
 def read_state():
-    """(состояние, первый запуск, проблема). Битый файл откладывается в watch.json.bad, наблюдатель начинает заново."""
+    """(состояние, проблема). Битый файл откладывается в watch.json.bad, наблюдатель начинает заново."""
     if not os.path.exists(STATE):
-        return {"last": 0, "pending": {}}, True, None
+        return {"last": 0, "pending": {}}, None
     try:
         with open(STATE, encoding="utf-8") as f:
             state = json.load(f)
@@ -68,14 +68,13 @@ def read_state():
             os.replace(STATE, STATE + ".bad")
         except OSError:
             pass
-        return {"last": 0, "pending": {}}, True, "файл состояния повреждён, начинаю заново, копия в watch.json.bad"
+        return {"last": 0, "pending": {}}, "файл состояния повреждён, начинаю заново, копия в watch.json.bad"
     state.setdefault("last", 0)
     state.setdefault("pending", {})
-    return state, False, None
+    return state, None
 
 
 def save_state(state):
-    os.makedirs(os.path.dirname(STATE), exist_ok=True)
     save(STATE, state)
 
 
@@ -192,7 +191,7 @@ def poll():
         cfg = json.load(f)
     recent, errors = recent_matches(cfg)
     with publish.update_lock(ROOT):
-        state, _, problem = read_state()
+        state, problem = read_state()
         if problem:
             errors.insert(0, problem)
         new = discover(cfg, state, recent)
@@ -209,7 +208,7 @@ def poll():
     ready, ready_errors = find_ready(pending, now)
     errors.extend(ready_errors)
     with publish.update_lock(ROOT):
-        state, _, problem = read_state()
+        state, problem = read_state()
         if problem:
             errors.append(problem)
         queue = state["pending"]
@@ -228,7 +227,7 @@ def poll():
             errors.append("обработка %s: %s" % (",".join(map(str, ids)), e))
         else:
             with publish.update_lock(ROOT):
-                state, _, problem = read_state()
+                state, problem = read_state()
                 if problem:
                     errors.append(problem)
                 for mid in done.intersection(ready):
@@ -281,7 +280,7 @@ def after_game(match_id, sleep=time.sleep):
         cfg = json.load(f)
     key = str(match_id)
     with after_game_lock(sleep):
-        state, _, problem = read_state()
+        state, problem = read_state()
         if problem:
             save_state(state)
             write_log(0, 0, [], [problem], False)
@@ -309,7 +308,7 @@ def after_game(match_id, sleep=time.sleep):
             errors = []
         try:
             with after_game_lock(sleep):
-                state, _, problem = read_state()
+                state, problem = read_state()
                 if problem:
                     errors.append(problem)
                 pending = state["pending"]
