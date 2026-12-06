@@ -137,6 +137,44 @@ class OverlayChanceTest(unittest.TestCase):
         self.assertNotIn("драка", self.line(state(overlay.IN_GAME, 602, match="8")))
 
 
+def tk_available():
+    try:
+        import tkinter
+        tkinter.Tk().destroy()
+        return True
+    except Exception:  # noqa: BLE001 — нет tkinter или дисплея
+        return False
+
+
+@unittest.skipUnless(tk_available(), "нужен tkinter и дисплей")
+class WindowChanceTest(unittest.TestCase):
+    def test_row_is_drawn_and_redrawn_on_change(self):
+        m = overlay.OverlayModel(config=CONFIG, bench={}, levels={}, item_ru={}, last_goals={}, const=CONST,
+                                 draft_data={"heroes": {}}, sample_path=None, winprob_model=MODEL)
+        temp = self.enterContext(tempfile.TemporaryDirectory())
+        win = overlay.OverlayWindow(m, x=10, y=10, icons=overlay.IconStore(const={}, cache_dir=temp, fetch=lambda u: None),
+                                    backdrop="#334455")
+        self.addCleanup(win.root.destroy)
+
+        def texts(st):
+            m.handle(st)
+            win.update(m.frame())
+            return [win.canvas.itemcget(i, "text") for i in win.canvas.find_all() if win.canvas.type(i) == "text"]
+
+        shown = texts(state(overlay.HERO_SELECTION))
+        self.assertIn("ШАНС ПОБЕДЫ", shown)
+        self.assertIn("%d %%" % round(100 * sig(0.6)), shown)
+        self.assertIn("по драфту", shown)
+        texts(state(overlay.IN_GAME, 600))
+        height = win._geom[1]
+        shown = texts(state(overlay.IN_GAME, 601, own=3))
+        self.assertTrue(any(t.startswith("счёт 3:0 · драка 3:0 +") for t in shown), shown)
+        self.assertEqual(win._geom[1], height)  # строка той же высоты: окно не прыгает
+        full = win.stats["full"]
+        texts(state(overlay.IN_GAME, 602, own=3))
+        self.assertEqual(win.stats["full"], full)  # шанс не изменился — без полной перерисовки
+
+
 class FitTest(unittest.TestCase):
     def setUp(self):
         path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "winprob_fit.py")

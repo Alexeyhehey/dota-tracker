@@ -1,10 +1,11 @@
 """Шанс победы: сбор выборки с OpenDota и подгонка двух моделей. Пишет docs/data/winprob.json.
 
-python tools/winprob_fit.py fetch [страниц публичных матчей] [разобранных матчей]   выборка в .cache/winprob/
-python tools/winprob_fit.py fit                                                    подгонка и проверка на отложенных матчах
+python tools/winprob_fit.py fetch [страниц драфтов] [страниц игр]   выборка в .cache/winprob/ (страница — один запрос)
+python tools/winprob_fit.py fit                                    подгонка и проверка на отложенных матчах
 
-Модель драфта: логистическая регрессия, вес у каждого героя (свой +1, чужой -1) и смещение стороны.
-Модель в игре: шанс драфта + разница счёта убийств с поправкой на минуту. Только то, что игрок и так видит на экране."""
+Модель драфта: логистическая регрессия, вес у каждого героя (свой +1, чужой -1) и смещение стороны; рейтинговые матчи.
+Модель в игре: шанс драфта + разница счёта убийств с поправкой на минуту; профессиональные матчи (у них есть
+время каждого убийства). Обе модели берут только то, что игрок и так видит на экране."""
 import json
 import math
 import os
@@ -18,7 +19,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE = os.path.join(ROOT, ".cache", "winprob")
 OUT = os.path.join(ROOT, "docs", "data", "winprob.json")
 API = "https://api.opendota.com/api/"
-MODES = {1, 2, 3, 4, 5, 22}  # обычные режимы 5 на 5 с выбором героев
 MAX_MIN = 60
 
 
@@ -27,7 +27,7 @@ def get(path):
         try:
             with urllib.request.urlopen(urllib.request.Request(API + path, headers={"User-Agent": "winprob-fit"}),
                                         timeout=30) as r:
-                time.sleep(0.4)  # вместе с временем ответа — меньше лимита OpenDota без ключа (60 в минуту)
+                time.sleep(11)  # запрос к explorer стоит 10 обычных; лимит без ключа — 60 в минуту
                 return json.load(r)
         except (urllib.error.URLError, OSError, ValueError) as e:
             print("повтор через %d с: %s" % (delay, e), flush=True)
@@ -50,7 +50,7 @@ def save(path, data):
     os.replace(path + ".tmp", path)
 
 
-def fetch(pages, parsed):
+def fetch(pages, game_pages):
     drafts = load("drafts.json", {})
     last = min(map(int, drafts)) if drafts else 10 ** 12
     for _ in range(pages):  # страница — 20 000 рейтинговых матчей All Pick одним запросом к explorer
@@ -65,27 +65,25 @@ def fetch(pages, parsed):
         save(os.path.join(CACHE, "drafts.json"), drafts)
         print("драфты: %d матчей" % len(drafts), flush=True)
     games = load("games.json", {})
-    last = min(map(int, games)) if games else None
-    while len(games) < parsed:
-        ids = [m["match_id"] for m in get("parsedMatches" + ("?less_than_match_id=%d" % last if last else ""))]
-        for mid in ids:
-            last = mid if last is None else min(last, mid)
-            if len(games) >= parsed:
-                break
-            m = get("matches/%d" % mid)
-            players = m.get("players") or []
-            if (len(players) != 10 or m.get("game_mode") not in MODES or (m.get("duration") or 0) < 600
-                    or m.get("radiant_win") is None or any(p.get("kills_log") is None for p in players)):
-                continue
-            kills = sorted((k["time"], 1 if p["isRadiant"] else -1) for p in players for k in p["kills_log"])
-            games[str(mid)] = {"r": [p["hero_id"] for p in players if p["isRadiant"]],
-                               "d": [p["hero_id"] for p in players if not p["isRadiant"]],
-                               "win": int(m["radiant_win"]), "dur": m["duration"], "kills": kills,
-                               "gold": m.get("radiant_gold_adv"), "xp": m.get("radiant_xp_adv")}
-            if len(games) % 20 == 0:
-                save(os.path.join(CACHE, "games.json"), games)
-                print("игры: %d матчей" % len(games), flush=True)
-    save(os.path.join(CACHE, "games.json"), games)
+    last = min(map(int, games)) if games else 10 ** 12
+    for _ in range(game_pages):  # страница — 800 профессиональных матчей (по 10 строк игроков) одним запросом
+        sql = ("SELECT pm.match_id, pm.player_slot, pm.hero_id, pm.kills_log, m.radiant_win, m.duration "
+               "FROM player_matches pm JOIN matches m ON m.match_id = pm.match_id WHERE m.match_id < %d "
+               "AND pm.kills_log IS NOT NULL ORDER BY pm.match_id DESC LIMIT 8000" % last)
+        rows = {}
+        for r in get("explorer?sql=" + urllib.parse.quote(sql))["rows"]:
+            rows.setdefault(r["match_id"], []).append(r)
+        for mid, players in rows.items():
+            last = min(last, mid)
+            if len(players) != 10 or players[0]["radiant_win"] is None or players[0]["duration"] < 600:
+                continue  # в том числе матч, разрезанный границей страницы
+            rad = [p for p in players if p["player_slot"] < 128]
+            kills = sorted((k["time"], 1 if p["player_slot"] < 128 else -1) for p in players for k in p["kills_log"])
+            games[str(mid)] = {"r": [p["hero_id"] for p in rad],
+                               "d": [p["hero_id"] for p in players if p["player_slot"] >= 128],
+                               "win": int(players[0]["radiant_win"]), "dur": players[0]["duration"], "kills": kills}
+        save(os.path.join(CACHE, "games.json"), games)
+        print("игры: %d матчей" % len(games), flush=True)
 
 
 def sigmoid(z):
@@ -172,38 +170,36 @@ def fit():
     wd = fit_logistic([(x, y) for _m, x, y in rows], len(index) + 1, l2)
     base = score(test, [math.log(sum(y for _x, y in train) / (len(train) - sum(y for _x, y in train)))] + [0.0] * len(index))
 
-    def draft_logit(rad, dire):
-        return wd[0] + sum(wd[index[h]] for h in rad if h in index) - sum(wd[index[h]] for h in dire if h in index)
-
+    # В игре: только счёт и минута. Веса героев из рейтинговых матчей на профессиональных не работают, поэтому
+    # драфт здесь не признак: оверлей прибавляет логит драфта как есть (допущение), и на горне шанс не прыгает.
     live = []
     for mid, g in games.items():
-        d = draft_logit(g["r"], g["d"])
         kd = k = 0
         for minute in range(1, min(MAX_MIN, g["dur"] // 60) + 1):
             while k < len(g["kills"]) and g["kills"][k][0] <= minute * 60:
                 kd += g["kills"][k][1]
                 k += 1
-            live.append((int(mid), [(0, 1.0), (1, d), (2, float(kd)), (3, kd * minute / MAX_MIN)], g["win"]))
+            live.append((int(mid), [(0, 1.0), (1, float(kd)), (2, kd * minute / MAX_MIN)], g["win"]))
     ltrain = [(x, y) for mid, x, y in live if mid % 5]
     ltest = [(x, y) for mid, x, y in live if mid % 5 == 0]
-    wl = fit_logistic(ltrain, 4, 0.0)
+    wl = fit_logistic(ltrain, 3, 0.0)
     live_score = score(ltest, wl)
-    prior = score(ltest, [wl[0], 1.0, 0.0, 0.0])
-    print("в игре:", live_score, "\nтолько драфт на тех же строках:", prior, flush=True)
-    wl = fit_logistic([(x, y) for _m, x, y in live], 4, 0.0)
+    live_base = score(ltest, [wl[0], 0.0, 0.0])
+    print("в игре: %s; без счёта на тех же строках: %s" % (live_score, live_base), flush=True)
+    wl = fit_logistic([(x, y) for _m, x, y in live], 3, 0.0)
     save(OUT, {
-        "updated": int(time.time()), "source": "OpenDota: publicMatches и разобранные матчи",
+        "updated": int(time.time()),
+        "source": "OpenDota explorer: рейтинговые матчи (драфт) и профессиональные матчи (счёт по минутам)",
         "draft": {"bias": round(wd[0], 4), "heroes": {str(h): round(wd[index[h]], 4) for h in heroes},
                   "matches": len(rows), "l2": l2, "test": draft_score, "test_base": base},
-        "live": {"bias": round(wl[0], 4), "draft": round(wl[1], 4), "kills": round(wl[2], 4),
-                 "kills_time": round(wl[3], 4), "max_min": MAX_MIN, "matches": len(games), "test": live_score,
-                 "test_draft_only": prior}})
+        "live": {"bias": 0.0, "draft": 1.0, "kills": round(wl[1], 4), "kills_time": round(wl[2], 4),
+                 "max_min": MAX_MIN, "matches": len(games), "test": live_score, "test_base": live_base}})
     print("записан", OUT)
 
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["fetch"]:
-        fetch(int(sys.argv[2]) if len(sys.argv) > 2 else 150, int(sys.argv[3]) if len(sys.argv) > 3 else 300)
+        fetch(int(sys.argv[2]) if len(sys.argv) > 2 else 4, int(sys.argv[3]) if len(sys.argv) > 3 else 3)
     elif sys.argv[1:2] == ["fit"]:
         fit()
     else:
