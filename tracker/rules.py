@@ -5,9 +5,9 @@
 Меняешь правило — поднимай RULES_VERSION, чтобы A/B сравнивал честно.
 """
 
-RULES_VERSION = "r5"  # r2: R-CSTOTAL для неразобранных реплеев; r3: подписи «медиана профи / лучшая четверть профи»,
+RULES_VERSION = "r6"  # r2: R-CSTOTAL для неразобранных реплеев; r3: подписи «медиана профи / лучшая четверть профи»,
                       # ступенчатая цель по крипам (cs_goal); r4: R-GOLDSRC, R-CARRY, R-DISASSEMBLE (05.12)
-
+                      # r6: фактическая роль и пропуски эталонов, оценка крипов после 30, равные тайминги
 # Внутренние имена героев OpenDota (npc_dota_hero_<имя>) — они не меняются при переименованиях.
 EVASION_HEROES = {"phantom_assassin", "windrunner", "brewmaster"}
 EVASION_ITEMS = {"butterfly"}
@@ -57,8 +57,8 @@ def deaths_word(n):
 
 
 def pro_lh_at(lh, minute, col):
-    """Перцентиль профи по крипам (col 0 = p50, 1 = p75, 2 = p90) на произвольной минуте: линейно между 0/10/20/30, дальше — темп 20→30."""
-    pts = [(0, 0)] + [(t, lh[str(t)][col]) for t in (10, 20, 30) if lh.get(str(t))]
+    """Темп крипов по доступным точкам 0/10/20/30 (col 0 = p50, 1 = p75, 2 = p90)."""
+    pts = [(0, 0)] + [(t, q[col]) for t in (10, 20, 30) if (q := lh.get(str(t))) and q[col] is not None]
     for (t0, v0), (t1, v1) in zip(pts, pts[1:]):
         if minute <= t1:
             return v0 + (v1 - v0) * (minute - t0) / (t1 - t0)
@@ -95,6 +95,13 @@ def lh_at(m, minute):
     return s[i] if 0 <= i < len(s) else None
 
 
+def bench_role_note(bench, hcfg):
+    if "lane_role" not in bench or bench["lane_role"] == hcfg.get("lane_role"):
+        return ""
+    role = {1: "лёгкая линия", 2: "мид", 3: "сложная линия", 4: "лес"}.get(bench["lane_role"], "роль неизвестна")
+    return " (эталон: %s)" % role
+
+
 def flags(m, hcfg, bench, baseline_gpm, hname, iname):
     """m — компактная запись матча; hcfg — настройки героя; bench — эталоны профи по герою (или None);
     baseline_gpm — медиана GPM прошлых игр на герое (или None); hname/iname — имена для текста."""
@@ -111,30 +118,39 @@ def flags(m, hcfg, bench, baseline_gpm, hname, iname):
     if not m.get("parsed"):
         add("R-NODATA", INFO, "Реплей не разобран: нет крипов по минутам и таймингов предметов.")
 
+    role = bench_role_note(bench or {}, hcfg)
     if bench:
         for minute in (10, 20, 30):
             v = lh_at(m, minute)
             p = (bench.get("lh") or {}).get(str(minute))
-            if v is None or not p or dur_min < minute:
+            if v is None or not p or None in p[:2] or dur_min < minute:
                 continue
             p50, p75 = p[0], p[1]
             if v < p50:
-                add("R-CS%d" % minute, WARN, "Крипы к %d-й: %d (медиана профи %d, лучшая четверть профи %d)." % (minute, v, p50, p75),
+                add("R-CS%d" % minute, WARN, "Крипы к %d-й: %d (медиана профи %d, лучшая четверть профи %d)%s."
+                    % (minute, v, p50, p75, role),
                     **{"lh%d" % minute: v, "pro_p50": p50, "pro_p75": p75})
             elif v >= p75:
-                add("R-CS%d" % minute, GOOD, "Крипы к %d-й: %d — уровень лучшей четверти профи (%d)." % (minute, v, p75),
+                add("R-CS%d" % minute, GOOD, "Крипы к %d-й: %d — уровень лучшей четверти профи (%d)%s."
+                    % (minute, v, p75, role),
                     **{"lh%d" % minute: v, "pro_p75": p75})
 
         lh = bench.get("lh") or {}
-        if not m.get("parsed") and lh.get("30") and dur_min >= 15 and m.get("lh") is not None:
+        anchors = ("10", "20") if dur_min <= 20 else ("20", "30")
+        if (not m.get("parsed") and dur_min >= 15 and m.get("lh") is not None
+                and all(lh.get(t) and None not in lh[t][:2] for t in anchors)):
             p50, p75 = round(pro_lh_at(lh, dur_min, 0)), round(pro_lh_at(lh, dur_min, 1))
             mins = round(dur_min)
+            estimate = "оценка по темпу 20–30 минут: " if dur_min > 30 else ""
+            header = "Крипы за всю игру: %d за %d мин" % (m["lh"], mins)
             if m["lh"] < p50:
-                add("R-CSTOTAL", WARN, "Крипы за всю игру: %d за %d мин (медиана профи %d, лучшая четверть профи %d)." % (m["lh"], mins, p50, p75),
+                label = ("оценка по темпу 20–30 минут: %d по медиане профи, %d по лучшей четверти"
+                         if estimate else "медиана профи %d, лучшая четверть профи %d") % (p50, p75)
+                add("R-CSTOTAL", WARN, "%s (%s)%s." % (header, label, role),
                     lh=m["lh"], minutes=mins, pro_p50=p50, pro_p75=p75)
             elif m["lh"] >= p75:
-                add("R-CSTOTAL", GOOD, "Крипы за всю игру: %d за %d мин — уровень лучшей четверти профи (%d)." % (m["lh"], mins, p75),
-                    lh=m["lh"], minutes=mins, pro_p75=p75)
+                add("R-CSTOTAL", GOOD, "%s — уровень лучшей четверти профи (%s%d)%s."
+                    % (header, estimate, p75, role), lh=m["lh"], minutes=mins, pro_p75=p75)
 
         timing = bench.get("timing") or {}
         buys = m.get("buys") or {}
@@ -143,17 +159,21 @@ def flags(m, hcfg, bench, baseline_gpm, hname, iname):
             if t is None or med is None:
                 continue
             if t > med + 2:
-                add(rid, WARN, "%s на %s-й минуте (у профи %s)." % (iname(key), fmt(t), fmt(med)),
+                add(rid, WARN, "%s на %s-й минуте (у профи %s)%s." % (iname(key), fmt(t), fmt(med), role),
                     item=key, minute=t, pro_median=med)
             elif t <= med:
-                add(rid, GOOD, "%s на %s-й минуте — быстрее профи (%s)." % (iname(key), fmt(t), fmt(med)),
+                label = "быстрее профи" if t < med else "на уровне медианы профи"
+                add(rid, GOOD, "%s на %s-й минуте — %s (%s)%s." % (iname(key), fmt(t), label, fmt(med), role),
                     item=key, minute=t, pro_median=med)
 
     d = m.get("d")
     dw = ((bench or {}).get("deaths") or {})
     if d is not None and d >= 7:
-        tail = " У профи на этом герое: %s в победах, %s в поражениях." % (fmt(dw["win"]), fmt(dw["loss"])) if dw else ""
-        add("R-DEATHS", BAD, "%d %s.%s" % (d, deaths_word(d), tail), deaths=d, **({"pro_win": dw["win"], "pro_loss": dw["loss"]} if dw else {}))
+        known = {k: dw[k] for k in ("win", "loss") if dw.get(k) is not None}
+        parts = [fmt(v) + (" в победах" if k == "win" else " в поражениях") for k, v in known.items()]
+        tail = " У профи на этом герое: %s%s." % (", ".join(parts), role) if parts else ""
+        add("R-DEATHS", BAD, "%d %s.%s" % (d, deaths_word(d), tail), deaths=d,
+            **{"pro_" + k: v for k, v in known.items()})
     elif d is not None and d <= 3 and dur_min >= 20:
         add("R-DEATHS", GOOD, "Всего %d %s — так и выигрываются игры." % (d, deaths_word(d)), deaths=d)
 

@@ -24,8 +24,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
       - name: Пересобрать и опубликовать данные
@@ -33,33 +33,36 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ github.event_name != 'issues' && secrets.GROQ_API_KEY || '' }}
+          GEMINI_API_KEY: ${{ github.event_name != 'issues' && secrets.GEMINI_API_KEY || '' }}
         run: |
+          export -n GROQ_API_KEY GEMINI_API_KEY
           git config user.name "dota-tracker-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for attempt in 1 2 3; do
-            git fetch origin "$GITHUB_REF"
-            git checkout --detach FETCH_HEAD
-            base=$(git rev-parse HEAD)
+          update() {
+            git fetch origin "$GITHUB_REF" || return
+            git checkout --detach --force FETCH_HEAD || return
+            base=$(git rev-parse HEAD) || return
             if [[ "$GITHUB_EVENT_NAME" != issues ]]; then
-              python tracker/collect.py
-              python tracker/draft.py build
+              python tracker/collect.py || return
+              python tracker/draft.py build || return
             fi
-            python tracker/votes.py
+            python tracker/votes.py || return
             if [[ "$GITHUB_EVENT_NAME" != issues ]]; then
-              python tracker/ai.py --limit 6
+              GROQ_API_KEY="$GROQ_API_KEY" GEMINI_API_KEY="$GEMINI_API_KEY" python tracker/ai.py --limit 6 || return
             fi
-            git add -- docs/data
+            git add -- docs/data || return
             if git diff --cached --quiet -- docs/data; then
-              if [[ "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" == "$base" ]]; then
-                exit 0
-              fi
+              tip=$(git ls-remote origin "$GITHUB_REF" | cut -f1) || return
+              [[ "$tip" == "$base" ]]
             else
-              git commit -m "data: $(date -u '+%F %H:%M')"
-              if git push origin "HEAD:$GITHUB_REF"; then
-                exit 0
-              fi
+              git commit -m "data: $(date -u '+%F %H:%M')" || return
+              git push origin "HEAD:$GITHUB_REF"
+            fi
+          }
+          for attempt in 1 2 3; do
+            if update; then
+              exit 0
             fi
             sleep 10
           done

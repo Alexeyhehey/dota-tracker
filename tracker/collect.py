@@ -77,7 +77,9 @@ def update_bench(cfg, force=False):
         "GROUP BY pm.match_id, pm.hero_id, pm.lane_role, x->>'key') s GROUP BY 1, 2, 3"
         % (ids, since, ",".join("'%s'" % k for k in keys)))
     out = {"updated": int(time.time()), "source": "https://www.opendota.com/explorer",
-           "note": "Турнирные матчи OpenDota за 365 дней, роль героя из config.json", "heroes": {}}
+           "note": "Турнирные матчи OpenDota за 365 дней, фактическая роль эталона указана в lane_role",
+           "heroes": {}}
+    rounded = lambda value, digits=None: round(float(value), digits) if value is not None else None
     for hid, hc in cfg["heroes"].items():
         cand = [r for r in rows if str(r["hero_id"]) == hid]
         if not cand:
@@ -85,12 +87,14 @@ def update_bench(cfg, force=False):
         r = next((c for c in cand if c["lane_role"] == hc["lane_role"]), max(cand, key=lambda c: c["n"]))
         lr = r["lane_role"]
         h = {"lane_role": lr, "n": r["n"],
-             "lh": {str(mm): [round(r["l%d_%d" % (mm, q)] or 0) for q in (50, 75, 90)] for mm in (10, 20, 30)},
-             "gpm": [round(r["g50"]), round(r["g75"])],
-             "deaths": {"win": round(float(r["dw"] or 0), 1), "loss": round(float(r["dl"] or 0), 1)},
+             "lh": {str(mm): [rounded(r["l%d_%d" % (mm, q)]) for q in (50, 75, 90)] for mm in (10, 20, 30)},
+             "gpm": [rounded(r["g50"]), rounded(r["g75"])],
+             "deaths": {"win": rounded(r["dw"], 1), "loss": rounded(r["dl"], 1)},
              "timing": {}, "share": {}}
+        if all(None in q[:2] for q in h["lh"].values()):
+            continue  # оверлею нужна хотя бы одна опорная точка для кривой крипов
         for t in trow:
-            if str(t["hero_id"]) == hid and t["lane_role"] == lr:
+            if str(t["hero_id"]) == hid and t["lane_role"] == lr and t["med"] is not None:
                 h["timing"][t["it"]] = round(float(t["med"]) / 60, 1)
                 h["share"][t["it"]] = round(t["n"] / r["n"], 2)
         out["heroes"][hid] = h
@@ -280,8 +284,8 @@ def mmr_block(p, matches, prof):
     need = 0 if remaining == 0 else None
     if remaining and wr and wr > 0.5 and p["mmr_per_game"] > 0:
         need = math.ceil(remaining / p["mmr_per_game"] / (2 * wr - 1))
-    lobby = [m["lobby_mmr"] for m in sorted(matches, key=lambda m: -m["t"])
-             if m["ranked"] and m.get("lobby_mmr")][:10]
+    last_ranked = [m for m in sorted(matches, key=lambda m: -m["t"]) if m["ranked"]][:10]
+    lobby = [m["lobby_mmr"] for m in last_ranked if m.get("lobby_mmr") is not None]
     return {"anchor": p["mmr_anchor"], "anchor_time": p["anchor_time"], "est": est, "est_raw": raw, "note": note,
             "w": w, "l": lo, "unranked": sum(not m["ranked"] for m in since),
             "target": p["mmr_target"], "per_game": p["mmr_per_game"], "medal": medal, "medal_floor": floor,
@@ -295,7 +299,7 @@ def avg(xs):
     return round(sum(xs) / len(xs), 1) if xs else None
 
 
-def hero_block(hid, hc, ms, bench_h, I):
+def hero_block(hid, hc, ms, bench_h, I, deaths_max=4):
     ms = sorted(ms, key=lambda m: m["t"])
     series = []
     for m in ms:
@@ -330,13 +334,17 @@ def hero_block(hid, hc, ms, bench_h, I):
             g[1] += m["win"]
     mu = [[e, g, w] for e, (g, w) in mu.items() if g >= 2]
     goals = []
-    last5 = [s for s in series if s["lh10"] is not None][-5:]
     last5_all = series[-5:]
     if bench_h:
+        role = rules.bench_role_note(bench_h, hc)
         for mm in (10, 20, 30):
             # bench lh = [p50, p75, p90]; цель ступенчатая: сначала медиана профи, потом лучшая четверть
             q = bench_h["lh"][str(mm)]
-            level, streak = rules.cs_goal([s["lh%d" % mm] for s in series], q[0])
+            if None in q[:2]:
+                continue
+            key = "lh%d" % mm
+            values = [s[key] for s in series if s[key] is not None]
+            level, streak = rules.cs_goal(values, q[0])
             other = 1 - level
             if level == 0:
                 step = "ступень 1 из 2: %d игр подряд не ниже %d — и цель станет %d (%s); засчитано %d" % (
@@ -344,17 +352,17 @@ def hero_block(hid, hc, ms, bench_h, I):
             else:
                 step = "ступень 2 из 2: вернётся к %d (%s) после %d игр подряд ниже неё; подряд ниже %d" % (
                     q[0], rules.GOAL_LEVELS[0], rules.GOAL_STREAK, streak)
-            goals.append({"key": "lh%d" % mm, "label": "Крипы к %d-й минуте" % mm, "target": q[level],
-                          "target_note": rules.GOAL_LEVELS[level], "norm": q[other],
+            goals.append({"key": key, "label": "Крипы к %d-й минуте" % mm, "target": q[level],
+                          "target_note": rules.GOAL_LEVELS[level] + role, "norm": q[other],
                           "norm_note": rules.GOAL_LEVELS[other], "level": level, "streak": streak, "step_note": step,
-                          "value": avg([s["lh%d" % mm] for s in last5]), "more": True})
+                          "value": avg(values[-5:]), "n": min(len(values), 5), "more": True})
         med = bench_h["timing"].get(hc["core"])
         if med:
             goals.append({"key": "core", "label": "%s, минута" % I.get(hc["core"], {}).get("dname", hc["core"]),
-                          "target": med, "target_note": "медиана профи", "norm": None,
+                          "target": med, "target_note": "медиана профи" + role, "norm": None,
                           "value": avg([s["core"] for s in last5_all]), "more": False})
-    goals.append({"key": "d", "label": "Смертей за игру", "target": 4, "target_note": "личная цель", "norm": None,
-                  "value": avg([s["d"] for s in last5_all]), "more": False})
+    goals.append({"key": "d", "label": "Смертей за игру", "target": deaths_max, "target_note": "личная цель",
+                  "norm": None, "value": avg([s["d"] for s in last5_all]), "more": False})
     for g in goals:
         g["ok"] = None if g["value"] is None else (g["value"] >= g["target"] if g["more"] else g["value"] <= g["target"])
     decided = [m for m in ms if m.get("win") is not None]
@@ -446,8 +454,9 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None):
             prev.append(m["gpm"])
 
     prof = od.get("players/%d" % aid)
+    deaths_max = (cfg.get("goals") or {}).get("deaths_max", 4)
     heroes = {hid: hero_block(hid, hc, [m for m in matches if str(m["hero"]) == hid and not m.get("lite")],
-                              (bench.get("heroes") or {}).get(hid), I)
+                              (bench.get("heroes") or {}).get(hid), I, deaths_max)
               for hid, hc in cfg["heroes"].items()}
     out = {"account_id": aid, "name": p["name"], "updated": int(now), "rules_version": rules.RULES_VERSION,
            "overview": {"games": len(matches), "decided": sum(m.get("win") is not None for m in matches),
@@ -474,24 +483,21 @@ def main():
     except Exception as e:  # noqa: BLE001
         print("эталоны не обновлены:", e)
         bench = load(os.path.join(DATA, "bench.json"), {})
-    used_h, used_i, players = set(), set(), []
+    used_i, players = set(), []
     loaded = set()
     for p in cfg["players"]:
         out, done = collect_player(p, cfg, H, I, by_id, bench, refetch)
         loaded.update(done)
         players.append({"account_id": p["account_id"], "name": p["name"]})
         for m in out["matches"]:
-            used_h.update([m["hero"]] + (m.get("en") or []) + (m.get("al") or []))
             used_i.update((m.get("items") or []) + list((m.get("buys") or {}).keys()) + [m.get("nt")])
             for its in (m.get("eni") or {}).values():
                 used_i.update(its)
         for hb in out["heroes"].values():
             used_i.update(x[0] for x in hb["items"])
-    if missing := refetch - loaded:
-        raise RuntimeError("не удалось получить запрошенные матчи: " + ", ".join(map(str, sorted(missing))))
     for hc in cfg["heroes"].values():
         used_i.update(hc["key_items"])
-    const = {"hero_order": list(cfg["heroes"]), "heroes": {str(h): [H[h]["name"], H[h]["img"]] for h in used_h if h in H},
+    const = {"hero_order": list(cfg["heroes"]), "heroes": {str(h): [v["name"], v["img"]] for h, v in H.items()},
              "items": {k: [I[k].get("dname", k), (I[k].get("img") or "").split("?")[0]] for k in used_i if k in I},
              "costs": {k: I[k].get("cost") for hc in cfg["heroes"].values() for k in hc["key_items"]
                        if k in I and I[k].get("cost")},
@@ -499,6 +505,8 @@ def main():
                             for hid, hc in cfg["heroes"].items()}}
     save(os.path.join(DATA, "const.json"), const)
     save(os.path.join(DATA, "index.json"), {"updated": int(time.time()), "players": players})
+    if refetch:
+        print("refetched:", json.dumps(sorted(loaded)))
 
 
 if __name__ == "__main__":

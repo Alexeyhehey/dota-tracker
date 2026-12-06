@@ -23,15 +23,23 @@ PROVIDERS = {
     "groq": ("https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY"),
     "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "GEMINI_API_KEY"),
 }
-LIMITS = {"summaryRu": 220, "actionRu": 140, "whyRu": 220}
+LIMITS = {"summaryRu": 220, "actionRu": 140, "whyRu": 200}
 BLAME = ("ужасн", "отвратит", "позор", "нуб", "глуп", "плохо играл", "бездар", "криворук")
-CRITICAL = ("json", "schema", "rule_ids", "numbers")
+CRITICAL = ("json", "schema", "rule_ids", "numbers", "length", "priority", "result")
 VAGUE = ("осторожн", "увеличить фарм", "увеличь фарм", "улучши", "улучшить", "старайся", "постарайся", "ускоряя фарм",
          "более активно", "эффективнее", "лучше фармить", "внимательнее", "больше фарма", "сократить количество смертей")
 ANCHORS = ("волн", "лагер", "стак", "вышк", "курьер", "денай", "добива", "карт", "ульт", "драк", "контрол", "слот",
            "минут", "x:")
 MAX_INVALID_ATTEMPTS = 3
 NUM_RE = re.compile(r"\d+(?:[.,]\d+)?")
+METRICS = {"deaths": r"смерт[а-яё]*", "kills": r"(?:убийств|килл)[а-яё]*",
+           "assists": r"(?:ассист|помощ)[а-яё]*", "gpm": "gpm", "last_hits": r"крип[а-яё]*"}
+
+
+def open_authorized(req, timeout):
+    redirect = urllib.request.HTTPRedirectHandler()
+    redirect.redirect_request = lambda *args: None
+    return urllib.request.build_opener(redirect).open(req, timeout=timeout)
 
 
 def call(model_spec, system, user, timeout=120):
@@ -49,15 +57,16 @@ def call(model_spec, system, user, timeout=120):
                                      headers={"Authorization": "Bearer " + key, "Content-Type": "application/json",
                                               "User-Agent": "dota-tracker"})
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with open_authorized(req, timeout) as r:
                 d = json.load(r)
             return d["choices"][0]["message"]["content"], d.get("model", model)
         except urllib.error.HTTPError as e:
-            if e.code == 429 or e.code >= 500:
+            with e:
+                if e.code != 429 and e.code < 500:
+                    detail = e.read()[:200].decode("utf-8", "replace")
+                    raise RuntimeError("%s %s: %s" % (prov, e.code, detail)) from None
                 wait = float(e.headers.get("retry-after") or 0) or 15 * (attempt + 1)
-                time.sleep(min(wait, 90))
-                continue
-            raise RuntimeError("%s %s: %s" % (prov, e.code, e.read()[:200].decode("utf-8", "replace"))) from None
+            time.sleep(min(wait, 90))
     raise RuntimeError(prov + ": лимит не отпустил")
 
 
@@ -67,10 +76,7 @@ def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False):
     core = hcfg["core"]
     prev = [s for s in hero_series if s["t"] < m["t"]][-10:]
     base = {}
-    gpm = avg(s.get("gpm") for s in prev)
     deaths = avg(s.get("d") for s in prev)
-    if gpm is not None:
-        base["gpm_last10"] = round(gpm)
     if deaths is not None:
         base["deaths_last10"] = deaths
     f = {"match_id": m["id"], "hero": hn(m["hero"]), "role": "pos1" if hcfg["lane_role"] == 1 else "pos3",
@@ -93,8 +99,9 @@ def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False):
         f["pro"] = {"lh10": bench_h["lh"]["10"][:2], "lh20": bench_h["lh"]["20"][:2], "lh30": bench_h["lh"]["30"][:2],
                     "core_item": inn(core), "core_minute": bench_h["timing"].get(core),
                     "deaths_win": bench_h["deaths"]["win"], "deaths_loss": bench_h["deaths"]["loss"]}
-    f["flags"] = [{"id": x["id"], "sev": x["sev"], "text": x["text"]} for x in m.get("flags") or []]
-    f["allowed_rule_ids"] = sorted({x["id"] for x in m.get("flags") or [] if x["sev"] in ("bad", "warn")})
+    f["flags"] = [{"id": x["id"], "sev": x["sev"], "text": x["text"], "ev": x.get("ev", {})}
+                  for x in m.get("flags") or []]
+    f["allowed_rule_ids"] = sorted({x["id"] for x in f["flags"] if x["sev"] in ("bad", "warn")})
     if with_playbook:
         f["playbook"] = {r: rules.playbook(r, m["hero"]) for r in f["allowed_rule_ids"] if rules.playbook(r, m["hero"])}
     return f
@@ -104,8 +111,7 @@ def numbers_in(obj, acc):
     if isinstance(obj, bool):
         return acc
     if isinstance(obj, (int, float)):
-        acc.add(round(float(obj), 1))
-        acc.add(float(round(obj)))
+        acc.update((round(obj, 1), round(obj)))
     elif isinstance(obj, str):
         for n in NUM_RE.findall(obj):
             acc.add(round(float(n.replace(",", ".")), 1))
@@ -118,8 +124,33 @@ def numbers_in(obj, acc):
     return acc
 
 
+def valid_numbers(texts, facts):
+    known = numbers_in(facts, {5, 10, 15, 20, 25, 30})
+    if any(round(float(n.replace(",", ".")), 1) not in known for t in texts for n in NUM_RE.findall(t)):
+        return False
+    evidence = {f["id"]: f.get("ev", {}) for f in facts["flags"]}
+    gpm = evidence.get("R-GPM", {})
+    gold = evidence.get("R-GOLDSRC", {})
+    pro = facts.get("pro", {})
+    creep_keys = ("lh10", "lh20", "lh30")
+    creeps = evidence.get("R-CSTOTAL", {})
+    values = {"gpm": [gpm.get("baseline"), gold.get("kill_gpm"), gold.get("farm_gpm")],
+              "deaths": [facts.get("baseline", {}).get("deaths_last10"), pro.get("deaths_win"), pro.get("deaths_loss")],
+              "last_hits": [*(facts.get(k) for k in creep_keys), *(n for k in creep_keys for n in pro.get(k, [])),
+                            evidence.get("R-CARRY", {}).get("enemy_lh"), creeps.get("pro_p50"), creeps.get("pro_p75")]}
+    # У явно названной метрики проверяем и число рядом с её названием.
+    for key, word in METRICS.items():
+        before = rf"({NUM_RE.pattern})\s+{word}(?![a-zа-яё])"
+        after = rf"(?<![a-zа-яё]){word}\s*[:=]?\s*({NUM_RE.pattern})"
+        valid = numbers_in([facts.get(key), *values.get(key, [])], set())
+        if any(round(float(n.replace(",", ".")), 1) not in valid
+               for t in texts for p in (before, after) for n in re.findall(p, t.lower())):
+            return False
+    return True
+
+
 def validate(raw, facts):
-    """Проверки кодом. Возвращает (checks, out). Критичные: json, schema, rule_ids, numbers."""
+    """Проверки кодом. Возвращает (checks, out)."""
     c = {k: 0 for k in ("json", "schema", "rule_ids", "numbers", "length", "tone", "priority", "no_copy",
                         "concrete", "no_vague", "result", "why_number")}
     try:
@@ -141,18 +172,16 @@ def validate(raw, facts):
         return c, out
     ids = [g["ruleId"] for g in goals]
     c["rule_ids"] = int(all(i in allowed for i in ids) and len(ids) == len(set(ids)))
-    known = numbers_in(facts, set()) | {5.0, 10.0, 15.0, 20.0, 25.0, 30.0}
     texts = [out["summaryRu"]] + [g[k] for g in goals for k in ("actionRu", "whyRu")]
-    used = {round(float(n.replace(",", ".")), 1) for t in texts for n in NUM_RE.findall(t)}
-    c["numbers"] = int(used <= known)
+    c["numbers"] = int(valid_numbers(texts, facts))
     c["length"] = int(len(out["summaryRu"]) <= LIMITS["summaryRu"] and
                       all(len(g["actionRu"]) <= LIMITS["actionRu"] and len(g["whyRu"]) <= LIMITS["whyRu"] for g in goals))
     joined = " ".join(texts).lower()
     letters = [ch for ch in joined if ch.isalpha()]
     cyr = sum(1 for ch in letters if "а" <= ch <= "я" or ch == "ё")
     c["tone"] = int(not any(b in joined for b in BLAME) and bool(letters) and cyr / len(letters) > 0.6)
-    bad = {x["id"] for x in facts["flags"] if x["sev"] == "bad"}
-    c["priority"] = int(not bad or (ids and ids[0] in bad) or out["abstain"])
+    bad = {f["id"] for f in facts["flags"] if f["sev"] == "bad"}
+    c["priority"] = int(not bad or bool(ids and ids[0] in bad))
     flag_texts = {x["text"].lower() for x in facts["flags"]}
     c["no_copy"] = int(all(g["actionRu"].lower() not in flag_texts for g in goals))
     names = {x.lower() for x in facts.get("final_items", [])} | {x.lower() for x in facts.get("buys_minute", {})}
@@ -161,8 +190,11 @@ def validate(raw, facts):
     concrete = lambda t: bool(NUM_RE.search(t)) or any(a in t for a in ANCHORS) or any(n in t for n in names if len(n) > 2)
     c["concrete"] = int(all(concrete(g["actionRu"].lower()) for g in goals))
     c["no_vague"] = int(not any(v in g["actionRu"].lower() for g in goals for v in VAGUE))
-    wrong = {"победа": ("поражени",), "поражение": ("побед",)}.get(facts["result"], ("поражени", "побед"))
-    c["result"] = int(not any(word in out["summaryRu"].lower() for word in wrong))
+    summary = out["summaryRu"].lower()
+    win = re.search(r"побед|выигр", summary)
+    loss = re.search(r"поражени|проигр", summary)
+    right, wrong = {"победа": (win, loss), "поражение": (loss, win)}.get(facts["result"], (None, win or loss))
+    c["result"] = int(not wrong or bool(right and right.start() < wrong.start()))
     c["why_number"] = int(all(NUM_RE.search(g["whyRu"]) for g in goals))
     return c, out
 
@@ -195,6 +227,15 @@ def digest(value):
     return hashlib.sha256(encoded).hexdigest()
 
 
+def model_of(arm):
+    return (arm["spec"], arm["model"]) if arm and arm.get("ok") and arm.get("spec") and arm.get("model") else None
+
+
+def pair_id(result):
+    model = model_of(result.get("A"))
+    return result.get("_pair") if model and model == model_of(result.get("B")) else None
+
+
 def analyze_match(match, exp, facts, prompts, published, pending, *, force=False):
     """Дополняет варианты одного входа. Старую полную пару заменяет только готовая новая."""
     tag = {"exp": exp["id"], "rv": match.get("rv"), "parsed": bool(match.get("parsed"))}
@@ -209,25 +250,36 @@ def analyze_match(match, exp, facts, prompts, published, pending, *, force=False
     attempted = False
     for name, arm in arms.items():
         previous = result.get(name, {})
+        other = model_of(result.get("B" if name == "A" else "A"))
+        if name == "B" and other and model_of(previous) not in (None, other):
+            previous = {}
         attempts = previous.get("invalid_attempts", 0)
         if not force and (previous.get("ok") or attempts >= MAX_INVALID_ATTEMPTS):
             continue
-        attempted = True
         try:
-            reply = run_arm(arm, exp, facts, prompts)
+            if other and (name == "B" or not previous.get("ok")):
+                reply = run_arm({**arm, "model": other[0]}, {**exp, "fallback": None}, facts, prompts)
+                if reply["ok"] and model_of(reply) != other:
+                    reply = {"ok": False}
+            else:
+                reply = run_arm(arm, exp, facts, prompts)
         except Exception as exc:  # провайдер может быть временно недоступен
             print("  %s %s: ошибка %s" % (match["id"], name, exc))
-            continue
+            if attempted:
+                return published or result, result, False, True
+            return published, pending, False, True
+        time.sleep(4)
+        attempted = True
         if reply["ok"] or not previous.get("ok"):
             result[name] = {**reply, **tag, "input": version,
                             "invalid_attempts": 0 if reply["ok"] else (1 if force else attempts + 1)}
-        time.sleep(4)
 
-    if all(result.get(name, {}).get("ok") for name in arms):
+    model = model_of(result.get("A"))
+    if model and model == model_of(result.get("B")):
         pair = digest([version, {name: {k: result[name][k] for k in ("spec", "model", "out", "score")}
                                  for name in arms}])[:20]
-        return {**result, "_pair": pair}, {}, attempted
-    return (published if published.get("_pair") else result), result, attempted
+        return {**result, "_pair": pair}, {}, attempted, False
+    return (published if pair_id(published) else result), result, attempted, False
 
 
 INPUTS_MAX = 15  # сколько последних каток без разбора отдавать сайту
@@ -247,7 +299,7 @@ def write_inputs(cfg, exp, prompts, const, bench, ai):
             if not any(f["sev"] in ("bad", "warn") for f in m.get("flags") or []):
                 continue
             rec = ai["matches"].get(str(m["id"])) or {}
-            if rec.get("_pair") or any((rec.get(k) or {}).get("ok") for k in exp["arms"]):
+            if any((rec.get(k) or {}).get("ok") for k in exp["arms"]):
                 continue
             try:
                 out[str(m["id"])] = facts_for(m, cfg["heroes"][hid], bench.get(hid), pdata["heroes"][hid]["series"],
@@ -280,7 +332,7 @@ def main():
               % write_inputs(cfg, exp, prompts, const, bench, ai))
         return
     pending = ai.setdefault("pending", {})
-    done = 0
+    done = provider_errors = 0
     for p in cfg["players"]:
         pdata = load(os.path.join(DATA, "p%d.json" % p["account_id"]), {})
         for m in pdata.get("matches", []):
@@ -301,7 +353,7 @@ def main():
             except (KeyError, TypeError, ValueError) as exc:
                 print("  %s: неполные данные для разбора: %s" % (m["id"], exc))
                 continue
-            visible, waiting, attempted = analyze_match(
+            visible, waiting, attempted, provider_error = analyze_match(
                 m, exp, facts, prompts, cur, pending.get(key, {}), force=force)
             if waiting:
                 pending[key] = waiting
@@ -309,9 +361,16 @@ def main():
                 pending.pop(key, None)
             if visible:
                 ai["matches"][key] = visible
-            if attempted:
+            if provider_error:
+                provider_errors += 1
+                if provider_errors == 3:
+                    break
+            elif attempted:
                 done += 1
                 save(path, finish(ai, exp))
+        if provider_errors == 3:
+            print("ai: 3 ошибки провайдера, останавливаю разбор")
+            break
     save(path, finish(ai, exp))
     write_inputs(cfg, exp, prompts, const, bench, ai)
     print("ai: разобрано %d" % done)
@@ -321,15 +380,14 @@ def finish(ai, exp):
     cohorts = {}
     for mid, res in ai["matches"].items():
         arms = {name: res.get(name, {}) for name in exp["arms"]}
-        if not res.get("_pair") or not arms or not all(
+        if not pair_id(res) or not all(
                 r.get("exp") == exp["id"] and r.get("ok") for r in arms.values()):
             continue
-        models = {(r.get("spec"), r.get("model")) for r in arms.values()}
         inputs = {(r.get("input"), r.get("rv"), r.get("parsed")) for r in arms.values()}
-        if len(models) != 1 or len(inputs) != 1:
+        if len(inputs) != 1:
             continue
         _, rv, parsed = next(iter(inputs))
-        spec, model = next(iter(models))
+        spec, model = model_of(res["A"])
         cohort = cohorts.setdefault((rv, parsed, spec, model), {
             "rv": rv, "parsed": parsed, "model": model, "spec": spec, "matches": [], "totals": {}})
         cohort["matches"].append(mid)

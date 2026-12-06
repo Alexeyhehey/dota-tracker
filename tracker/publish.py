@@ -6,6 +6,10 @@ from contextlib import contextmanager
 from pathlib import Path
 
 
+MODEL_KEYS = ("GROQ_API_KEY", "GEMINI_API_KEY")
+AI_PATHS = ["docs/data/ai.json", "docs/data/ai_inputs.json"]
+
+
 class Busy(RuntimeError):
     pass
 
@@ -33,9 +37,14 @@ def update_lock(root):
         yield  # закрытие дескриптора снимает блокировку, в том числе при аварии процесса
 
 
+def child_env():
+    return {**{k: v for k, v in os.environ.items() if k not in MODEL_KEYS}, "PYTHONIOENCODING": "utf-8"}
+
+
 def run(cwd, args, timeout=120, *, env=None):
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          creationflags=0x08000000 if os.name == "nt" else 0, timeout=timeout, env=env)
+                          creationflags=0x08000000 if os.name == "nt" else 0, timeout=timeout,
+                          env=child_env() if env is None else env)
 
 
 def checked(result, name):
@@ -45,8 +54,25 @@ def checked(result, name):
     return result.stdout.strip()
 
 
+def summary(stdout, stderr):
+    return " | ".join(" ".join(part.split())[:400] for part in (stdout, stderr) if part and part.strip())
+
+
 def git(cwd, *args):
     return run(cwd, ["git", *args])
+
+
+def sync_local(root, branch, head):
+    try:
+        with update_lock(root):
+            if checked(git(root, "symbolic-ref", "--short", "HEAD"), "текущая ветка") != branch:
+                raise RuntimeError("ветка изменилась")
+            if checked(git(root, "status", "--porcelain"), "git status"):
+                raise RuntimeError("есть рабочие изменения")
+            checked(git(root, "merge", "--ff-only", head), "git merge --ff-only")
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+        return "локальная копия не обновлена (%s)" % exc
+    return "локальная копия обновлена"
 
 
 def publish(root, paths, message, generate):
@@ -57,12 +83,15 @@ def publish(root, paths, message, generate):
     if remote == "." or not ref.startswith("refs/heads/"):
         raise RuntimeError("для публикации нужна ветка с настроенным удалённым upstream")
     for _ in range(3):
-        checked(git(root, "fetch", remote, ref), "git fetch")
-        base = checked(git(root, "rev-parse", "FETCH_HEAD"), "ревизия upstream")
         with tempfile.TemporaryDirectory(prefix="dota-publish-") as tmp:
             checkout = Path(tmp) / "checkout"
-            checked(git(root, "worktree", "add", "--detach", str(checkout), base), "git worktree add")
+            checked(git(root, "worktree", "add", "--detach", str(checkout), "HEAD"), "git worktree add")
+            notices = []
             try:
+                # У каждой временной копии свой FETCH_HEAD; сеть и генерация идут без update.lock.
+                checked(git(checkout, "fetch", remote, ref), "git fetch")
+                base = checked(git(checkout, "rev-parse", "FETCH_HEAD"), "ревизия upstream")
+                checked(git(checkout, "reset", "--hard", base), "checkout upstream")
                 result = generate(checkout)
                 checked(git(checkout, "add", "--", *paths), "git add")
                 diff = git(checkout, "diff", "--cached", "--quiet", "--", *paths)
@@ -80,11 +109,13 @@ def publish(root, paths, message, generate):
                         if push is not None and tip == base:
                             checked(push, "git push")
                         continue
-                # Подтянуть данные для локальных читателей, когда это не затрагивает рабочие изменения.
-                status = checked(git(root, "status", "--porcelain"), "git status")
-                if not status and checked(git(root, "symbolic-ref", "--short", "HEAD"), "текущая ветка") == branch:
-                    git(root, "merge", "--ff-only", head)
-                return result
+                notices.extend(["данные опубликованы" if push is not None else "данные уже опубликованы",
+                                sync_local(root, branch, head)])
+                return result, notices
             finally:
-                checked(git(root, "worktree", "remove", "--force", str(checkout)), "git worktree remove")
+                cleanup = git(root, "worktree", "remove", "--force", str(checkout))
+                if cleanup.returncode and notices:
+                    notices.append("git worktree remove: " + summary(cleanup.stdout, cleanup.stderr))
+                else:
+                    checked(cleanup, "git worktree remove")
     raise RuntimeError("upstream изменился во время трёх попыток публикации")

@@ -4,6 +4,7 @@
   --panel-2: #212832;
   --line: #2c3541;
   --text: #e4e8ee;
+  --input-text: #e3e6ed;
   --muted: #9aa5b4;
   --accent: #e0b04a;
   --win: #4fc08d;
@@ -195,9 +196,9 @@ tr.click:hover td { background: var(--panel-2); }
 .draft-field label, .draft-choice-label { display: block; margin-bottom: 4px; color: var(--muted); font-size: 13px; }
 .player-picker {
   padding: 6px 8px;
-  color: var(--fg, #e3e6ed);
-  background: var(--panel, #202530);
-  border: 1px solid var(--line, #424958);
+  color: var(--input-text);
+  background: var(--panel);
+  border: 1px solid var(--line);
   border-radius: 6px;
   font: inherit;
 }
