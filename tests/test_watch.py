@@ -168,7 +168,7 @@ class WatchTest(unittest.TestCase):
     def test_pending_updates_from_another_writer_survive_detail_wait(self):
         def detail(_):
             with watch.publish.update_lock(watch.ROOT):
-                state, _, _ = watch.read_state()
+                state, _ = watch.read_state()
                 state["pending"]["102"] = NOW
                 watch.save_state(state)
             return {"version": 1}
@@ -179,7 +179,7 @@ class WatchTest(unittest.TestCase):
     def test_poll_does_not_refetch_match_removed_during_detail_wait(self):
         def detail(_):
             with watch.publish.update_lock(watch.ROOT):
-                state, _, _ = watch.read_state()
+                state, _ = watch.read_state()
                 del state["pending"]["101"]
                 watch.save_state(state)
             return {"version": 1}
@@ -311,7 +311,7 @@ class WatchTest(unittest.TestCase):
     def test_after_game_does_not_publish_match_finished_during_wait(self):
         def get(_):
             with watch.publish.update_lock(watch.ROOT):
-                state, _, _ = watch.read_state()
+                state, _ = watch.read_state()
                 del state["pending"]["105"]
                 watch.save_state(state)
             return [{"match_id": 105}]
@@ -369,8 +369,7 @@ class WatchTest(unittest.TestCase):
                     b'{"last": -1}', b'{"last": 1, "pending": {"5": "x"}}'):
             with self.subTest(raw=raw):
                 self.write_raw_state(raw)
-                state, first_run, problem = watch.read_state()
-                self.assertTrue(first_run)
+                state, problem = watch.read_state()
                 self.assertIn("повреждён", problem)
                 self.assertEqual({"last": 0, "pending": {}}, state)
                 self.assertFalse(os.path.exists(watch.STATE))
@@ -379,7 +378,7 @@ class WatchTest(unittest.TestCase):
 
     def test_valid_state_has_no_problem(self):
         self.write_raw_state(b'{"pending": {"5": null, "6": 12}}')
-        self.assertEqual(({"last": 0, "pending": {"5": None, "6": 12}}, False, None), watch.read_state())
+        self.assertEqual(({"last": 0, "pending": {"5": None, "6": 12}}, None), watch.read_state())
 
     def test_poll_crash_is_logged(self):
         with patch.object(watch, "poll", side_effect=RuntimeError("boom")):

@@ -116,8 +116,7 @@ def _enemy_ids(enemy_ids, data):
 
 def advise(enemy_ids, hero_id=None, data=None):
     if data is None:
-        with open(OUTPUT, encoding="utf-8") as f:
-            data = json.load(f)
+        data = load_draft()
     enemies = _enemy_ids(enemy_ids, data)
     scored = []
     taken = set(enemies)  # герой, уже взятый врагом, мне недоступен

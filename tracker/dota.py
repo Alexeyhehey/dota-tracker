@@ -9,9 +9,15 @@ import os
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from collect import load  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "docs", "data")
-J = lambda n, d=None: json.load(open(os.path.join(DATA, n), encoding="utf-8")) if os.path.exists(os.path.join(DATA, n)) else d
+
+
+def J(n, d=None):
+    return load(os.path.join(DATA, n), d)
 
 
 def brief(hero=None):
@@ -99,7 +105,6 @@ if __name__ == "__main__":
     elif cmd == "match":
         match(sys.argv[2])
     elif cmd == "refresh":
-        sys.path.insert(0, os.path.join(ROOT, "tracker"))
         import local_ai
         import publish
 

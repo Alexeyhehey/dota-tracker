@@ -250,10 +250,6 @@ def features(image):
     return _signature(image)[1]
 
 
-def _deviation(image):
-    return _signature(image)[0]
-
-
 def crop(image, slot):
     x, y, w, h = slot
     full_w, full_h = image.fw or image.width, image.fh or image.height
@@ -283,11 +279,6 @@ def ref_features(image):
 
 def _prepare(references):
     return {key: ref_features(value) if isinstance(value, Image) else value for key, value in references.items()}
-
-
-def best_match(candidate, references):
-    """(герой, расстояние, отрыв от второго); references — {key: Image или готовые features}."""
-    return _best_by_features(features(candidate), references)
 
 
 def _best_by_features(needle, references):
@@ -767,7 +758,7 @@ class ScreenDraft:
         self._prefetched = False
         self.lock = threading.Lock()
         self.thread = self.stop_event = self._retiring = None
-        self.version = self.generation = self.total_captures = 0
+        self.version = self.generation = 0
         self._new_match(None)
 
     def _new_match(self, match_id):
@@ -889,7 +880,6 @@ class ScreenDraft:
                 self.done = self.done or self.captures >= self.limit
                 return False
             self.captures += 1
-            self.total_captures += 1
             generation, team = self.generation, self.own_team
         enemy = {"radiant": "dire", "dire": "radiant"}.get(team)
         sides = (enemy,) if enemy else ("radiant", "dire")

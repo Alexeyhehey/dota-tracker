@@ -293,15 +293,16 @@ class CaptureScheduleTest(unittest.TestCase):
                 self.assertEqual(os.listdir(s.cache_dir), [])
 
     def test_hard_cap_per_match(self):
-        s = self.screen(self.empty)
+        s = self.screen(None)
         s.start("1", "radiant")
         steps = 0
         while s.step():
             steps += 1
             self.assertLess(steps, 10 * sd.MAX_CAPTURES)
-        self.assertEqual(len(self.calls), sd.MAX_CAPTURES)
+        self.assertEqual(len(self.calls), 150)
         s.start("1", "radiant")
         self.assertFalse(s.step())
+        self.assertEqual(len(self.calls), 150)
 
     def test_finish_blocks_restart_in_same_match(self):
         s = self.screen(self.empty)
