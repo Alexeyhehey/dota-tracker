@@ -16,7 +16,8 @@ import od  # noqa: E402
 import rules  # noqa: E402
 
 ROOT = od.ROOT
-DATA = os.path.join(ROOT, "docs", "data")
+# Сервер запускает сбор для каждого игрока со своим каталогом данных (DOTA_DATA) и конфигом (DOTA_CONFIG).
+DATA = os.environ.get("DOTA_DATA") or os.path.join(ROOT, "docs", "data")
 PROJECT = ["hero_id", "kills", "deaths", "assists", "last_hits", "denies", "gold_per_min", "xp_per_min",
            "duration", "radiant_win", "player_slot", "lane_role", "start_time", "version", "lobby_type",
            "party_size", "item_0", "item_1", "item_2", "item_3", "item_4", "item_5"]
@@ -268,6 +269,9 @@ def mmr_block(p, matches, prof):
     if floor is not None:
         t, s = divmod(rt, 10)
         medal = "%s %s" % (MEDALS[t - 1], ["I", "II", "III", "IV", "V"][s - 1]) if t < 8 and 1 <= s <= 5 else MEDALS[t - 1]
+    # Игрок сервиса мог не задать якорь: считаем от нижней границы медали до следующей медали.
+    anchor = p.get("mmr_anchor", floor or 0)
+    p = {"mmr_per_game": 25, "mmr_target": anchor if ceil is None else ceil + 1, **p, "mmr_anchor": anchor}
     since = [m for m in matches if m["t"] >= p["anchor_time"]]
     ranked = [m for m in since if m["ranked"] and m.get("win") is not None]
     w = sum(m["win"] for m in ranked)
@@ -470,7 +474,7 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None):
 
 
 def main():
-    cfg = load(os.path.join(ROOT, "config.json"), None)
+    cfg = load(os.environ.get("DOTA_CONFIG") or os.path.join(ROOT, "config.json"), None)
     args = sys.argv[1:]
     refetch = set()
     if "--refetch" in args:

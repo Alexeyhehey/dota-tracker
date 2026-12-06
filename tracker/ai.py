@@ -319,7 +319,7 @@ def main():
     limit = int(args[args.index("--limit") + 1]) if "--limit" in args else 8
     only = int(args[args.index("--match") + 1]) if "--match" in args else None
     force = "--force" in args
-    cfg = load(os.path.join(ROOT, "config.json"), None)
+    cfg = load(os.environ.get("DOTA_CONFIG") or os.path.join(ROOT, "config.json"), None)
     exp = load(os.path.join(ROOT, "prompts", "experiment.json"), None)
     prompts = {a["prompt"]: open(os.path.join(ROOT, "prompts", a["prompt"] + ".md"), encoding="utf-8").read()
                for a in exp["arms"].values()}

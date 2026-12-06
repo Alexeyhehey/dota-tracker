@@ -1,0 +1,451 @@
+"""Тесты server/: база, вход через Steam, сессии, статика, очередь. Без сети (кроме 127.0.0.1)."""
+import http.client
+import io
+import json
+import os
+import sqlite3
+import tempfile
+import threading
+import time
+import unittest
+import urllib.parse
+
+from server import app, db as dbm, jobs, steam
+
+STEAM_ID = 76561198000000042
+OPENID = "http://specs.openid.net/auth/2.0"
+
+
+class FakeOpener:
+    """Подмена urllib-opener: отвечает как Steam на check_authentication и запоминает запросы."""
+
+    def __init__(self, answer="ns:%s\nis_valid:true\n" % OPENID):
+        self.answer, self.requests = answer, []
+
+    def open(self, req, timeout=None):
+        self.requests.append(req)
+        return io.BytesIO(self.answer.encode())
+
+
+def nonce(offset=0, tail="abc"):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + offset)) + tail
+
+
+def openid_params(base, **over):
+    p = {"openid.ns": OPENID, "openid.mode": "id_res", "openid.op_endpoint": steam.PROVIDER,
+         "openid.claimed_id": f"https://steamcommunity.com/openid/id/{STEAM_ID}",
+         "openid.identity": f"https://steamcommunity.com/openid/id/{STEAM_ID}",
+         "openid.return_to": base + "/auth/steam/callback?state=s1", "openid.response_nonce": nonce(),
+         "openid.assoc_handle": "1234", "openid.sig": "x",
+         "openid.signed": "signed,op_endpoint,claimed_id,identity,return_to,response_nonce,assoc_handle"}
+    p.update(over)
+    return {k: v for k, v in p.items() if v is not None}
+
+
+class ServerCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.logs = []
+        self.opener = FakeOpener()
+        cfg = app.config({"DT_PORT": "0", "DT_DB": os.path.join(self.tmp.name, "t.db"),
+                          "DT_ADMIN_STEAM_IDS": str(STEAM_ID)})
+        self.srv = app.make_server(cfg, self.opener, self.logs.append)
+        self.port = self.srv.server_address[1]
+        cfg.base_url = self.base = f"http://127.0.0.1:{self.port}"
+        t = threading.Thread(target=self.srv.serve_forever, args=(0.05,))
+        t.start()
+        self.addCleanup(t.join)
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+        self.db = dbm.connect(cfg.db)
+        self.addCleanup(self.db.close)
+
+    def req(self, path, method="GET", headers=None, body=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        c.request(method, path, body, headers or {})
+        r = c.getresponse()
+        data = r.read()
+        c.close()
+        return r.status, r, data
+
+    def callback(self, params, state="s1", cookie_state="s1"):
+        q = urllib.parse.urlencode({**params, "state": state})
+        return self.req("/auth/steam/callback?" + q, headers={"Cookie": f"login_state={cookie_state}"})
+
+    def count(self, table):
+        return self.db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+
+    def login(self):
+        status, r, _ = self.callback(openid_params(self.base))
+        self.assertEqual(status, 302)
+        cookie = [v for k, v in r.getheaders() if k == "Set-Cookie" and v.startswith("sid=")][0]
+        return cookie.split(";")[0].split("=", 1)[1]
+
+
+class TestDb(unittest.TestCase):
+    def test_migrate_idempotent(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = dbm.connect(os.path.join(d, "a.db"))
+            dbm.migrate(db)
+            dbm.migrate(db)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], len(dbm.MIGRATIONS))
+            names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            self.assertTrue({"users", "sessions", "devices", "nonces", "jobs", "events", "kv"} <= names)
+            self.assertEqual(db.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+            self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+            db.close()
+
+
+class TestLogin(ServerCase):
+    def test_full_login(self):
+        status, r, _ = self.req("/auth/steam")
+        self.assertEqual(status, 302)
+        loc = urllib.parse.urlsplit(r.getheader("Location"))
+        q = dict(urllib.parse.parse_qsl(loc.query))
+        self.assertEqual(loc.scheme + "://" + loc.netloc + loc.path, steam.PROVIDER)
+        self.assertEqual(q["openid.mode"], "checkid_setup")
+        self.assertEqual(q["openid.realm"], self.base)
+        self.assertEqual(q["openid.identity"], steam.IDENTIFIER_SELECT)
+        self.assertEqual(q["openid.claimed_id"], steam.IDENTIFIER_SELECT)
+        state = r.getheader("Set-Cookie").split(";")[0].split("=", 1)[1]
+        self.assertEqual(q["openid.return_to"], f"{self.base}/auth/steam/callback?state={state}")
+        self.assertIn("HttpOnly", r.getheader("Set-Cookie"))
+
+        params = openid_params(self.base, **{"openid.return_to": q["openid.return_to"]})
+        status, r, _ = self.callback(params, state, state)
+        self.assertEqual(status, 302)
+        self.assertEqual(r.getheader("Location"), "/")
+        sid = [v for k, v in r.getheaders() if k == "Set-Cookie" and v.startswith("sid=")][0]
+        for flag in ("HttpOnly", "SameSite=Lax", "Path=/", f"Max-Age={30 * 86400}"):
+            self.assertIn(flag, sid)
+        self.assertNotIn("Secure", sid)  # http-адрес
+        # Steam спросили по зашитому адресу, с check_authentication
+        sent = self.opener.requests[0]
+        self.assertEqual(sent.full_url, steam.PROVIDER)
+        body = dict(urllib.parse.parse_qsl(sent.data.decode()))
+        self.assertEqual(body["openid.mode"], "check_authentication")
+        self.assertEqual(body["openid.sig"], "x")
+        u = self.db.execute("SELECT * FROM users").fetchone()
+        self.assertEqual((u["steam_id"], u["account_id"]), (STEAM_ID, STEAM_ID - 76561197960265728))
+        token = sid.split(";")[0].split("=", 1)[1]
+        status, _, data = self.req("/api/me", headers={"Cookie": f"sid={token}"})
+        self.assertIn(b'"account_id": %d' % u["account_id"], data)
+        self.assertIn(b'"steam_id": "%d"' % STEAM_ID, data)
+        self.assertIn(b'"admin": true', data)
+
+    def test_secure_cookie_on_https(self):
+        self.srv.cfg.base_url = "https://example.org"
+        params = openid_params("https://example.org")
+        _, r, _ = self.callback(params)
+        self.assertIn("Secure", [v for k, v in r.getheaders() if k == "Set-Cookie" and v.startswith("sid=")][0])
+
+    def assertDenied(self, params=None, **kw):
+        status, r, _ = self.callback(params if params is not None else openid_params(self.base), **kw)
+        self.assertEqual(status, 403)
+        self.assertEqual((self.count("users"), self.count("sessions")), (0, 0))
+        self.assertFalse(any(k == "Set-Cookie" and v.startswith("sid=") for k, v in r.getheaders()))
+
+    def test_denied_by_steam(self):
+        self.opener.answer = "ns:x\nis_valid:false\n"
+        self.assertDenied()
+
+    def test_denied_is_valid_not_a_whole_line(self):
+        self.opener.answer = "ns:x\nnot_is_valid:true\n"
+        self.assertDenied()
+
+    def test_admin_only_from_list(self):
+        self.srv.cfg.admins = set()
+        sid = self.login()
+        me = json.loads(self.req("/api/me", headers={"Cookie": "sid=" + sid})[2])
+        self.assertIs(me["user"]["admin"], False)
+
+    def test_denied_steam_unreachable(self):
+        self.opener.open = lambda req, timeout=None: (_ for _ in ()).throw(OSError("down"))
+        self.assertDenied()
+
+    def test_denied_mode(self):
+        self.assertDenied(openid_params(self.base, **{"openid.mode": "cancel"}))
+
+    def test_denied_op_endpoint(self):
+        self.assertDenied(openid_params(self.base, **{"openid.op_endpoint": "https://evil.example/openid/login"}))
+
+    def test_denied_claimed_id(self):
+        for claimed in ("https://steamcommunity.com/openid/id/123", "https://evil.example/openid/id/%d" % STEAM_ID,
+                        "https://steamcommunity.com/openid/id/%d/x" % STEAM_ID):
+            self.assertDenied(openid_params(self.base, **{"openid.claimed_id": claimed, "openid.identity": claimed}))
+
+    def test_denied_identity_differs(self):
+        other = "https://steamcommunity.com/openid/id/%d" % (STEAM_ID + 1)
+        self.assertDenied(openid_params(self.base, **{"openid.identity": other}))
+
+    def test_denied_return_to(self):
+        for back in ("https://evil.example/auth/steam/callback?state=s1", self.base + "/auth/steam/callbackx",
+                     self.base + ".evil.example/auth/steam/callback", self.base + "/other"):
+            self.assertDenied(openid_params(self.base, **{"openid.return_to": back}))
+
+    def test_denied_signed_missing(self):
+        full = openid_params(self.base)["openid.signed"].split(",")
+        for name in full:
+            rest = ",".join(x for x in full if x != name)
+            self.assertDenied(openid_params(self.base, **{"openid.signed": rest}))
+
+    def test_denied_nonce_replay(self):
+        params = openid_params(self.base)
+        self.assertEqual(self.callback(params)[0], 302)
+        self.db.execute("DELETE FROM sessions")
+        self.db.execute("DELETE FROM users")
+        self.assertDenied(params)
+
+    def test_denied_nonce_stale_or_malformed(self):
+        for n in (nonce(-301), nonce(301), "garbage", ""):
+            self.assertDenied(openid_params(self.base, **{"openid.response_nonce": n}))
+
+    def test_fresh_nonce_edge_ok_and_old_nonces_cleaned(self):
+        self.db.execute("INSERT INTO nonces VALUES ('old', ?)", (int(time.time()) - 10000,))
+        self.assertEqual(self.callback(openid_params(self.base, **{"openid.response_nonce": nonce(-250)}))[0], 302)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM nonces WHERE value='old'").fetchone()[0], 0)
+
+    def test_denied_state(self):
+        self.assertDenied(state="s1", cookie_state="s2")
+        self.assertDenied(state="", cookie_state="")
+        status, _, _ = self.req("/auth/steam/callback?" + urllib.parse.urlencode(openid_params(self.base)))
+        self.assertEqual(status, 403)  # без cookie
+        self.assertEqual(self.opener.requests, [])  # до Steam не дошли
+
+    def test_denied_duplicate_param(self):
+        q = urllib.parse.urlencode(openid_params(self.base)) + "&openid.claimed_id=x&state=s1"
+        status, _, _ = self.req("/auth/steam/callback?" + q, headers={"Cookie": "login_state=s1"})
+        self.assertEqual(status, 403)
+        self.assertEqual(self.count("users"), 0)
+
+
+class TestRobust(ServerCase):
+    """Кривой ввод даёт отказ, а не падение обработчика."""
+
+    def test_impossible_nonce_date_and_non_ascii_state(self):
+        status, _, _ = self.callback(openid_params(self.base, **{"openid.response_nonce": "2026-13-45T99:99:99Zabc"}))
+        self.assertEqual(status, 403)
+        status, _, _ = self.callback(openid_params(self.base), state="ы", cookie_state="s1")
+        self.assertEqual(status, 403)
+        self.assertEqual((self.count("users"), self.count("sessions")), (0, 0))
+
+    def test_static_other_drive_and_bad_length(self):
+        self.assertEqual(self.req("/Q:/windows/win.ini")[0], 404)
+        self.assertEqual(self.req("/a%00b")[0], 404)
+        status, _, _ = self.req("/api/logout", "POST", {"Origin": self.base, "Content-Length": "abc"})
+        self.assertEqual(status, 413)
+
+
+class TestSession(ServerCase):
+    def test_only_hash_stored_and_logout(self):
+        token = self.login()
+        stored = self.db.execute("SELECT token_hash FROM sessions").fetchone()[0]
+        self.assertNotEqual(stored, token)
+        self.assertEqual(len(stored), 64)
+        self.assertFalse(any(token in str(v) for row in self.db.execute("SELECT * FROM sessions") for v in row))
+        h = {"Cookie": f"sid={token}", "Origin": self.base}
+        self.assertIn(b'"user": {', self.req("/api/me", headers=h)[2])
+        status, r, _ = self.req("/api/logout", "POST", h)
+        self.assertEqual(status, 200)
+        self.assertIn("Max-Age=0", r.getheader("Set-Cookie"))
+        self.assertEqual(self.count("sessions"), 0)
+        self.assertEqual(self.req("/api/me", headers=h)[2], b'{"user": null}')
+
+    def test_me_anonymous_wrong_and_expired(self):
+        self.assertEqual(self.req("/api/me")[2], b'{"user": null}')
+        self.assertEqual(self.req("/api/me", headers={"Cookie": "sid=nope"})[2], b'{"user": null}')
+        token = self.login()
+        self.db.execute("UPDATE sessions SET expires=?", (int(time.time()) - 1,))
+        self.assertEqual(self.req("/api/me", headers={"Cookie": f"sid={token}"})[2], b'{"user": null}')
+
+    def test_post_needs_origin(self):
+        token = self.login()
+        for origin in (None, "http://evil.example", self.base + "/", "null"):
+            h = {"Cookie": f"sid={token}", **({"Origin": origin} if origin else {})}
+            self.assertEqual(self.req("/api/logout", "POST", h)[0], 403)
+            self.assertEqual(self.count("sessions"), 1)
+
+    def test_limits_and_methods(self):
+        h = {"Origin": self.base}
+        self.assertEqual(self.req("/api/logout", "POST", {**h, "Content-Length": str(64 * 1024 + 1)})[0], 413)
+        self.assertEqual(self.req("/api/unknown", "POST", h)[0], 404)
+        for m in ("PUT", "DELETE", "PATCH"):
+            self.assertEqual(self.req("/", m, h)[0], 405)
+
+    def test_log_has_no_secrets(self):
+        token = self.login()
+        self.req("/api/me", headers={"Cookie": f"sid={token}"})
+        log = "\n".join(self.logs)
+        self.assertIn("GET /auth/steam/callback 302", log)
+        for secret in (token, "openid", "s1", "login_state"):
+            self.assertNotIn(secret, log)
+
+    def test_healthz(self):
+        jobs.enqueue(self.db, "sync", "1")
+        self.assertEqual(self.req("/healthz")[2], b"ok queued=1\n")
+
+
+class TestStatic(ServerCase):
+    def test_index_and_files(self):
+        with open(os.path.join(app.ROOT, "docs", "index.html"), "rb") as f:
+            index = f.read()
+        status, r, data = self.req("/index.html")
+        self.assertEqual((status, data), (200, index))
+        self.assertTrue(r.getheader("Content-Type").startswith("text/html"))
+        self.assertEqual(self.req("/app.js")[1].getheader("Content-Type").split(";")[0], "text/javascript")
+        self.assertEqual(self.req("/nope.js")[0], 404)
+        self.assertEqual(self.req("/data")[0], 404)  # каталог
+
+    def test_no_escape(self):
+        secret = os.path.join(app.ROOT, "README.md")
+        with open(secret, "rb") as f:
+            readme = f.read()
+        for path in ("/../README.md", "/%2e%2e/README.md", "/..%2fREADME.md", "/%2e%2e%2fREADME.md",
+                     "/..%5cREADME.md", "/docs/../../README.md", "//../README.md", "/..%00/README.md"):
+            status, _, data = self.req(path)
+            self.assertNotEqual(data, readme, path)
+            self.assertIn(status, (400, 404), path)
+
+    def test_no_escape_sibling_prefix(self):  # каталог с тем же началом имени, например docs-secret
+        sib = str(app.ROOT / "docs") + "-secret"
+        os.makedirs(sib, exist_ok=True)
+        self.addCleanup(os.rmdir, sib)
+        with open(os.path.join(sib, "s.txt"), "w") as f:
+            f.write("secret")
+        self.addCleanup(os.remove, os.path.join(sib, "s.txt"))
+        status, _, data = self.req("/../docs-secret/s.txt")
+        self.assertEqual(status, 404)
+
+
+class TestJobs(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = os.path.join(self.tmp.name, "j.db")
+        self.db = dbm.connect(self.path)
+        dbm.migrate(self.db)
+        self.addCleanup(self.db.close)
+
+    def state(self, jid):
+        return self.db.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone()
+
+    def test_no_duplicates_while_active(self):
+        a = jobs.enqueue(self.db, "sync", "1", {"x": 1})
+        self.assertEqual(jobs.enqueue(self.db, "sync", "1"), a)
+        self.assertNotEqual(jobs.enqueue(self.db, "sync", "2"), a)
+        self.assertNotEqual(jobs.enqueue(self.db, "match", "1"), a)
+        jobs.claim(self.db)  # теперь running — всё ещё активна
+        self.assertEqual(jobs.enqueue(self.db, "sync", "1"), a)
+        jobs.finish(self.db, self.state(a))
+        self.assertNotEqual(jobs.enqueue(self.db, "sync", "1"), a)  # done — можно снова
+
+    def test_claim_order_and_delay(self):
+        later = jobs.enqueue(self.db, "a", "1", delay=100, now=1000)
+        first = jobs.enqueue(self.db, "a", "2", now=1000)
+        self.assertEqual(jobs.claim(self.db, 1000)["id"], first)
+        self.assertIsNone(jobs.claim(self.db, 1099))
+        self.assertEqual(jobs.claim(self.db, 1100)["id"], later)
+        self.assertIsNone(jobs.claim(self.db, 1100))
+
+    def test_claim_concurrent(self):
+        ids = {jobs.enqueue(self.db, "a", str(i)) for i in range(40)}
+        got, barrier = [], threading.Barrier(2)
+
+        def run():
+            db = dbm.connect(self.path)
+            barrier.wait()
+            while (j := jobs.claim(db)) is not None:
+                got.append(j["id"])
+            db.close()
+
+        ts = [threading.Thread(target=run) for _ in range(2)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        self.assertEqual(sorted(got), sorted(ids))  # ни дублей, ни потерь
+
+    def test_retry_then_failed(self):
+        jid = jobs.enqueue(self.db, "a", "1", now=0)
+        now = 0
+        for delay in (60, 300, 1800, 1800):
+            job = jobs.claim(self.db, now)
+            jobs.finish(self.db, job, error="boom", now=now)
+            row = self.state(jid)
+            self.assertEqual((row["state"], row["run_at"], row["error"]), ("queued", now + delay, "boom"))
+            self.assertIsNone(jobs.claim(self.db, now + delay - 1))
+            now += delay
+        jobs.finish(self.db, jobs.claim(self.db, now), error="x" * 900, now=now)
+        row = self.state(jid)
+        self.assertEqual((row["state"], row["attempts"], len(row["error"])), ("failed", 5, 500))
+        self.assertIsNone(jobs.claim(self.db, now + 10 ** 6))
+
+    def test_cleanup(self):
+        stuck = jobs.enqueue(self.db, "a", "1", now=0)
+        fresh = jobs.enqueue(self.db, "a", "2", now=0)
+        jobs.claim(self.db, 0)
+        jobs.claim(self.db, 1000)
+        old = jobs.enqueue(self.db, "b", "1", now=0)
+        new = jobs.enqueue(self.db, "b", "2", now=0)
+        for jid, t in ((old, 0), (new, 900000)):
+            self.db.execute("UPDATE jobs SET state='done', finished=? WHERE id=?", (t, jid))
+        jobs.cleanup(self.db, now=1000 + 899)  # stuck: started=0 < now-900; fresh: started=1000
+        self.assertEqual(self.state(stuck)["state"], "queued")
+        self.assertEqual(self.state(fresh)["state"], "running")
+        self.assertIsNotNone(self.state(old))
+        jobs.cleanup(self.db, now=7 * 86400 + 1)
+        self.assertIsNone(self.state(old))
+        self.assertIsNotNone(self.state(new))
+        jobs.cleanup(self.db, now=900000 + 7 * 86400 + 1)
+        self.assertIsNone(self.state(new))
+
+    def test_worker_requeues_jobs_left_running(self):
+        """Задача, оставшаяся running после падения процесса, выполняется после перезапуска."""
+        db = dbm.connect(self.path)
+        jobs.enqueue(db, "sync", "1")
+        self.assertIsNotNone(jobs.claim(db))  # «прошлый запуск» взял задачу и умер
+        done, stop = threading.Event(), threading.Event()
+        t = threading.Thread(target=jobs.worker, args=(self.path, {"sync": lambda job: done.set()}, stop))
+        t.start()
+        try:
+            self.assertTrue(done.wait(5))
+        finally:
+            stop.set()
+            t.join()
+        db.close()
+
+    def test_enqueue_returns_id_of_active_or_new(self):
+        db = dbm.connect(self.path)
+        first = jobs.enqueue(db, "sync", "1")
+        self.assertEqual(jobs.enqueue(db, "sync", "1"), first)
+        jobs.finish(db, jobs.claim(db))
+        self.assertNotEqual(jobs.enqueue(db, "sync", "1"), first)
+        db.close()
+
+    def test_worker_survives_handler_errors(self):
+        done = []
+        handlers = {"bad": lambda job: 1 / 0, "ok": lambda job: done.append(job["key"])}
+        bad = jobs.enqueue(self.db, "bad", "1")
+        unknown = jobs.enqueue(self.db, "none", "1")
+        ok = jobs.enqueue(self.db, "ok", "1")
+        stop = threading.Event()
+        t = threading.Thread(target=jobs.worker, args=(self.path, handlers, stop))
+        t.start()
+        try:
+            deadline = time.time() + 10
+            while self.state(ok)["state"] != "done" and time.time() < deadline:
+                time.sleep(0.05)
+        finally:
+            stop.set()
+            t.join(5)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(done, ["1"])
+        self.assertEqual(self.state(ok)["state"], "done")
+        self.assertIn("ZeroDivisionError", self.state(bad)["error"])
+        self.assertEqual(self.state(bad)["state"], "queued")
+        self.assertIn("нет обработчика", self.state(unknown)["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

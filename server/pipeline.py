@@ -1,0 +1,130 @@
+"""Конвейер игрока: те же скрипты tracker/, но с каталогом данных и конфигом этого игрока."""
+import json
+import os
+import subprocess
+import sys
+import time
+
+from . import db as dbm
+from . import jobs
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MODEL_KEYS = ("GROQ_API_KEY", "GEMINI_API_KEY")
+# Дочернему процессу достаётся только это из окружения сервера: никаких токенов и ключей по умолчанию.
+PASS_ENV = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "HOME", "USERPROFILE", "LANG", "HTTPS_PROXY", "HTTP_PROXY",
+            "NO_PROXY", "SSL_CERT_FILE")
+FOLLOWUP = (120, 300, 600, 1200, 2700)  # повторы после сигнала о конце матча, секунды
+SYNC_EVERY = 3 * 3600
+ACTIVE = 7 * 86400
+ANCHOR = ("mmr_anchor", "anchor_time", "mmr_per_game", "mmr_target")
+
+
+def player_dir(cfg, account_id):
+    return os.path.join(cfg.data, str(int(account_id)))
+
+
+def matches(cfg, account_id):
+    """Матчи из снимка игрока; None — снимка ещё нет."""
+    try:
+        with open(os.path.join(player_dir(cfg, account_id), "p%d.json" % int(account_id)), encoding="utf-8") as f:
+            return json.load(f).get("matches", [])
+    except FileNotFoundError:
+        return None
+
+
+def write_config(cfg, user):
+    """config.json игрока: герои и цели из корневого конфига, players — только этот игрок."""
+    with open(os.path.join(ROOT, "config.json"), encoding="utf-8") as f:
+        conf = json.load(f)
+    own = json.loads(user["config_json"] or "{}")
+    player = {"account_id": user["account_id"], "name": user["name"] or "Игрок", "anchor_time": user["created"]}
+    player.update({k: own[k] for k in ANCHOR if k in own})
+    conf["players"] = [player]
+    folder = player_dir(cfg, user["account_id"])
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "config.json")
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(conf, f, ensure_ascii=False)
+    os.replace(path + ".tmp", path)
+    return path
+
+
+def run(cfg, account_id, script, args=(), timeout=900, keys=False):
+    """python tracker/<script> отдельным процессом в каталоге игрока; ключи моделей — только при keys=True."""
+    folder = player_dir(cfg, account_id)
+    env = {k: os.environ[k] for k in PASS_ENV + (MODEL_KEYS if keys else ()) if os.environ.get(k)}
+    env.update(DOTA_DATA=folder, DOTA_CONFIG=os.path.join(folder, "config.json"),
+               DOTA_OD_CACHE=os.path.join(cfg.data, "_cache"), PYTHONIOENCODING="utf-8")
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "tracker", script), *args], env=env, cwd=ROOT,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    if r.returncode:
+        raise RuntimeError("%s: %s" % (script, (r.stderr or r.stdout).strip()[-400:]))
+    return r.stdout
+
+
+def event(db, account_id, kind, match_id=None, payload=None, now=None):
+    db.execute("INSERT INTO events(account_id, match_id, t, kind, payload) VALUES (?, ?, ?, ?, ?)",
+               (account_id, match_id, int(now or time.time()), kind, json.dumps(payload)))
+
+
+def sync(cfg, db, account_id, run=run):
+    """Сбор матчей игрока и таблиц драфта; новые матчи отмечаются в events, разбор ставится в очередь."""
+    user = db.execute("SELECT * FROM users WHERE account_id=?", (account_id,)).fetchone()
+    if user is None:
+        return
+    write_config(cfg, user)
+    before = matches(cfg, account_id)
+    run(cfg, account_id, "collect.py")
+    run(cfg, account_id, "draft.py", ["build"])
+    if before is not None:  # первая синхронизация приносит историю, а не новые матчи
+        known = {m["id"] for m in before}
+        for m in matches(cfg, account_id) or []:
+            if m["id"] not in known:
+                event(db, account_id, "match_seen", m["id"], {"ended": m["t"] + (m.get("dur") or 0)})
+    event(db, account_id, "synced")
+    jobs.enqueue(db, "analyze", str(account_id))
+
+
+def analyze(cfg, db, account_id, run=run):
+    """Разбор ключом сервиса; без ключей ai.py сам готовит факты для разбора в браузере ключом игрока."""
+    run(cfg, account_id, "ai.py", ["--limit", "5"], keys=True)
+    event(db, account_id, "analyzed")
+
+
+def followup(cfg, db, key, run=run):
+    """После сигнала о конце матча: сбор сейчас и повторы, пока матча с разобранным реплеем нет в снимке."""
+    account_id, match_id, step = (int(x) for x in key.split(":"))
+    sync(cfg, db, account_id, run)
+    m = next((m for m in matches(cfg, account_id) or [] if m["id"] == match_id), None)
+    if (m is None or not m.get("parsed")) and step + 1 < len(FOLLOWUP):
+        jobs.enqueue(db, "followup", "%d:%d:%d" % (account_id, match_id, step + 1), delay=FOLLOWUP[step + 1])
+
+
+def match_ended(db, account_id, match_id):
+    """Сигнал клиента «матч закончился»: первая проверка через две минуты."""
+    return jobs.enqueue(db, "followup", "%d:%d:0" % (account_id, match_id), delay=FOLLOWUP[0])
+
+
+def handlers(cfg, run=run):
+    """Обработчики для jobs.worker; у каждой задачи своё соединение с базой."""
+    def wrap(fn, arg):
+        def handler(job):
+            db = dbm.connect(cfg.db)
+            try:
+                fn(cfg, db, arg(job["key"]), run)
+            finally:
+                db.close()
+        return handler
+    return {"sync": wrap(sync, int), "analyze": wrap(analyze, int), "followup": wrap(followup, str)}
+
+
+def schedule(db, now=None):
+    """Ставит sync игрокам, которые заходили за 7 дней и не собирались 3 часа; возвращает их число."""
+    now = int(now or time.time())
+    rows = db.execute(
+        "SELECT account_id FROM users u WHERE last_seen > ? AND NOT EXISTS (SELECT 1 FROM events e "
+        "WHERE e.account_id = u.account_id AND e.kind = 'synced' AND e.t > ?)", (now - ACTIVE, now - SYNC_EVERY))
+    ids = [r[0] for r in rows]
+    for account_id in ids:
+        jobs.enqueue(db, "sync", str(account_id), now=now)
+    return len(ids)
