@@ -2,7 +2,7 @@
 
 FILES = (
     "account.py", "client_files.py", "coach.py", "dpapi.py", "draft_core.py", "ed25519.py", "gsi_setup.py",
-    "icons.py", "launcher.py", "outbox.py", "overlay.py", "paths.py", "release.py", "release_keys.py", "rules.py",
+    "icons.py", "installed.py", "launcher.py", "outbox.py", "overlay.py", "paths.py", "release.py", "release_keys.py", "rules.py",
     "screen_draft.py", "settings.py", "updater.py", "version.py", "winprob.py",
 )
 # Можно не найти при сборке (файл пишется отдельным шагом).

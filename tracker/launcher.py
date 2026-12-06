@@ -156,7 +156,9 @@ def main(argv=None, mutex=None):
     if not (mutex or acquire_mutex)():
         return 0
     log = os.path.join(os.environ.get("LOCALAPPDATA", root), "DotaTracker", "logs", "launcher.log")
-    result = run(root, log=log)
+    import installed  # здесь, а не сверху: installed сам импортирует launcher
+    env = installed.child_env(os.path.join(os.environ.get("LOCALAPPDATA", root), "DotaTracker"))
+    result = run(root, log=log, spawn=lambda cmd: subprocess.Popen(cmd, env=env).wait())
     if result != "exit" and sys.platform == "win32":
         import ctypes
         text = f"Не удалось запустить приложение. Подробности: {log}"
