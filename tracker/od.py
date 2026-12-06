@@ -1,6 +1,7 @@
 """Тонкий клиент публичного API OpenDota: пауза под лимит 60 запросов/мин, повторы, кэш по желанию."""
 import json
 import os
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -34,16 +35,36 @@ def _req(url, method="GET", timeout=60):
     raise RuntimeError("OpenDota не отвечает: " + url.split("?")[0])
 
 
+def atomic_write_json(path, data, *, ensure_ascii=True, separators=None):
+    """Запись JSON через временный файл рядом: fsync до замены, чтобы после сбоя питания не остался файл из нулей."""
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, exist_ok=True)
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=directory, suffix=".tmp", mode="w", encoding="utf-8",
+                                         delete=False) as file:
+            tmp = file.name
+            json.dump(data, file, ensure_ascii=ensure_ascii, separators=separators)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        if tmp and os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
 def get(path, ttl=0):
     fn = os.path.join(CACHE, urllib.parse.quote(path, safe="")[:150] + ".json")
     if ttl and os.path.exists(fn) and time.time() - os.path.getmtime(fn) < ttl:
-        with open(fn, encoding="utf-8") as f:
-            return json.load(f)
+        try:
+            with open(fn, encoding="utf-8") as f:
+                return json.load(f)
+        except (ValueError, OSError):  # битый кэш (в т.ч. UnicodeDecodeError) — как промах: идём в сеть
+            pass
     data = _req(API + path)
     if ttl:
-        os.makedirs(CACHE, exist_ok=True)
-        with open(fn, "w", encoding="utf-8") as f:
-            json.dump(data, f)
+        atomic_write_json(fn, data)
     return data
 
 

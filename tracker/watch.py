@@ -26,14 +26,42 @@ AFTER_GAME_LIMIT_MIN = 20  # дольше не ждём: дальше катку
 LOCK_WAIT_SEC = 300        # --after-game ждёт, пока плановый запуск отпустит update.lock
 
 
-def load_state():
+def _valid_state(state):
+    if not isinstance(state, dict):
+        return False
+    last = state.get("last", 0)
+    if isinstance(last, bool) or not isinstance(last, int) or last < 0:
+        return False
+    pending = state.get("pending", {})
+    if not isinstance(pending, dict):
+        return False
+    return all(v is None or (isinstance(v, (int, float)) and not isinstance(v, bool)) for v in pending.values())
+
+
+def read_state():
+    """(состояние, первый запуск, проблема). Битый файл откладывается в watch.json.bad, наблюдатель начинает заново."""
     if not os.path.exists(STATE):
-        return {"last": 0, "pending": {}}, True
-    with open(STATE, encoding="utf-8") as f:
-        state = json.load(f)
+        return {"last": 0, "pending": {}}, True, None
+    try:
+        with open(STATE, encoding="utf-8") as f:
+            state = json.load(f)
+        ok = _valid_state(state)
+    except (ValueError, OSError):  # и UnicodeDecodeError
+        ok = False
+    if not ok:
+        try:
+            os.replace(STATE, STATE + ".bad")
+        except OSError:
+            pass
+        return {"last": 0, "pending": {}}, True, "файл состояния повреждён, начинаю заново, копия в watch.json.bad"
     state.setdefault("last", 0)
     state.setdefault("pending", {})
-    return state, False
+    return state, False, None
+
+
+def load_state():
+    state, first_run, _ = read_state()
+    return state, first_run
 
 
 def save_state(state):
@@ -118,10 +146,10 @@ def write_log(new_count, waiting, actions, errors, had_ready):
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
     clean = lambda s: " ".join(str(s).split())
     line = time.strftime("%Y-%m-%d %H:%M ") + "новых %d, ждут %d; %s" % (
-        new_count, waiting, clean("; ".join(actions) or "обработки не было"))
+        new_count, waiting, clean("; ".join(map(str, actions)) or "обработки не было"))
     lines = [line]
     if errors:
-        lines.append("ошибки: " + clean(" | ".join(errors))[-1500:])
+        lines.append("ошибки: " + clean(" | ".join(map(str, errors)))[-1500:])
     with open(LOG, "a", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     if os.path.getsize(LOG) > 200_000:
@@ -134,9 +162,13 @@ def write_log(new_count, waiting, actions, errors, had_ready):
 def poll():
     with open(CONFIG, encoding="utf-8") as f:
         cfg = json.load(f)
-    state, first_run = load_state()
+    state, first_run, problem = read_state()
     now = time.time()
-    new, errors = discover(cfg, state, first_run)
+    # last == 0 — мы ещё не знаем ни одной катки (например, --after-game начал с чистого состояния и ничего
+    # не нашёл): только запоминаем последнюю, иначе все 20 недавних каток уйдут на повторный разбор.
+    new, errors = discover(cfg, state, first_run or not state["last"])
+    if problem:
+        errors.insert(0, problem)
     save_state(state)
     errors.extend(request_pending(state, now))
     ready, ready_errors = find_ready(state, now)
@@ -162,8 +194,10 @@ def main():
     except publish.Busy:
         return
     except Exception as exc:  # задача запускается без консоли
-        write_log(0, 0, [], [exc], False)
-
+        try:
+            write_log(0, 0, [], ["сбой: %s: %s" % (type(exc).__name__, exc)], False)
+        except OSError:
+            pass
 
 
 def appeared(cfg, match_id):
@@ -179,7 +213,9 @@ def after_game(match_id, sleep=time.sleep):
     """Конец катки: заказать её у OpenDota, дождаться появления и сразу опубликовать. Пишет итог в лог."""
     with open(CONFIG, encoding="utf-8") as f:
         cfg = json.load(f)
-    state, _ = load_state()
+    state, _, problem = read_state()
+    if problem:
+        write_log(0, 0, [], [problem], False)
     prev_last = state["last"]
     # Плановый запуск не должен публиковать её второй раз, но после разбора — должен: держим в pending.
     state["last"] = max(state["last"], match_id)
@@ -232,8 +268,18 @@ def after_game(match_id, sleep=time.sleep):
     return found
 
 
-if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "--after-game":
-        after_game(int(sys.argv[2]))
+def cli(argv):
+    if len(argv) == 2 and argv[0] == "--after-game":
+        try:
+            after_game(int(argv[1]))
+        except Exception as exc:  # noqa: BLE001  # запуск без консоли: сбой должен попасть в лог
+            try:
+                write_log(0, 0, [], ["сбой after-game: %s: %s" % (type(exc).__name__, exc)], False)
+            except OSError:
+                pass
     else:
         main()
+
+
+if __name__ == "__main__":
+    cli(sys.argv[1:])
