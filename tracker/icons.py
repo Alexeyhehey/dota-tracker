@@ -12,9 +12,14 @@ import threading
 import time
 import urllib.request
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CONST_PATH = os.path.join(ROOT, "docs", "data", "const.json")
-CACHE_DIR = os.path.join(ROOT, ".cache", "icons")
+try:
+    import paths
+except ImportError:  # импорт как пакет: from tracker import icons
+    from . import paths
+
+ROOT = paths.ROOT
+CONST_PATH = os.path.join(paths.DATA_DIR, "const.json")
+CACHE_DIR = os.path.join(paths.CACHE_DIR, "icons")
 CDN = "https://cdn.cloudflare.steamstatic.com"
 TIMEOUT_SEC = 4
 RETRY_SEC = 600          # после неудачи (нет сети) повторяем не чаще раза в 10 минут

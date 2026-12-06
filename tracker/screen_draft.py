@@ -27,8 +27,13 @@ try:
 except ImportError:
     from .icons import CDN, CONST_PATH, TIMEOUT_SEC, load_const, lower_thread_priority
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CACHE_DIR = os.path.join(ROOT, ".cache")
+try:
+    import paths
+except ImportError:
+    from . import paths
+
+ROOT = paths.ROOT
+CACHE_DIR = paths.CACHE_DIR
 PORTRAIT_CACHE = os.path.join(CACHE_DIR, "portraits")
 TOPBAR_HEIGHT = 0.07
 SAMPLE_W, SAMPLE_H = 20, 11

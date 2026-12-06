@@ -10,8 +10,10 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import paths  # noqa: E402
+
+ROOT = paths.ROOT
 from rules import GOAL_LEVELS, pro_lh_at  # noqa: E402
 
 PORT = 3010
@@ -21,7 +23,7 @@ CORE_GRACE_MIN = 1
 MAX_BODY = 1024 * 1024
 REQUEST_TIMEOUT = 4
 MAX_CONNECTIONS = 8
-LOG_PATH = os.path.join(ROOT, ".cache", "coach.log")
+LOG_PATH = os.path.join(paths.LOG_DIR, "coach.log")
 SPEECH_TIMEOUT_SEC = 10
 HERO_IDS = {
     "spectre": 67,
@@ -122,7 +124,7 @@ def trim_log(path):
 def load_levels():
     """Ступени целей по крипам из docs/data/p<игрок>.json (первый игрок из index.json)."""
     try:
-        data = os.path.join(ROOT, "docs", "data")
+        data = paths.DATA_DIR
         player = load_json(os.path.join(data, "index.json"))["players"][0]["account_id"]
         heroes = load_json(os.path.join(data, "p%d.json" % player))["heroes"]
     except (OSError, ValueError, KeyError, IndexError):
@@ -149,8 +151,8 @@ def item_names(items):
 
 class Coach:
     def __init__(self, say=None, log_path=LOG_PATH, config=None, bench=None, levels=None):
-        self.config = config or load_json(os.path.join(ROOT, "config.json"))
-        self.bench = bench or load_json(os.path.join(ROOT, "docs", "data", "bench.json"))
+        self.config = config or load_json(paths.CONFIG_PATH)
+        self.bench = bench or load_json(os.path.join(paths.DATA_DIR, "bench.json"))
         # ступень цели по крипам: {hero_id: {"10": 0|1, "20": …, "30": …}}, 0 — медиана профи, 1 — лучшая четверть
         self.levels = load_levels() if levels is None else levels
         self.say = say or speak

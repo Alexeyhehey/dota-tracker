@@ -42,6 +42,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from coach import (CHECKPOINTS, HERO_IDS, PORT, POST_GAME, PRE_GAME, ROOT, Coach, GSIServer,  # noqa: E402
                    goal_level, item_names, load_json, trim_log)
+import paths  # noqa: E402
 from icons import Heroes, IconStore, load_const  # noqa: E402
 from rules import pro_lh_at  # noqa: E402
 import winprob  # noqa: E402
@@ -54,7 +55,7 @@ SHOW_STATES = {PRE_GAME, IN_GAME, STRATEGY_TIME, HERO_SELECTION}
 CLOCK_TEXT = {HERO_SELECTION: "выбор героев", STRATEGY_TIME: "стратегия"}
 DRAFT_LABELS = ("СБОРКА", "ПЛАН", "ДРАКИ")
 NO_DRAFT_TEXT = "пик врагов Дота не передаёт"
-SAMPLE_PATH = os.path.join(ROOT, ".cache", "gsi_draft_sample.json")
+SAMPLE_PATH = os.path.join(paths.CACHE_DIR, "gsi_draft_sample.json")
 SAMPLE_MAX = 64 * 1024
 STALE_SEC = 35        # heartbeat GSI — 30 секунд, ещё 5 секунд на задержку
 POST_GAME_SEC = 30    # после конца игры окно ещё висит столько секунд
@@ -63,9 +64,9 @@ IDLE_AFTER_SEC = 900  # столько секунд без единого пак
 RENDER_MS = 250       # цикл опроса модели; окно перерисовывается только при изменении кадра
 TOPMOST_CHECK_SEC = 5  # как часто проверять topmost (поднимаем, только если флаг пропал или Дота выше)
 RELOAD_CHECK_SEC = 60  # как часто смотреть, не обновился ли код оверлея
-LOG_PATH = os.path.join(ROOT, ".cache", "overlay.log")
+LOG_PATH = os.path.join(paths.LOG_DIR, "overlay.log")
 LOG_EVERY_SEC = 60    # одна и та же ошибка цикла пишется в лог не чаще раза в минуту
-WATCHED_FILES = ("overlay.py", "coach.py", "rules.py", "draft.py", "icons.py", "screen_draft.py", "winprob.py")
+WATCHED_FILES = ("overlay.py", "coach.py", "rules.py", "draft.py", "icons.py", "screen_draft.py", "winprob.py", "paths.py")
 
 GOOD, BAD, WARN, TEXT, MUTED = "good", "bad", "warn", "text", "muted"
 COLORS = {GOOD: "#6fdc8c", BAD: "#ff6b6b", WARN: "#ffca5c", TEXT: "#eef1f5", MUTED: "#b4bcc8"}
@@ -135,7 +136,7 @@ def mmss(minutes):
 def load_last_goal():
     """Цели из разбора последней катки на каждом герое: {hero_id: "текст"} (вариант B, иначе A)."""
     try:
-        data = os.path.join(ROOT, "docs", "data")
+        data = paths.DATA_DIR
         player = load_json(os.path.join(data, "index.json"))["players"][0]["account_id"]
         matches = load_json(os.path.join(data, "p%d.json" % player))["matches"]
         ai = load_json(os.path.join(data, "ai.json"))["matches"]
@@ -160,7 +161,7 @@ def load_last_goal():
 
 def load_item_names():
     try:
-        items = load_json(os.path.join(ROOT, "docs", "data", "const.json"))["items"]
+        items = load_json(os.path.join(paths.DATA_DIR, "const.json"))["items"]
     except (OSError, ValueError, KeyError):
         return {}
     return {k: v[0] for k, v in items.items() if isinstance(v, list) and v}
@@ -1632,7 +1633,7 @@ def main():
     ap.add_argument("--y", type=int, default=None, help="отступ окна сверху, пиксели (по умолчанию 30 %% высоты экрана)")
     ap.add_argument("--font", type=int, default=None, help="масштаб оверлея: 12 — обычный, больше — крупнее")
     args = ap.parse_args()
-    cfg = (load_json(os.path.join(ROOT, "config.json")).get("overlay") or {})
+    cfg = (load_json(paths.CONFIG_PATH).get("overlay") or {})
     x = args.x if args.x is not None else cfg.get("x", 8)
     y = args.y if args.y is not None else cfg.get("y")
     font = args.font or cfg.get("font", 12)
