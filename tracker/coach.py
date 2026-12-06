@@ -16,11 +16,13 @@ from rules import GOAL_LEVELS, pro_lh_at  # noqa: E402
 
 PORT = 3010
 CHECKPOINTS = (5, 10, 15, 20, 25, 30)
+CHECKPOINT_WINDOW_SEC = 5  # небольшой запас на первый пакет после контрольной минуты
 CORE_GRACE_MIN = 1
 MAX_BODY = 1024 * 1024
 REQUEST_TIMEOUT = 4
 MAX_CONNECTIONS = 8
 LOG_PATH = os.path.join(ROOT, ".cache", "coach.log")
+SPEECH_TIMEOUT_SEC = 10
 HERO_IDS = {
     "spectre": 67,
     "juggernaut": 8,
@@ -74,6 +76,7 @@ def speak(text):
         check=True,
         capture_output=True,
         text=True,
+        timeout=SPEECH_TIMEOUT_SEC,
     )
 
 
@@ -100,7 +103,7 @@ class VoiceQueue:
 
     def close(self):
         self.queue.put(None)
-        self.thread.join()
+        self.thread.join(timeout=SPEECH_TIMEOUT_SEC + 1)
 
 
 def trim_log(path):
@@ -131,7 +134,7 @@ def load_levels():
 def goal_level(levels, minute):
     """Ступень для контрольной минуты: до 10-й — по цели к 10-й, до 20-й — к 20-й, дальше — к 30-й."""
     key = "10" if minute <= 10 else "20" if minute <= 20 else "30"
-    return levels.get(key, 1)
+    return levels.get(key, 0)
 
 
 def item_names(items):
@@ -185,7 +188,7 @@ class Coach:
                 return
             self.hero_id = hero_id
             player = state.get("player") or {}
-            last_hits = int(player.get("last_hits") or 0)
+            last_hits = player.get("last_hits")
             self.gold = int(player.get("gold") or 0)
             items = item_names(state.get("items") or {})
             clock_time = float(map_data.get("clock_time") or 0)
@@ -193,8 +196,10 @@ class Coach:
 
             lh_bench = (self.bench.get("heroes", {}).get(str(hero_id)) or {}).get("lh") or {}
             for minute in CHECKPOINTS:
-                if minute in self.said_checkpoints or minute_time < minute:
+                if (minute in self.said_checkpoints or last_hits is None
+                        or not 0 <= clock_time - minute * 60 < CHECKPOINT_WINDOW_SEC):
                     continue
+                last_hits = int(last_hits)
                 level = goal_level(self.levels.get(hero_id) or {}, minute)
                 target = round(pro_lh_at(lh_bench, minute, level))
                 self.said_checkpoints.add(minute)

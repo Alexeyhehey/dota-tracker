@@ -30,7 +30,6 @@ except ImportError:
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE_DIR = os.path.join(ROOT, ".cache")
 PORTRAIT_CACHE = os.path.join(CACHE_DIR, "portraits")
-LAYOUT_PATH = os.path.join(CACHE_DIR, "topbar_layout.json")
 TOPBAR_HEIGHT = 0.07
 SAMPLE_W, SAMPLE_H = 20, 11
 MAX_DISTANCE = 1200.0  # на настоящих снимках верные совпадения 230–960
@@ -42,6 +41,7 @@ PREGAME_CAPTURES = 3    # до горна, если враги не подтве
 CONFIRM = 2             # столько снимков подряд с 5 врагами — и съёмка для матча закончена
 REGION_MARGIN = 0.01    # запас вокруг слотов при съёмке части полосы, доля ширины
 MAX_PORTRAIT_BYTES = 512 * 1024
+MAX_PORTRAIT_SIDE = 1024
 RETRY_SEC = 600
 MISSING_CHECK_SEC = 60  # как часто заново смотреть недостающие портреты (сами докачки — не чаще RETRY_SEC)
 SAVE_FEATURES_SEC = 30  # кэш признаков на диск — не чаще (пока идёт докачка) или сразу, как очередь опустела
@@ -62,14 +62,11 @@ LAYOUTS = {
     "pick": _slots((283, 447, 612, 777, 942, 1475, 1640, 1805, 1970, 2135), 142, 5, 90),
     "game": _slots((727, 808, 890, 972, 1054, 1418, 1500, 1582, 1664, 1746), 80, 5, 47),
 }
-SLOTS_16x9 = LAYOUTS["pick"]
 # Та же часть горизонтального портрета 256×144 с CDN, что видна во внутренней части слота.
 REF_CROP = (0.1, 0.1, 0.8, 0.65)  # (x, y, ширина, высота) долями, как в crop()
 FEATURES_VERSION += ":%dx%d:%s" % (SAMPLE_W, SAMPLE_H, ",".join(map(str, REF_CROP)))
 EMPTY_DEVIATION = 26.0  # разброс яркости ниже — пустой слот: на снимках 05.12 пустые 2.6–22.8, портреты 30.5–56 (эталоны от 27.6)
 EMPTY_BRIGHTNESS = 18.0  # средняя яркость ниже этого — тёмный пустой слот (демо, тренировка), не портрет
-CALIBRATION_SHIFTS = tuple(-0.03 + i * 0.005 for i in range(13))
-CALIBRATION_SCALES = (0.8, 0.9, 1.0, 1.1, 1.25)
 
 
 @dataclass(frozen=True)
@@ -85,7 +82,7 @@ class Image:
 
 
 def full_strip(image):
-    """Часть полосы -> полная полоса (недостающее закрашено чёрным): для отладочного BMP и calibrate()."""
+    """Часть полосы -> полная полоса (недостающее закрашено чёрным) для отладочного BMP."""
     if not image.fw and not image.fh:
         return image
     fw, fh = image.fw or image.width, image.fh or image.height
@@ -158,14 +155,16 @@ def decode_png(data):
     if header is None or len(header) != 13:
         raise ValueError("нет IHDR")
     width, height, depth, color, compression, filtering, interlace = struct.unpack(">IIBBBBB", header)
-    if not width or not height or width * height > 16_000_000:
+    if not (0 < width <= MAX_PORTRAIT_SIDE and 0 < height <= MAX_PORTRAIT_SIDE):
         raise ValueError("размер PNG")
     if depth != 8 or color not in (2, 6) or compression or filtering or interlace:
         raise ValueError("поддерживаются только RGB/RGBA 8 бит без interlace")
     channels = 3 if color == 2 else 4
     stride = width * channels
-    raw = zlib.decompress(bytes(compressed))
-    if len(raw) != height * (stride + 1):
+    expected = height * (stride + 1)
+    inflater = zlib.decompressobj()
+    raw = inflater.decompress(compressed, expected + 1)
+    if len(raw) != expected or not inflater.eof:
         raise ValueError("длина PNG")
     rows = []
     previous = bytearray(stride)
@@ -268,20 +267,9 @@ def crop(image, slot):
     return Image(x1 - x0, y1 - y0, data)
 
 
-def layout_slots(layout=None):
-    layout = layout or {}
-    dx, scale = float(layout.get("dx", 0.0)), float(layout.get("scale", 1.0))
-    slots = LAYOUTS.get(layout.get("name"), SLOTS_16x9)
-    return tuple(
-        (0.5 + (x - 0.5) * scale + dx, y, w * scale, h * scale)
-        for x, y, w, h in slots
-    )
-
-
-def capture_region(layout=None):
-    """Доли полосы, которые нужно снимать: (x0, x1, y1) — прямоугольник всех слотов обеих раскладок с запасом."""
-    layout = layout or {}
-    boxes = [s for name in LAYOUTS for s in layout_slots(dict(layout, name=name))]
+def capture_region():
+    """Доли полосы для снимка: (x0, x1, y1) — прямоугольник всех слотов обеих раскладок с запасом."""
+    boxes = [box for layout in LAYOUTS.values() for box in layout]
     x0 = max(0.0, min(x for x, _y, _w, _h in boxes) - REGION_MARGIN)
     x1 = min(1.0, max(x + w for x, _y, w, _h in boxes) + REGION_MARGIN)
     y1 = min(1.0, max(y + h for _x, y, _w, h in boxes) + REGION_MARGIN)
@@ -322,7 +310,7 @@ def _scan(strip, references, layout, sides=("radiant", "dire"), with_slots=False
     prepared = _prepare(references)
     picks = {"radiant": [], "dire": []}
     count, total = 0, 0.0
-    for index, slot in enumerate(layout_slots(layout)):
+    for index, slot in enumerate(layout):
         if ("radiant" if index < 5 else "dire") not in sides:
             continue  # свою сторону не распознаём: вдвое меньше работы
         candidate = crop(strip, slot)
@@ -349,52 +337,15 @@ def _scan(strip, references, layout, sides=("radiant", "dire"), with_slots=False
     return result, count, total
 
 
-def recognize(strip, references, layout=None, sides=("radiant", "dire"), with_slots=False):
-    """Пробует обе раскладки (экран выбора и игра) с калибровочным сдвигом; побеждает больше уверенных слотов."""
-    layout = layout or {"dx": 0.0, "scale": 1.0}
+def recognize(strip, references, sides=("radiant", "dire"), with_slots=False):
+    """Пробует обе раскладки (экран выбора и игра); побеждает больше уверенных слотов."""
     prepared = _prepare(references)
     best = None
-    for name in LAYOUTS:
-        result, count, total = _scan(strip, prepared, dict(layout, name=name), sides, with_slots)
+    for layout in LAYOUTS.values():
+        result, count, total = _scan(strip, prepared, layout, sides, with_slots)
         if best is None or (-count, total) < best[0]:
             best = ((-count, total), result)
     return best[1]
-
-
-def calibrate(strip, references, cache_path=LAYOUT_PATH):
-    """Общий сдвиг ±3% ширины и масштаб 0.8–1.25; побеждает число уверенных слотов, затем расстояние."""
-    best = None
-    prepared = _prepare(references)
-    for name in LAYOUTS:
-        for scale in CALIBRATION_SCALES:
-            for dx in CALIBRATION_SHIFTS:
-                _result, count, total = _scan(strip, prepared, {"dx": dx, "scale": scale, "name": name})
-                score = (-count, total)
-                if best is None or score < best[0]:
-                    best = (score, {"dx": dx, "scale": scale})
-    layout = best[1]
-    if cache_path and -best[0][0] >= 3:
-        try:
-            os.makedirs(os.path.dirname(cache_path), exist_ok=True)
-            tmp = cache_path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump(layout, fh)
-            os.replace(tmp, cache_path)
-        except OSError:
-            pass
-    return layout
-
-
-def load_layout(path=LAYOUT_PATH):
-    try:
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
-        dx, scale = float(data["dx"]), float(data["scale"])
-        if abs(dx) > 0.030001 or not 0.8 <= scale <= 1.25:
-            return None
-        return {"dx": dx, "scale": scale}
-    except (OSError, ValueError, TypeError, KeyError):
-        return None
 
 
 def write_bmp(path, image):
@@ -790,25 +741,24 @@ def _prune_debug(cache_dir=CACHE_DIR):
 def save_debug(image, match_id, cache_dir=CACHE_DIR):
     safe = re.sub(r"[^a-zA-Z0-9_-]", "_", str(match_id or "unknown"))
     path = os.path.join(cache_dir, "topbar_%s.bmp" % safe)
-    write_bmp(path, full_strip(image))  # полная полоса: по отладочному снимку можно калибровать (--file)
+    write_bmp(path, full_strip(image))  # полная полоса для CLI --file
     _prune_debug(cache_dir)
     return path
 
 
 def _empty():
-    return {"radiant": [], "dire": [], "confident": False}
+    return {"radiant": [], "dire": [], "confident": False, "slots": {"radiant": {}, "dire": {}}}
 
 
 class ScreenDraft:
     """Один поток захвата на матч. Каждый шаг проверяет разрешение и поколение состояния."""
 
-    def __init__(self, store=None, capture=capture_topbar, cache_dir=CACHE_DIR, layout_path=LAYOUT_PATH,
-                 clock=time.monotonic, threaded=True, debug=False, on_error=None):
+    def __init__(self, store=None, capture=capture_topbar, cache_dir=CACHE_DIR, clock=time.monotonic,
+                 threaded=True, debug=False, on_error=None):
         self.store = store or PortraitStore()
         self.capture = capture
         self.cache_dir = cache_dir
-        self.layout = load_layout(layout_path) or {"dx": 0.0, "scale": 1.0}
-        self.region = capture_region(self.layout)
+        self.region = capture_region()
         self.clock = clock
         self.threaded = threaded
         self.debug = debug
@@ -846,7 +796,10 @@ class ScreenDraft:
         match_id = str(match_id or "")
         with self.lock:
             if self.match_id != match_id:
-                self._new_match(match_id)
+                if self.match_id in ("", "0") and not self.closed:
+                    self.match_id = match_id
+                else:
+                    self._new_match(match_id)
             if self.closed or (self.pregame and not pregame):
                 return
             if own_team:
@@ -900,7 +853,8 @@ class ScreenDraft:
     def picks(self):
         with self.lock:
             return {"radiant": list(self.result["radiant"]), "dire": list(self.result["dire"]),
-                    "confident": self.result["confident"]}
+                    "confident": self.result["confident"],
+                    "slots": {side: dict(slots) for side, slots in self.result["slots"].items()}}
 
     def _debug(self, image, match_id):
         try:
@@ -922,7 +876,7 @@ class ScreenDraft:
         references = self._references()
         if not references:
             return _empty()
-        return recognize(image, references, self.layout, sides, with_slots=True)
+        return recognize(image, references, sides, with_slots=True)
 
     def _allowed(self):
         return (self.running and not self.done
@@ -980,7 +934,8 @@ class ScreenDraft:
                 memory[pos] = key
         merged = {side: [self.memory[side][p] for p in sorted(self.memory[side])] for side in ("radiant", "dire")}
         return {"radiant": merged["radiant"], "dire": merged["dire"],
-                "confident": bool(merged["radiant"] or merged["dire"])}
+                "confident": bool(merged["radiant"] or merged["dire"]),
+                "slots": {side: dict(slots) for side, slots in self.memory.items()}}
 
     def _run(self, stop_event):
         try:
@@ -1008,7 +963,7 @@ def main(argv=None):
         time.sleep(0.5)
     references = store.references()
     started = time.monotonic()
-    result = recognize(image, references, load_layout() or {"dx": 0.0, "scale": 1.0})
+    result = recognize(image, references)
     print(json.dumps(result, ensure_ascii=False))
     print(f"эталонов {len(references)}, распознавание {time.monotonic() - started:.2f} с", file=sys.stderr)
     return 0
