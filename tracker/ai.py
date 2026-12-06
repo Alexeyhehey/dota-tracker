@@ -102,6 +102,10 @@ def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False):
     f["flags"] = [{"id": x["id"], "sev": x["sev"], "text": x["text"], "ev": x.get("ev", {})}
                   for x in m.get("flags") or []]
     f["allowed_rule_ids"] = sorted({x["id"] for x in f["flags"] if x["sev"] in ("bad", "warn")})
+    if not f["allowed_rule_ids"]:  # спокойная катка, разбор по просьбе: опираемся на справочные отметки
+        f["allowed_rule_ids"] = sorted({x["id"] for x in f["flags"] if x["sev"] == "info"})
+        f["request"] = ("Предупреждений в этой катке нет, разбор запросил сам игрок. Дай одну-две цели по отметкам "
+                        "из allowed_rule_ids: что по ним стоит сделать иначе в следующей игре.")
     if with_playbook:
         f["playbook"] = {r: rules.playbook(r, m["hero"]) for r in f["allowed_rule_ids"] if rules.playbook(r, m["hero"])}
     return f
@@ -286,7 +290,8 @@ INPUTS_MAX = 15  # сколько последних каток без разб�
 
 
 def write_inputs(cfg, exp, prompts, const, bench, ai):
-    """Факты последних каток без готового разбора — для разбора ключом пользователя на сайте."""
+    """Факты последних каток без готового разбора — для разбора ключом пользователя на сайте.
+    Спокойные катки (без предупреждений) тоже входят: их разбирают по кнопке «Разобрать всё равно»."""
     out = {}
     for p in cfg["players"]:
         pdata = load(os.path.join(DATA, "p%d.json" % p["account_id"]), {})
@@ -296,8 +301,8 @@ def write_inputs(cfg, exp, prompts, const, bench, ai):
                 break
             if m.get("lite") or hid not in cfg["heroes"]:
                 continue
-            if not any(f["sev"] in ("bad", "warn") for f in m.get("flags") or []):
-                continue
+            if not any(f["sev"] in ("bad", "warn", "info") for f in m.get("flags") or []):
+                continue  # разбирать не на что опереться
             if pair_id(ai["matches"].get(str(m["id"])) or {}):  # одному готовому варианту пару доделает браузер
                 continue
             try:
@@ -341,7 +346,10 @@ def main():
                 continue
             cur = ai["matches"].get(str(m["id"]), {})
             key = str(m["id"])
-            if not any(f["sev"] in ("bad", "warn") for f in m.get("flags") or []):
+            calm = not any(f["sev"] in ("bad", "warn") for f in m.get("flags") or [])
+            if calm and any((cur.get(k) or {}).get("ok") for k in exp["arms"]) and not (only and force):
+                continue  # спокойная катка, уже разобранная по просьбе: разбор не стираем
+            if calm and not (only and force and any(f["sev"] == "info" for f in m.get("flags") or [])):
                 ai["matches"][key] = {"_skip": {"exp": exp["id"], "rv": m.get("rv"), "parsed": bool(m.get("parsed"))}}
                 pending.pop(key, None)
                 continue
