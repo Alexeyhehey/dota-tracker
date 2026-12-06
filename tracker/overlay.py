@@ -266,7 +266,7 @@ class OverlayModel:
             redraft = game_state == HERO_SELECTION and self._game_state is not None and self._game_state not in SHOW_STATES
             if redraft:
                 self._new_match(match_id)
-            elif match_id and match_id != self.match_id and (match_id != "0" or self.match_id is None):
+            elif match_id and match_id != self.match_id:
                 if self.match_id in (None, "", "0") and self._game_state in DRAFT_STATES:
                     self.match_id = match_id  # в том же драфте появился ID, сохраняем бюджет снимков
                 else:

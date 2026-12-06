@@ -91,6 +91,26 @@ class PngTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "длина PNG"):
             sd.decode_png(sd.PNG_MAGIC + header + data + png_chunk(b"IEND", b""))
 
+    def test_inflate_output_is_bounded(self):
+        limits = []
+        real = zlib.decompressobj
+
+        class Spy:
+            def __init__(self):
+                self.inner = real()
+
+            def decompress(self, data, max_length=0):
+                limits.append(max_length)
+                return self.inner.decompress(data, max_length)
+
+            @property
+            def eof(self):
+                return self.inner.eof
+
+        with mock.patch.object(sd.zlib, "decompressobj", Spy):
+            sd.decode_png(make_png(4, 2, [bytes(12), bytes(12)]))
+        self.assertEqual(limits, [2 * (4 * 3 + 1) + 1])  # ожидаемый размер и один байт на проверку переполнения
+
 
 class RecognitionTest(unittest.TestCase):
     @classmethod

@@ -455,6 +455,12 @@ class ScreenDraftPanelTest(unittest.TestCase):
         self.assertEqual(len(m.frame()["draft"]["enemies"]), 5)
         self.assertEqual((len(self.screen.started), self.screen.finished), (1, 1))
 
+    def test_screen_does_not_duplicate_hero_known_from_gsi(self):
+        self.screen.data["slots"]["dire"] = {0: "lion"}  # снимок увидел того же героя в другом слоте
+        m = self.model()
+        m.handle(draft_state(overlay.HERO_SELECTION, [{"pick2_class": "lion"}]))
+        self.assertEqual([e["icon"] for e in m.frame()["draft"]["enemies"]], ["heroes/lion"])
+
     def test_three_screen_enemies_already_produce_three_tips(self):
         m = self.model()
         st = state(0, game_state=overlay.HERO_SELECTION)
@@ -530,6 +536,15 @@ class ScreenDraftPanelTest(unittest.TestCase):
             m.handle(state(0, game_state=overlay.HERO_SELECTION, match=mid))  # следующая игра с тем же id
             self.assertEqual(len(self.screen.started), before + 1, mid)
             self.assertEqual(self.screen.resets[-1] or "", mid)
+
+    def test_zero_id_draft_after_abandoned_game_reopens_capture(self):
+        m = self.model()
+        m.handle(state(0, game_state=overlay.HERO_SELECTION, match="11"))
+        m.handle(state(5, game_state=overlay.IN_GAME, match="11"))  # вышел из игры: POST_GAME не пришёл
+        before = len(self.screen.started)
+        m.handle(state(0, game_state=overlay.HERO_SELECTION, match="0"))  # следующий драфт, ID ещё нет
+        self.assertEqual(len(self.screen.started), before + 1)
+        self.assertEqual(self.screen.resets, ["11", "0"])
 
     def test_failed_packet_does_not_mute_identical_next_one(self):
         m = self.model()
