@@ -1,0 +1,214 @@
+"""Поиск Dota 2 и установка своего cfg для Game State Integration.
+
+python tracker/gsi_setup.py --check | --install [--port N] | --uninstall | --print
+
+Пишем только свой файл с маркером; localconfig.vdf, чужие cfg и legacy gamestate_integration_tracker.cfg не трогаем.
+Токен в --print не показывается. Только стандартная библиотека."""
+import os
+import re
+import secrets
+import socket
+import sys
+
+MARKER = "// managed-by:dota-tracker"
+CFG_NAME = "gamestate_integration_dota_tracker_client.cfg"
+CFG_SUBDIR = os.path.join("cfg", "gamestate_integration")
+DOTA_APP_ID = "570"
+STEAM_ROOT_ENV = "TRACKER_STEAM_ROOT"
+# (куст, ключ, значение) — по порядку; первый найденный путь выигрывает, остальные тоже идут в поиск библиотек
+REGISTRY_KEYS = (("HKCU", r"Software\Valve\Steam", "SteamPath"),
+                 ("HKLM", r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"))
+_TOKEN = re.compile(r'\s+|//[^\n]*|"((?:[^"\\]|\\.)*)"|([{}])')
+_ESCAPE = {"n": "\n", "t": "\t"}
+
+
+def winreg_read(hive, key, name):
+    """Читает строку из реестра; нет значения или не Windows — None."""
+    try:
+        import winreg
+        root = {"HKCU": winreg.HKEY_CURRENT_USER, "HKLM": winreg.HKEY_LOCAL_MACHINE}[hive]
+        with winreg.OpenKey(root, key) as k:
+            return winreg.QueryValueEx(k, name)[0]
+    except (ImportError, OSError):
+        return None
+
+
+def steam_roots(read_registry=winreg_read):
+    """Корни Steam: TRACKER_STEAM_ROOT (если задана — только она) или реестр."""
+    forced = os.environ.get(STEAM_ROOT_ENV)
+    if forced:
+        return [forced]
+    roots = []
+    for hive, key, name in REGISTRY_KEYS:
+        value = read_registry(hive, key, name)
+        if value and os.path.normpath(value) not in roots:
+            roots.append(os.path.normpath(value))
+    return roots
+
+
+def parse_kv(text):
+    """Минимальный разбор KeyValues (vdf/acf) во вложенные dict; кривой файл — ValueError."""
+    stack, key, pos = [{}], None, 0
+    while pos < len(text):
+        m = _TOKEN.match(text, pos)
+        if not m:
+            raise ValueError("KeyValues: неожиданный символ в позиции %d" % pos)
+        pos = m.end()
+        if m.group(1) is not None:
+            s = re.sub(r"\\(.)", lambda e: _ESCAPE.get(e.group(1), e.group(1)), m.group(1))
+            if key is None:
+                key = s
+            else:
+                stack[-1][key], key = s, None
+        elif m.group(2) == "{":
+            if key is None:
+                raise ValueError("KeyValues: '{' без ключа")
+            child = stack[-1][key] = {}
+            stack.append(child)
+            key = None
+        elif m.group(2) == "}":
+            if key is not None or len(stack) == 1:
+                raise ValueError("KeyValues: лишняя '}'")
+            stack.pop()
+    if key is not None or len(stack) != 1:
+        raise ValueError("KeyValues: файл оборван")
+    return stack[0]
+
+
+def _read_kv(path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return parse_kv(f.read())
+
+
+def libraries(root):
+    """Папки библиотек Steam: сам корень и пути из libraryfolders.vdf (новый и старый формат)."""
+    libs = [root]
+    vdf = os.path.join(root, "steamapps", "libraryfolders.vdf")
+    if os.path.isfile(vdf):
+        data = _read_kv(vdf).get("libraryfolders") or {}
+        for k, entry in data.items():
+            path = entry.get("path") if isinstance(entry, dict) else entry if k.isdigit() else None
+            if path:
+                libs.append(path)
+    return libs
+
+
+def dota_dirs(roots):
+    """Папки game\\dota всех установок Dota 2 во всех библиотеках; нет Dota — пустой список."""
+    found, seen = [], set()
+    for root in roots:
+        for lib in libraries(root):
+            manifest = os.path.join(lib, "steamapps", "appmanifest_%s.acf" % DOTA_APP_ID)
+            if not os.path.isfile(manifest):
+                continue
+            name = _read_kv(manifest).get("AppState", {}).get("installdir")
+            d = os.path.normpath(os.path.join(lib, "steamapps", "common", name or "dota 2 beta", "game", "dota"))
+            if d.lower() not in seen and os.path.isdir(d):
+                seen.add(d.lower())
+                found.append(d)
+    return found
+
+
+def cfg_path(dota_dir):
+    return os.path.join(dota_dir, CFG_SUBDIR, CFG_NAME)
+
+
+def cfg_text(port, token):
+    """Тот же формат, что у gsi/gamestate_integration_tracker.cfg, плюс блок auth."""
+    return (MARKER + '\n"dota-tracker"\n{\n'
+            '  "uri"        "http://127.0.0.1:%d/"\n  "timeout"    "5.0"\n  "buffer"     "0.1"\n'
+            '  "throttle"   "0.25"\n  "heartbeat"  "30.0"\n  "auth" { "token" "%s" }\n'
+            '  "data" { "provider" "1" "map" "1" "player" "1" "hero" "1" "items" "1" "draft" "1" }\n}\n'
+            % (port, token))
+
+
+def is_ours(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.readline().strip() == MARKER
+    except OSError:
+        return False
+
+
+def install(dirs, port, token):
+    """Атомарно пишет свой cfg в каждую папку Dota; чужой файл с тем же именем — FileExistsError."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", token or ""):
+        raise ValueError("токен: только буквы, цифры, '-' и '_'")
+    targets = [cfg_path(d) for d in dirs]
+    for p in targets:
+        if os.path.exists(p) and not is_ours(p):
+            raise FileExistsError("%s уже есть и не наш (нет строки %s); не перезаписываю" % (p, MARKER))
+    for p in targets:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write(cfg_text(port, token))
+        os.replace(tmp, p)
+    return targets
+
+
+def uninstall(dirs):
+    """Удаляет только свои cfg (с маркером); возвращает удалённые пути."""
+    removed = []
+    for d in dirs:
+        p = cfg_path(d)
+        if os.path.isfile(p) and is_ours(p):
+            os.remove(p)
+            removed.append(p)
+    return removed
+
+
+def new_token():
+    return secrets.token_urlsafe(32)
+
+
+def free_port(preferred=3010, last=3030):
+    """Первый порт из диапазона, который можно занять на 127.0.0.1."""
+    for port in range(preferred, last + 1):
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            return port
+    raise OSError("нет свободного порта %d-%d" % (preferred, last))
+
+
+def state(dirs):
+    """По папке: 'наш' / 'чужой' (файл без маркера) / 'нет'."""
+    return {d: ("нет" if not os.path.exists(cfg_path(d)) else "наш" if is_ours(cfg_path(d)) else "чужой")
+            for d in dirs}
+
+
+def main(argv):
+    args = list(argv)
+    port = None
+    if "--port" in args:
+        i = args.index("--port")
+        port = int(args[i + 1])
+        del args[i:i + 2]
+    cmd = args[0] if len(args) == 1 else None
+    if cmd not in ("--check", "--install", "--uninstall", "--print"):
+        print(__doc__)
+        return 2
+    dirs = dota_dirs(steam_roots())
+    if cmd in ("--check", "--print"):
+        for d, st in state(dirs).items():
+            print("%s: %s" % (d, st))
+        if not dirs:
+            print("Dota 2 не найдена")
+        return 0 if dirs else 1
+    if cmd == "--uninstall":
+        for p in uninstall(dirs):
+            print("удалён", p)
+        return 0
+    if not dirs:
+        print("Dota 2 не найдена")
+        return 1
+    for p in install(dirs, port or free_port(), new_token()):
+        print("записан", p)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
