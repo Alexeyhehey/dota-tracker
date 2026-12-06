@@ -1,7 +1,10 @@
 import json
 import os
 import tempfile
+import threading
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from tracker import coach
 
@@ -38,6 +41,11 @@ class CoachTest(unittest.TestCase):
         c.handle(self.state(10, 50, match_id="2"))
         self.assertIn("Десять минут. Крипов 45, цель 48 — медиана профи.", phrases)
         self.assertIn("Десять минут. Крипов 50 — не ниже медианы профи, так держать.", phrases)
+
+    def test_missing_goal_level_uses_pro_median(self):
+        self.coach.levels.clear()
+        self.coach.handle(self.state(10, 45))
+        self.assertIn("Десять минут. Крипов 45, цель 48 — медиана профи.", self.phrases)
 
     def test_cs_goal_steps_up_and_back(self):
         from tracker import rules
@@ -92,6 +100,13 @@ class CoachTest(unittest.TestCase):
         self.assertEqual(self.phrases, [])
         self.assertEqual(self.coach.said_checkpoints, set())
 
+    def test_bundled_gsi_auth_is_optional(self):
+        cfg = Path(coach.ROOT, "gsi", "gamestate_integration_tracker.cfg").read_text(encoding="utf-8")
+        auth = [line.strip() for line in cfg.splitlines() if '"auth"' in line]
+        self.assertEqual(len(auth), 1)
+        self.assertTrue(auth[0].startswith("//"))
+        self.assertTrue(coach.handle_request("127.0.0.1", b'{"map": {}}', self.coach))
+
     def test_gsi_authentication_and_response_status(self):
         import http.client
         import threading
@@ -126,6 +141,32 @@ class CoachTest(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertIn("матч 1 | герой Spectre", lines[0])
         self.assertIn("10 мин: 45/57", lines[0])
+
+
+class VoiceQueueTest(unittest.TestCase):
+    def test_close_returns_even_when_speech_is_blocked(self):
+        started, release = threading.Event(), threading.Event()
+        timeouts = []
+
+        def blocked_run(*args, timeout=None, **kwargs):
+            timeouts.append(timeout)
+            started.set()
+            release.wait()
+
+        with mock.patch.object(coach.subprocess, "run", side_effect=blocked_run), \
+                mock.patch.object(coach, "SPEECH_TIMEOUT_SEC", 0.01, create=True):
+            voice = coach.VoiceQueue()
+            voice.say("Проверка")
+            closing = threading.Thread(target=voice.close, daemon=True)
+            try:
+                self.assertTrue(started.wait(1))
+                closing.start()
+                closing.join(2)
+                self.assertFalse(closing.is_alive())
+                self.assertEqual(timeouts, [0.01])
+            finally:
+                release.set()
+                voice.thread.join(1)
 
 
 if __name__ == "__main__":

@@ -76,7 +76,7 @@
           "goal": "Фарм линии и леса, Blade Fury от ганков; добивание по цели",
           "items": [
             "power_treads|phase_boots",
-            "bfury"
+            "bfury|maelstrom|mjollnir|gleipnir"
           ]
         },
         {
@@ -84,7 +84,6 @@
           "mode": "агрессивно",
           "goal": "Сносим вышки сплитом, Omnislash в драку, когда враг прожал контроль",
           "items": [
-            "maelstrom|mjollnir|gleipnir",
             "manta"
           ]
         },

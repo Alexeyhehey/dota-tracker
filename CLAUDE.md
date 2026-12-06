@@ -7,7 +7,7 @@
   владелец явно не примет правку или не дойдёт до неё.
 - Код по возможности пишут Kimi/Codex по заданиям из `D:\dev\dota-orch\tasks\`; я ставлю задачу, принимаю, сливаю.
   Расход токенов — в `D:\dev\dota-orch\ledger.jsonl` (`python D:\dev\dota-orch\tokens.py`).
-- Рабочие копии веток — `D:\dev_worktrees\dota-*`, после слияния удалить. Тесты: `python -m unittest discover -s tests` (без `-I`).
+- Рабочие копии веток — `D:\dev_worktrees\dota-*`, после слияния удалить. Тесты: `python -m unittest discover -s tests` (без `-I`). Тесты сайта: `node --test tests/test_site.js`.
 - Не грузить GPU и не мешать, пока Алекс играет; Steam закрывать только когда Dota не запущена.
 - Где что: `tracker/` (collect, rules, ai, draft, watch, coach, overlay, mcp_server), `docs/` (сайт), `gsi/` (cfg для Доты),
   задачи планировщика DotaTrackerAI / DotaTrackerWatch / DotaOverlay (с 05.12 вместо DotaCoach).
