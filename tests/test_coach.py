@@ -129,6 +129,31 @@ class CoachTest(unittest.TestCase):
                 thread.join(5)
         self.assertEqual(received, [{"map": {}}])
 
+    def test_gsi_rejects_browser_and_foreign_host(self):
+        import http.client
+        import threading
+        received = []
+        target = type("Target", (), {"handle": lambda _, state: received.append(state)})()
+        with coach.GSIServer(("127.0.0.1", 0), target) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            port = server.server_address[1]
+            try:
+                for headers, status in (({"Origin": "https://example.com"}, 403), ({"Origin": "null"}, 403),
+                                        ({"Host": "evil.example:%d" % port}, 403), ({"Host": "evil.example"}, 403),
+                                        ({"Host": "localhost:%d" % port}, 200), ({"Host": "127.0.0.1:%d" % port}, 200),
+                                        ({}, 200)):
+                    client = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    client.request("POST", "/", body=json.dumps({"map": {}}), headers=headers)
+                    reply = client.getresponse()
+                    self.assertEqual(reply.status, status, headers)
+                    reply.read()
+                    client.close()
+            finally:
+                server.shutdown()
+                thread.join(5)
+        self.assertEqual(len(received), 3)
+
     def test_post_game_writes_one_log_line(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "coach.log")
