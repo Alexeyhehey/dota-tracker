@@ -44,7 +44,9 @@ function setup(responses = []) {
     setItem: (k, v) => stored.set(k, v),
     removeItem: (k) => stored.delete(k),
   };
-  const document = { createElement: (tag) => new Element(tag), createElementNS: (_, tag) => new Element(tag) };
+  const foot = new Element("footer");
+  const document = { createElement: (tag) => new Element(tag), createElementNS: (_, tag) => new Element(tag),
+    getElementById: () => foot };
   const requests = [];
   const fetch = async (_, req) => {
     requests.push(req);
@@ -53,13 +55,15 @@ function setup(responses = []) {
     return { ok: true, json: async () => ({ model: "фактическая", choices: [{ message: { content: next } }] }) };
   };
   const load = new Function("document", "localStorage", "fetch",
-    app + "\nreturn { S, viewMatch, viewAb, viewHome, viewHero, checkReply };");
+    app + "\nreturn { S, viewMatch, viewAb, viewHome, viewHero, checkReply, footer };");
   const ui = load(document, localStorage, fetch);
   const arm = { model: "groq:configured", prompt: "v1" };
-  ui.S.p = { matches: [{ id: 1, hero: 67, win: false, parsed: true }], heroes: {}, overview: { mmr: {} } };
-  ui.S.c = { heroes: { 67: ["Spectre"] }, items: {}, cfg_heroes: {} };
+  ui.S.idx = {};
+  ui.S.p = { matches: [{ id: 1, hero: 67, win: false, parsed: true, flags: [{ sev: "warn", text: "GPM 400" }] }],
+    heroes: {}, overview: { mmr: {} } };
+  ui.S.c = { heroes: { 67: ["Spectre"], 8: ["Juggernaut"] }, items: {}, cfg_heroes: { 67: {}, 8: {} } };
   ui.S.aiIn = { matches: { 1: facts }, arms: { A: arm, B: arm }, prompts: { v1: "Промпт" } };
-  return { ...ui, stored, requests };
+  return { ...ui, stored, requests, foot };
 }
 
 const find = (root, predicate) => [...root.walk()].find(predicate);
@@ -68,7 +72,7 @@ const click = (root, text) => button(root, text).events.click();
 const password = (root) => find(root, (n) => n.type === "password");
 
 test("В06 — ключ остаётся в памяти и забывается даже до перерисовки", async () => {
-  const { viewMatch, stored, requests } = setup([new Error("сбой"), new Error("сбой")]);
+  const { viewMatch, stored, requests, footer, foot } = setup([new Error("сбой"), new Error("сбой")]);
   let root = viewMatch("1");
   assert.equal(find(root, (n) => n.type === "checkbox").checked, false);
   password(root).value = "test";
@@ -78,12 +82,13 @@ test("В06 — ключ остаётся в памяти и забывается
   await click(root, "Разобрать");
   assert.equal(requests.length, 2);
   stored.set("dt_ai_key", "test");
-  password(root).value = "test";
-  click(root, "Забыть ключ");
-  assert.equal(password(root).value, "");
+  footer();
+  click(foot, "Ключ для разбора");
+  password(foot).value = "test";
+  click(foot, "Забыть ключ");
+  assert.equal(password(foot).value, "");
   assert.equal(stored.has("dt_ai_key"), false);
-  await click(root, "Разобрать");
-  assert.equal(requests.length, 2);
+  assert.ok(password(viewMatch("1")));
 });
 
 test("С11 — повтор после сбоя или плохого ответа дополняет готовый A", async () => {
@@ -170,6 +175,52 @@ test("Н03 — отсутствие предупреждений не объяв
   const { S, viewMatch } = setup();
   S.ai = { matches: { 1: { _skip: {} } } };
   assert.match(viewMatch("1").textContent, /Предупреждений по доступным данным нет/);
+});
+
+test("Ключ из подвала: в памяти, в localStorage только по галочке, «Забыть ключ» очищает оба места", async () => {
+  const { viewMatch, footer, foot, stored } = setup();
+  footer();
+  click(foot, "Ключ для разбора");
+  password(foot).value = "k1";
+  await click(foot, "Сохранить ключ");
+  assert.equal(stored.has("dt_ai_key"), false);
+  assert.ok(button(viewMatch("1"), "Разобрать") && !password(viewMatch("1")));
+  find(foot, (n) => n.type === "checkbox").checked = true;
+  await click(foot, "Сохранить ключ");
+  assert.equal(stored.get("dt_ai_key"), "k1");
+  click(foot, "Забыть ключ");
+  assert.equal(stored.has("dt_ai_key"), false);
+  assert.ok(password(viewMatch("1")));
+});
+
+test("Разбор матча: последняя катка без bad и warn и без записи разбора — «тихий» текст", () => {
+  const { S, viewMatch } = setup();
+  S.p.matches[0].flags = [{ sev: "good", text: "всё хорошо" }];
+  delete S.aiIn.matches[1];
+  assert.match(viewMatch("1").textContent, /Предупреждений по доступным данным нет/);
+  assert.doesNotMatch(viewMatch("1").textContent, /Разбора для этого матча/);
+});
+
+test("Разбор матча: с ключом в памяти кнопка без формы, без ключа — форма", async () => {
+  const { viewMatch } = setup([new Error("сбой")]);
+  let root = viewMatch("1");
+  assert.ok(password(root));
+  password(root).value = "k1";
+  await click(root, "Разобрать");
+  root = viewMatch("1");
+  assert.ok(button(root, "Разобрать"));
+  assert.equal(password(root), undefined);
+});
+
+test("Разбор матча: краткая запись или герой вне списка — список героев, иначе — пояснение", () => {
+  const { S, viewMatch } = setup();
+  delete S.aiIn.matches[1];
+  S.p.matches[0].hero = 5;
+  assert.match(viewMatch("1").textContent, /Разбор делается для героев: Juggernaut, Spectre./);
+  S.p.matches[0] = { id: 1, hero: 67, lite: true };
+  assert.match(viewMatch("1").textContent, /Разбор делается для героев/);
+  S.p.matches[0] = { id: 1, hero: 67, flags: [{ sev: "bad", text: "x" }] };
+  assert.match(viewMatch("1").textContent, /публикуются только для 15 последних каток/);
 });
 
 test("Н09 — у формы ключа цвета заданы через переменные в корневом блоке", () => {

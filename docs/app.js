@@ -67,8 +67,9 @@ function heroCell(id) {
   return s;
 }
 const kfmt = (x) => (x >= 1000 ? (x / 1000).toFixed(1) + "k" : String(x));
+const fact = (v, t) => add(h("div"), h("b", "num", v), h("span", null, t));
 // Золото за матч: от убийств героев и от фарма (крипы + лес), в GPM; только у разобранных реплеев.
-function goldFact(m, fact) {
+function goldFact(m) {
   const g = m.gsrc;
   if (!g || !m.dur) return null;
   const min = m.dur / 60;
@@ -76,7 +77,7 @@ function goldFact(m, fact) {
 }
 function iconFig(key, label) {
   const f = h("figure");
-  add(f, img("items", key, "iconimg iimg"));
+  add(f, img("items", key, "iimg"));
   if (!S.c.items[key]) f.append(h("span", null, key));
   if (label != null) f.append(h("span", null, label));
   return f;
@@ -211,7 +212,6 @@ function viewHome() {
   bar.setAttribute("aria-label", `Прогресс от ${m.anchor} к ${m.target}`);
   card.append(bar, add(h("div", "bar-labels num"), h("span", null, "старт " + fmt(m.anchor, 0)), h("span", null, "цель " + fmt(m.target, 0))));
   const f = h("div", "facts");
-  const fact = (v, t) => add(h("div"), h("b", "num", v), h("span", null, t));
   add(f, fact(`${m.w} / ${m.l}`, "победы / поражения в рейтинге с якоря"),
     fact(m.wr30 == null ? "—" : fmt(m.wr30 * 100, 1) + " %", "винрейт последних 30 рейтинговых"),
     fact(m.per_game ? "±" + m.per_game : "—", "MMR за игру"),
@@ -558,7 +558,8 @@ function localAi(id) {
   try { res = JSON.parse(lsGet(LKEY.res + id) || "null"); } catch { return {}; }
   return Object.fromEntries(["A", "B"].filter((k) => res?.[k]?.ok && record(res[k].out)).map((k) => [k, res[k]]));
 }
-function keyForm(id, res, done) {
+// Форма ключа: и на странице матча, и в подвале. run(prov, key, say) — разбор; без него кнопка только сохраняет ключ.
+function keyForm(run) {
   const box = h("div", "keyform");
   const sel = h("select");
   Object.entries(PROV).forEach(([k, v]) => { const o = h("option", null, v.name); o.value = k; sel.append(o); });
@@ -567,7 +568,7 @@ function keyForm(id, res, done) {
   inp.type = "password"; inp.autocomplete = "off";
   inp.placeholder = aiKey || lsGet(LKEY.key) ? "можно использовать сохранённый ключ" : "вставьте API-ключ";
   const remember = h("input"); remember.type = "checkbox";
-  const btn = h("button", null, "Разобрать");
+  const btn = h("button", null, run ? "Разобрать" : "Сохранить ключ");
   const msg = h("p", "muted");
   const help = h("p", "note");
   const setHelp = () => { help.textContent = ""; help.append("Бесплатный ключ: ", link(PROV[sel.value].help, PROV[sel.value].name, null, true),
@@ -580,11 +581,10 @@ function keyForm(id, res, done) {
     aiKey = key;
     lsSet(LKEY.prov, sel.value);
     lsSet(LKEY.key, remember.checked ? key : null);
+    if (!run) { msg.textContent = "Ключ сохранён" + (remember.checked ? " в этом браузере." : " до закрытия страницы."); return; }
     btn.disabled = true;
-    try {
-      await analyzeHere(id, sel.value, key, res, (t) => { msg.textContent = t; });
-    } catch (e) { msg.textContent = "Не получилось: " + e.message; }
-    finally { btn.disabled = false; done(); }
+    await run(sel.value, key, (t) => { msg.textContent = t; });
+    btn.disabled = false;
   });
   const forget = h("button", "ghost", "Забыть ключ");
   forget.addEventListener("click", () => {
@@ -593,8 +593,9 @@ function keyForm(id, res, done) {
     inp.value = "";
     inp.placeholder = "вставьте API-ключ";
     remember.checked = false;
+    msg.textContent = "";
   });
-  add(box, h("p", null, "Разберите катку своим ключом прямо здесь:"),
+  add(box, h("p", null, run ? "Разберите катку своим ключом прямо здесь:" : "Ключ для разбора катки своей моделью:"),
     add(h("div", "row"), sel, inp, btn, forget), add(h("label", "muted"), remember, " запомнить ключ в этом браузере"), msg, help);
   return box;
 }
@@ -602,6 +603,45 @@ function localArms(as, res) {
   const g = h("div", "grid wide");
   g.append(aiArm("A", res.A), aiArm("B", res.B));
   as.append(h("p", "note", "Разбор сделан в вашем браузере вашим ключом и виден только здесь."), g);
+}
+
+const quietText = (m) => m.parsed === false
+  ? "Предупреждений нет. Для проверки крипов по минутам и таймингов предметов нужен разобранный реплей."
+  : "Предупреждений по доступным данным нет.";
+// Разбор матча без опубликованного: свой (из этого браузера), «тихий» матч, кнопка «Разобрать» или объяснение, почему нельзя.
+function matchAi(as, m, id) {
+  const mine = localAi(id), result = h("div");
+  const calm = !m.lite && !(m.flags || []).some((x) => x.sev === "bad" || x.sev === "warn");
+  const canRun = S.aiIn?.matches?.[id] && !calm;
+  const run = async (prov, key, say) => {
+    try { await analyzeHere(id, prov, key, mine, say); } catch (e) { say("Не получилось: " + e.message); }
+    show();
+  };
+  let action = null;
+  if (canRun && !(aiKey || lsGet(LKEY.key))) action = keyForm(run);
+  else if (canRun) {
+    const msg = h("p", "muted"), btn = h("button", null, "Разобрать");
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      await run(lsGet(LKEY.prov) || "gemini", aiKey || lsGet(LKEY.key), (t) => { msg.textContent = t; });
+      btn.disabled = false;
+    });
+    action = add(h("div"), h("p", null, "Разбор этой катки можно сделать своим ключом:"), btn, msg);
+  }
+  function show() {
+    result.textContent = "";
+    if (mine.A || mine.B) localArms(result, mine);
+    else if (calm) result.append(h("p", "words", quietText(m)));
+    else if (!action) {
+      const cfg = Object.keys(S.c.cfg_heroes || {});
+      result.append(h("p", "muted", m.lite || !S.c.cfg_heroes?.[m.hero]
+        ? "Разбор делается для героев: " + cfg.map(heroName).join(", ") + "."
+        : "Разбор ещё не сделан. Факты для разбора в браузере публикуются только для 15 последних каток с предупреждениями."));
+    }
+    if (mine.A && mine.B) action?.remove();
+  }
+  add(as, result, action);
+  show();
 }
 
 function viewMatch(id) {
@@ -612,11 +652,10 @@ function viewMatch(id) {
   add(hd, heroCell(m.hero), h("span", "res " + (m.win == null ? "muted" : m.win ? "win" : "loss"), outcomeText(m.win)),
     h("span", "muted num", dt(m.t, true)), m.ranked ? h("span", "badge rk", "рейтинг") : h("span", "badge", "обычная"));
   const f = h("div", "facts");
-  const fact = (v, t) => add(h("div"), h("b", "num", v), h("span", null, t));
   add(f, fact([m.k, m.d, m.a].map((n) => fmt(n)).join("/"), "убийства / смерти / помощь"), fact(dur(m.dur), "длительность"),
     fact([m.lh, m.dn].map((n) => fmt(n)).join(" / "), "крипы / дены"), fact([m.gpm, m.xpm].map((n) => fmt(n)).join(" / "), "GPM / XPM"),
     m.party ? fact(m.party, "размер группы") : null, m.rank ? fact(medal(m.rank), "медаль (OpenDota)") : null,
-    goldFact(m, fact), m.ec ? fact([m.lh, m.ec.lh].map((n) => fmt(n)).join(" / "), `крипы: ты / ${heroName(m.ec.hero)}`) : null,
+    goldFact(m), m.ec ? fact([m.lh, m.ec.lh].map((n) => fmt(n)).join(" / "), `крипы: ты / ${heroName(m.ec.hero)}`) : null,
     m.ec && m.nw ? fact(`${kfmt(m.nw)} / ${kfmt(m.ec.nw)}`, `нетворс: ты / ${heroName(m.ec.hero)}`) : null);
   hd.append(f);
   root.append(hd);
@@ -673,26 +712,12 @@ function viewMatch(id) {
   const as = sec("Разбор ИИ");
   const quiet = rec && (rec._skip || ["A", "B"].every((k) => rec[k] && rec[k].ok && rec[k].out && rec[k].out.abstain));
   const hasArm = rec && ["A", "B"].some((k) => rec[k] && rec[k].ok);
-  if (!rec || (!quiet && !hasArm)) {
-    const mine = localAi(id), result = h("div");
-    const form = S.aiIn?.matches?.[id] && !(mine.A && mine.B) ? keyForm(id, mine, show) : null;
-    function show() {
-      result.textContent = "";
-      if (mine.A || mine.B) localArms(result, mine);
-      else result.append(h("p", "muted", "Разбора для этого матча пока нет."));
-      if (mine.A && mine.B) form?.remove();
-    }
-    add(as, result, form);
-    show();
-  } else if (quiet) {
-    as.append(h("p", "words", m.parsed === false
-      ? "Предупреждений нет. Для проверки крипов по минутам и таймингов предметов нужен разобранный реплей."
-      : "Предупреждений по доступным данным нет."));
-  } else {
+  if (quiet) as.append(h("p", "words", quietText(m)));
+  else if (hasArm) {
     const g = h("div", "grid wide");
     g.append(aiArm("A", rec.A), aiArm("B", rec.B));
     as.append(g);
-  }
+  } else matchAi(as, m, id);
   const pair = pairId(rec);
   if (!quiet && pair) {
     const vv = voteFor(id, rec);
@@ -961,7 +986,6 @@ function viewAb() {
     const p = h("section", "panel");
     add(p, h("h2", null, "Вариант " + k), h("div", "facts",),);
     const f = p.lastChild;
-    const fact = (v, tt) => add(h("div"), h("b", "num", v), h("span", null, tt));
     add(f, fact(fmt(t.score, 2), "средняя оценка"), fact(t.n == null ? "—" : t.n, "матчей с разбором"), fact(t.abstain == null ? "—" : t.abstain, "воздержался"),
       fact(votes[k], "голосов"));
     add(p, h("p", "muted words", "Промпт: " + (a.prompt || "—")), h("p", "muted words", "Модель: " + cohort.model));
@@ -1050,6 +1074,10 @@ function footer() {
   add(f, h("p", null, "Обновлено " + dt(p.updated || S.idx.updated, true)),
     h("p", null, "Источник: OpenDota" + (S.bench ? "; эталоны профи: " + S.bench.source : "")),
     h("p", null, "Версия правил: " + (p.rules_version || "—")));
+  const toggle = h("button", "ghost", "Ключ для разбора");
+  let form = null;
+  toggle.addEventListener("click", () => { if (form) { form.remove(); form = null; } else { form = keyForm(null); f.append(form); } });
+  add(f, add(h("p"), toggle));
 }
 async function init() {
   const app = document.getElementById("app");

@@ -123,10 +123,8 @@ svg.chart { display: block; width: 100%; max-width: 620px; height: auto; margin:
 .chart .p-neutral { fill: var(--text); stroke: var(--bg); stroke-width: 1.5; }
 .chart .ref { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 5 4; }
 .chart .ref.r2 { stroke: var(--info); }
-.chart .ref.warn { stroke: var(--loss); }
 .chart .rl { fill: var(--muted); paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }
 .chart .rl.r2 { fill: var(--info); }
-.chart .rl.warn { fill: var(--loss); }
 .chart .mark { fill: none; stroke: var(--muted); stroke-width: 2; stroke-dasharray: 3 2; }
 .chart .mark.r2 { stroke: var(--info); stroke-dasharray: none; }
 .chart .empty { text-anchor: middle; }
@@ -157,7 +155,6 @@ tr.click:hover td { background: var(--panel-2); }
 .flag + .flag { margin-top: 6px; }
 .flag.bad { border-color: var(--loss); } .flag.warn { border-color: var(--warn); }
 .flag.good { border-color: var(--win); } .flag.info { border-color: var(--info); }
-.flag small { color: var(--muted); display: block; }
 .icons { display: flex; flex-wrap: wrap; gap: 8px; }
 .icons figure { margin: 0; text-align: center; font-size: 12px; color: var(--muted); }
 .icons figure span { display: block; font-variant-numeric: tabular-nums; }
