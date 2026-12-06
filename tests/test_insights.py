@@ -106,7 +106,7 @@ class MissingMetricsTest(unittest.TestCase):
                  "d": None, "a": None, "gpm": None, "lh": None}
         history = [{"t": 1, "gpm": None, "d": None}, {"t": 2, "gpm": 500, "d": 2}]
         result = ai.facts_for(match, {"core": "radiance", "lane_role": 1}, None, history, {}, {})
-        self.assertEqual(result["baseline"], {"gpm_last10": 500, "deaths_last10": 2})
+        self.assertEqual(result["baseline"], {"deaths_last10": 2})
         self.assertEqual(result["result"], "неизвестен")
         self.assertIsNone(result["minutes"])
 

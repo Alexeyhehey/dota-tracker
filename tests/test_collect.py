@@ -27,7 +27,7 @@ def detail(mid):
 
 
 class CollectTest(unittest.TestCase):
-    def collect(self, rows, details, *, old=None, refetch=None):
+    def collect(self, rows, details, *, old=None, refetch=None, cfg=CFG):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "p1.json"
             if old is not None:
@@ -41,8 +41,15 @@ class CollectTest(unittest.TestCase):
                 return {"rank_tier": None}
 
             with patch.object(collect, "DATA", tmp), patch.object(collect.od, "get", side_effect=get) as requests:
-                out, refetched = collect.collect_player(PLAYER, CFG, {}, {}, {}, {}, refetch)
+                out, refetched = collect.collect_player(PLAYER, cfg, {}, {}, {}, {}, refetch)
             return out, refetched, [call.args[0] for call in requests.call_args_list]
+
+    def test_collect_uses_configured_deaths_goal(self):
+        match = detail(1)
+        match["players"][0]["deaths"] = 5
+        out, _, _ = self.collect([row(1)], {1: match}, refetch={1}, cfg={**CFG, "goals": {"deaths_max": 6}})
+        goal = out["heroes"]["67"]["goals"][-1]
+        self.assertEqual((goal["target"], goal["value"], goal["ok"]), (6, 5, True))
 
     def test_missing_player_in_match_keeps_lite_with_unknown_outcome(self):
         out, _, _ = self.collect([row(1)], {1: {"players": []}}, refetch={1})

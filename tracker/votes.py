@@ -7,6 +7,7 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ai import open_authorized, pair_id  # noqa: E402
 from collect import DATA, load, save  # noqa: E402
 
 REPO = os.environ.get("REPO") or "Alexeyhehey/dota-tracker"
@@ -20,7 +21,7 @@ def api(path, method="GET", data=None):
                                  data=json.dumps(data).encode() if data else None,
                                  headers={"Authorization": "Bearer " + TOKEN, "User-Agent": "dota-tracker",
                                           "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
+    with open_authorized(req, 30) as r:
         return json.load(r)
 
 
@@ -43,7 +44,7 @@ def collect_votes(path, data, matches, votes):
     recorded = data.setdefault("votes", {})
     before = dict(recorded)
     for mid, value, pair, number in votes:
-        if (matches.get(mid) or {}).get("_pair") != pair:
+        if pair_id(matches.get(mid) or {}) != pair:
             continue
         previous = recorded.get(mid)
         if isinstance(previous, dict) and previous.get("pair") == pair and previous["issue"] >= number:
@@ -52,7 +53,7 @@ def collect_votes(path, data, matches, votes):
 
     totals = {key: 0 for key in ("A", "B", "=")}
     for mid, vote in recorded.items():
-        if isinstance(vote, dict) and vote["pair"] == (matches.get(mid) or {}).get("_pair"):
+        if isinstance(vote, dict) and vote["pair"] == pair_id(matches.get(mid) or {}):
             totals[vote["value"]] += 1
     if recorded != before or totals != data.get("totals"):
         data.update({"updated": int(time.time()), "totals": totals})

@@ -299,7 +299,7 @@ def avg(xs):
     return round(sum(xs) / len(xs), 1) if xs else None
 
 
-def hero_block(hid, hc, ms, bench_h, I):
+def hero_block(hid, hc, ms, bench_h, I, deaths_max=4):
     ms = sorted(ms, key=lambda m: m["t"])
     series = []
     for m in ms:
@@ -361,8 +361,8 @@ def hero_block(hid, hc, ms, bench_h, I):
             goals.append({"key": "core", "label": "%s, минута" % I.get(hc["core"], {}).get("dname", hc["core"]),
                           "target": med, "target_note": "медиана профи" + role, "norm": None,
                           "value": avg([s["core"] for s in last5_all]), "more": False})
-    goals.append({"key": "d", "label": "Смертей за игру", "target": 4, "target_note": "личная цель", "norm": None,
-                  "value": avg([s["d"] for s in last5_all]), "more": False})
+    goals.append({"key": "d", "label": "Смертей за игру", "target": deaths_max, "target_note": "личная цель",
+                  "norm": None, "value": avg([s["d"] for s in last5_all]), "more": False})
     for g in goals:
         g["ok"] = None if g["value"] is None else (g["value"] >= g["target"] if g["more"] else g["value"] <= g["target"])
     decided = [m for m in ms if m.get("win") is not None]
@@ -454,8 +454,9 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None):
             prev.append(m["gpm"])
 
     prof = od.get("players/%d" % aid)
+    deaths_max = (cfg.get("goals") or {}).get("deaths_max", 4)
     heroes = {hid: hero_block(hid, hc, [m for m in matches if str(m["hero"]) == hid and not m.get("lite")],
-                              (bench.get("heroes") or {}).get(hid), I)
+                              (bench.get("heroes") or {}).get(hid), I, deaths_max)
               for hid, hc in cfg["heroes"].items()}
     out = {"account_id": aid, "name": p["name"], "updated": int(now), "rules_version": rules.RULES_VERSION,
            "overview": {"games": len(matches), "decided": sum(m.get("win") is not None for m in matches),

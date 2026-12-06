@@ -200,7 +200,8 @@ function viewHome() {
     m.medal_floor != null ? h("div", "muted num", m.medal_ceil != null
       ? "диапазон " + fmt(m.medal_floor, 0) + "–" + fmt(m.medal_ceil, 0) : "от " + fmt(m.medal_floor, 0)) : null));
   if (m.lobby_mmr) add(top, add(h("div"), h("div", "muted", "Средний MMR лобби"), h("div", "num", fmt(m.lobby_mmr, 0)),
-    h("div", "muted num", "по " + m.lobby_n + " рейтинговым")));
+    h("div", "muted num", m.lobby_n == null
+      ? "по рейтинговым матчам" : `по ${m.lobby_n} из последних 10 рейтинговых`)));
   card.append(top);
   const bar = h("div", "bar");
   const fill = h("i");
@@ -283,14 +284,17 @@ function viewHero(id) {
   const gp = h("section", "panel");
   gp.style.marginTop = "16px";
   gp.append(h("h2", null, "Цели"));
+  const deathsMax = d.goals.find((g) => g.key === "d")?.target ?? 4;
   d.goals.forEach((g) => {
     const row = h("div", "goal");
     const st = g.ok === true ? ["выполнено", "ok"] : g.ok === false ? ["не выполнено", "no"] : ["нет данных", "na"];
+    const sample = g.n == null ? "последние 5" : g.n === 1 ? "по 1 матчу" : `по ${g.n} матчам`;
+    const target = g.key === "d" ? deathsMax : g.target;
     add(row, h("div", null, g.label), h("div", "st " + st[1], st[0]),
       h("div", "sub num", g.target_note
-        ? `цель: ${g.more ? "не меньше" : "не больше"} ${fmt(g.target)} (${g.target_note})`
-          + (g.norm != null ? ` · ${g.norm_note || P50} ${fmt(g.norm)}` : "") + ` · сейчас (последние 5) ${fmt(g.value)}`
-        : `${g.more ? "не меньше" : "не больше"} ${fmt(g.target)} · сейчас (последние 5) ${fmt(g.value)}`),
+        ? `цель: ${g.more ? "не меньше" : "не больше"} ${fmt(target)} (${g.target_note})`
+          + (g.norm != null ? ` · ${g.norm_note || P50} ${fmt(g.norm)}` : "") + ` · сейчас (${sample}) ${fmt(g.value)}`
+        : `${g.more ? "не меньше" : "не больше"} ${fmt(target)} · сейчас (${sample}) ${fmt(g.value)}`),
       g.step_note ? h("div", "sub step", g.step_note) : null);
     gp.append(row);
   });
@@ -318,7 +322,7 @@ function viewHero(id) {
     const q = bn && bn.lh && bn.lh[m];
     mk(`Крипы к ${m}-й минуте`, "lh" + m, q ? [{ y: q[0], label: P50 }, { y: q[1], label: P75, cls: "r2" }] : []);
   });
-  mk("Смерти за игру", "d", [{ y: 4, label: "личная цель", cls: "r2" }]);
+  mk("Смерти за игру", "d", [{ y: deathsMax, label: "личная цель", cls: "r2" }]);
   const ct = bn && bn.timing && bn.timing[cfg.core];
   mk(`Минута предмета: ${cfg.core ? itemName(cfg.core) : "ключевой"}`, "core",
     ct ? [{ y: ct, label: P50 }] : [], "ниже — лучше", " мин");
@@ -414,12 +418,14 @@ function viewMatches(q) {
 }
 
 /* ---------- Матч ---------- */
-function aiArm(key, arm, exp) {
+function aiArm(key, arm) {
   const box = h("div", "ai");
-  const meta = exp && exp.arms && exp.arms[key];
-  box.append(add(h("h3", null, "Вариант " + key), h("div", "muted", meta ? meta.model + " · " + meta.prompt : (arm && arm.model) || "")));
+  box.append(h("h3", null, "Вариант " + key));
+  if (arm?.model) box.append(h("div", "muted", [arm.model, arm.prompt].filter(Boolean).join(" · ")));
   if (!arm) return add(box, h("p", "muted", "Разбора по этому варианту нет."));
-  if (!arm.ok) return add(box, h("p", "loss", "Вариант не прошёл проверку формата."), arm.score != null ? h("p", "num", "Оценка: " + fmt(arm.score, 2)) : null);
+  if (!arm.ok) return arm.score == null ? add(box, h("p", "muted", "Вариант пока не готов."))
+    : add(box, h("p", "loss", "Вариант не прошёл проверку ответа."),
+      h("p", "num", "Оценка: " + fmt(arm.score, 2)));
   const o = arm.out || {};
   box.append(h("p", "num", "Оценка: " + fmt(arm.score, 2)));
   if (o.abstain) box.append(h("p", "muted", "Вариант воздержался от разбора."));
@@ -435,27 +441,54 @@ function aiArm(key, arm, exp) {
   if (ck.childNodes.length) box.append(ck);
   return box;
 }
-/* ---------- Разбор своим ключом (в браузере; ключ хранится только в этом браузере) ---------- */
+/* ---------- Разбор своим ключом ---------- */
 const LKEY = { key: "dt_ai_key", prov: "dt_ai_prov", res: "dt_ai_local:" };
+let aiKey = "";
 const PROV = {
   gemini: { name: "Google Gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
     help: "https://aistudio.google.com/apikey" },
   groq: { name: "Groq", url: "https://api.groq.com/openai/v1/chat/completions", help: "https://console.groq.com/keys" },
 };
 const NUM_RE = /\d+(?:[.,]\d+)?/g;
+const replyNumber = (n) => Number(n.replace(",", "."));
+const METRICS = { deaths: "смерт[а-яё]*", kills: "(?:убийств|килл)[а-яё]*",
+  assists: "(?:ассист|помощ)[а-яё]*", gpm: "gpm", last_hits: "крип[а-яё]*" };
 function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function lsSet(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* приватный режим */ } }
 function numbersIn(v, acc) {
   if (typeof v === "boolean" || v == null) return acc;
-  if (typeof v === "number") { acc.add(Math.round(v * 10) / 10); acc.add(Math.round(v)); }
-  else if (typeof v === "string") (v.match(NUM_RE) || []).forEach((n) => acc.add(Math.round(parseFloat(n.replace(",", ".")) * 10) / 10));
+  if (typeof v === "number") acc.add(v);
+  else if (typeof v === "string") (v.match(NUM_RE) || []).forEach((n) => acc.add(replyNumber(n)));
   else if (Array.isArray(v)) v.forEach((x) => numbersIn(x, acc));
   else if (typeof v === "object") Object.values(v).forEach((x) => numbersIn(x, acc));
   return acc;
 }
-// Те же критичные проверки, что в tracker/ai.py: json, schema, rule_ids, numbers.
+function validNumbers(texts, facts) {
+  const keys = Object.keys(facts).filter((k) => !["match_id", "allowed_rule_ids", "playbook"].includes(k));
+  const known = numbersIn(keys.map((k) => facts[k]), new Set([10, 20, 30].filter((m) => facts["lh" + m] != null)));
+  if (texts.some((t) => (t.match(NUM_RE) || []).some((n) => !known.has(replyNumber(n))))) return false;
+  const gpm = facts.flags?.find((f) => f.id === "R-GPM");
+  const gold = facts.flags?.find((f) => f.id === "R-GOLDSRC")?.ev;
+  const norm = gpm?.ev?.baseline ?? Number(gpm?.text?.match(/\((\d+)\)/)?.[1]);
+  const keysLh = ["lh10", "lh20", "lh30"];
+  const total = facts.flags?.find((f) => f.id === "R-CSTOTAL")?.ev;
+  const carry = facts.flags?.find((f) => f.id === "R-CARRY");
+  const enemyLh = carry?.ev?.enemy_lh ?? Number(carry?.text?.match(/(\d+) крипов/)?.[1]);
+  const extra = { deaths: [facts.baseline?.deaths_last10, facts.pro?.deaths_win, facts.pro?.deaths_loss],
+    gpm: [norm, gold?.kill_gpm, gold?.farm_gpm],
+    last_hits: [...keysLh.map((k) => facts[k]), ...keysLh.flatMap((k) => facts.pro?.[k] || []),
+      enemyLh, total?.pro_p50, total?.pro_p75] };
+  return Object.entries(METRICS).every(([key, word]) => {
+    const before = new RegExp("(" + NUM_RE.source + ")\\s+" + word + "(?![a-zа-яё])", "gi");
+    const after = new RegExp("(?<![a-zа-яё])" + word + "\\s*[:=]?\\s*(" + NUM_RE.source + ")", "gi");
+    const valid = [facts[key], ...(extra[key] || [])];
+    return texts.every((t) => [...t.matchAll(before), ...t.matchAll(after)]
+      .every((m) => valid.includes(replyNumber(m[1]))));
+  });
+}
+// Те же критичные проверки, что в tracker/ai.py.
 function checkReply(raw, facts) {
-  const c = { json: 0, schema: 0, rule_ids: 0, numbers: 0 };
+  const c = { json: 0, schema: 0, rule_ids: 0, numbers: 0, length: 0, priority: 0, result: 0 };
   let out;
   try { out = JSON.parse(raw); if (!out || typeof out !== "object" || Array.isArray(out)) throw 0; c.json = 1; } catch { return { c, out: null }; }
   const goals = out.goals, allowed = new Set(facts.allowed_rule_ids || []);
@@ -467,9 +500,15 @@ function checkReply(raw, facts) {
   if (!ok) return { c, out };
   const ids = goals.map((g) => g.ruleId);
   c.rule_ids = ids.every((i) => allowed.has(i)) && new Set(ids).size === ids.length ? 1 : 0;
-  const known = numbersIn(facts, new Set([5, 10, 15, 20, 25, 30]));
   const texts = [out.summaryRu, ...goals.flatMap((g) => [g.actionRu, g.whyRu])];
-  c.numbers = texts.every((t) => (t.match(NUM_RE) || []).every((n) => known.has(Math.round(parseFloat(n.replace(",", ".")) * 10) / 10))) ? 1 : 0;
+  c.numbers = +validNumbers(texts, facts);
+  c.length = +([...out.summaryRu].length <= 220
+    && goals.every((g) => [...g.actionRu].length <= 140 && [...g.whyRu].length <= 200));
+  const first = facts.flags?.find((f) => f.sev === "bad" || f.sev === "warn");
+  c.priority = +(!first || ids[0] === first.id);
+  const win = /побед|выигр/i, loss = /поражени|проигр/i;
+  const wrong = facts.result === "победа" ? [loss] : facts.result === "поражение" ? [win] : [win, loss];
+  c.result = +(!wrong.some((re) => re.test(out.summaryRu)));
   return { c, out };
 }
 async function askModel(prov, key, model, system, user) {
@@ -487,35 +526,44 @@ async function askModel(prov, key, model, system, user) {
   const d = await r.json();
   return { raw: d.choices?.[0]?.message?.content || "", model: d.model || model };
 }
-async function analyzeHere(id, prov, key, onStep) {
+async function analyzeHere(id, prov, key, res, onStep) {
   const inp = S.aiIn, facts = inp.matches[id];
-  const res = {};
   for (const [name, arm] of Object.entries(inp.arms)) {
+    if (res[name]) continue;
     onStep("Вариант " + name + "…");
-    const f = arm.playbook ? facts : Object.fromEntries(Object.entries(facts).filter(([k]) => k !== "playbook"));
+    const f = { ...facts };
+    if (!arm.playbook) delete f.playbook;
+    if (f.baseline?.gpm_last10 != null) {
+      f.baseline = { ...f.baseline };
+      delete f.baseline.gpm_last10;
+    }
     const model = prov === "groq" && arm.model.startsWith("groq:") ? arm.model.slice(5)
       : (inp.fallback || "gemini:gemini-3.1-flash-lite").split(":").slice(1).join(":");
     const t0 = Date.now();
-    const { raw, model: used } = await askModel(prov, key, model, inp.prompts[arm.prompt], JSON.stringify(f));
+    // Старые ai_inputs.json ещё содержат инструкцию выбирать сначала bad.
+    const system = inp.prompts[arm.prompt].replace('Первая — по флагу с sev "bad", если он есть, иначе по "warn".',
+      "Первая цель — по первому флагу bad или warn в flags. Личная норма GPM есть в тексте флага R-GPM.");
+    const { raw, model: used } = await askModel(prov, key, model, system, JSON.stringify(f));
     const { c, out } = checkReply(raw, f);
-    const ok = Object.values(c).every(Boolean);
-    res[name] = { ok, score: Math.round(Object.values(c).reduce((a, b) => a + b, 0) / 4 * 1000) / 1000, checks: c,
-      out: ok ? out : null, model: used, prompt: arm.prompt, ms: Date.now() - t0, local: true };
+    if (!Object.values(c).every(Boolean)) throw new Error("вариант " + name + " не прошёл проверку ответа");
+    res[name] = { ok: true, score: 1, checks: c, out, model: used, prompt: arm.prompt, ms: Date.now() - t0 };
+    lsSet(LKEY.res + id, JSON.stringify({ ...localAi(id), [name]: res[name] }));
   }
-  res._local = { at: Date.now(), prov };
-  lsSet(LKEY.res + id, JSON.stringify(res));
-  return res;
 }
-function localAi(id) { try { return JSON.parse(lsGet(LKEY.res + id) || "null"); } catch { return null; } }
-function keyForm(id, done) {
+function localAi(id) {
+  let res;
+  try { res = JSON.parse(lsGet(LKEY.res + id) || "null"); } catch { return {}; }
+  return Object.fromEntries(["A", "B"].filter((k) => res?.[k]?.ok && record(res[k].out)).map((k) => [k, res[k]]));
+}
+function keyForm(id, res, done) {
   const box = h("div", "keyform");
-  const saved = lsGet(LKEY.key);
   const sel = h("select");
   Object.entries(PROV).forEach(([k, v]) => { const o = h("option", null, v.name); o.value = k; sel.append(o); });
   sel.value = lsGet(LKEY.prov) || "gemini";
   const inp = h("input");
-  inp.type = "password"; inp.autocomplete = "off"; inp.placeholder = saved ? "ключ сохранён в этом браузере" : "вставьте API-ключ";
-  const remember = h("input"); remember.type = "checkbox"; remember.checked = true;
+  inp.type = "password"; inp.autocomplete = "off";
+  inp.placeholder = aiKey || lsGet(LKEY.key) ? "можно использовать сохранённый ключ" : "вставьте API-ключ";
+  const remember = h("input"); remember.type = "checkbox";
   const btn = h("button", null, "Разобрать");
   const msg = h("p", "muted");
   const help = h("p", "note");
@@ -524,25 +572,32 @@ function keyForm(id, done) {
   setHelp();
   sel.addEventListener("change", setHelp);
   btn.addEventListener("click", async () => {
-    const key = inp.value.trim() || saved;
+    const key = inp.value.trim() || aiKey || lsGet(LKEY.key);
     if (!key) { msg.textContent = "Вставьте ключ."; return; }
+    aiKey = key;
+    lsSet(LKEY.prov, sel.value);
+    lsSet(LKEY.key, remember.checked ? key : null);
     btn.disabled = true;
     try {
-      const res = await analyzeHere(id, sel.value, key, (t) => { msg.textContent = t; });
-      lsSet(LKEY.prov, sel.value);
-      lsSet(LKEY.key, remember.checked ? key : null);
-      done(res);
-    } catch (e) { msg.textContent = "Не получилось: " + e.message; btn.disabled = false; }
+      await analyzeHere(id, sel.value, key, res, (t) => { msg.textContent = t; });
+    } catch (e) { msg.textContent = "Не получилось: " + e.message; }
+    finally { btn.disabled = false; done(); }
   });
-  const forget = saved ? h("button", "ghost", "Забыть ключ") : null;
-  if (forget) forget.addEventListener("click", () => { lsSet(LKEY.key, null); inp.placeholder = "вставьте API-ключ"; forget.remove(); });
+  const forget = h("button", "ghost", "Забыть ключ");
+  forget.addEventListener("click", () => {
+    aiKey = "";
+    lsSet(LKEY.key, null);
+    inp.value = "";
+    inp.placeholder = "вставьте API-ключ";
+    remember.checked = false;
+  });
   add(box, h("p", null, "Разберите катку своим ключом прямо здесь:"),
     add(h("div", "row"), sel, inp, btn, forget), add(h("label", "muted"), remember, " запомнить ключ в этом браузере"), msg, help);
   return box;
 }
-function localArms(as, id, res) {
+function localArms(as, res) {
   const g = h("div", "grid wide");
-  g.append(aiArm("A", res.A, null), aiArm("B", res.B, null));
+  g.append(aiArm("A", res.A), aiArm("B", res.B));
   as.append(h("p", "note", "Разбор сделан в вашем браузере вашим ключом и виден только здесь."), g);
 }
 
@@ -616,30 +671,34 @@ function viewMatch(id) {
   const quiet = rec && (rec._skip || ["A", "B"].every((k) => rec[k] && rec[k].ok && rec[k].out && rec[k].out.abstain));
   const hasArm = rec && ["A", "B"].some((k) => rec[k] && rec[k].ok);
   if (!rec || (!quiet && !hasArm)) {
-    const mine = localAi(id);
-    if (mine) localArms(as, id, mine);
-    else if (S.aiIn?.matches?.[id]) {
-      const none = h("p", "muted", "Разбора для этого матча пока нет.");
-      const form = keyForm(id, (res) => { none.remove(); form.remove(); localArms(as, id, res); });
-      as.append(none, form);
-    } else as.append(h("p", "muted", "Разбора для этого матча пока нет."));
+    const mine = localAi(id), result = h("div");
+    const form = S.aiIn?.matches?.[id] && !(mine.A && mine.B) ? keyForm(id, mine, show) : null;
+    function show() {
+      result.textContent = "";
+      if (mine.A || mine.B) localArms(result, mine);
+      else result.append(h("p", "muted", "Разбора для этого матча пока нет."));
+      if (mine.A && mine.B) form?.remove();
+    }
+    add(as, result, form);
+    show();
   } else if (quiet) {
     as.append(h("p", "words", m.parsed === false
-      ? "Правила не нашли, что исправить. Реплей не разобран, поэтому крипы по минутам и тайминги предметов не проверены — только общий итог игры."
-      : "Правила не нашли, что исправить: всё на уровне нормы профи или лучше. Модель не вызывалась, голосовать не за что."));
+      ? "Предупреждений нет. Для проверки крипов по минутам и таймингов предметов нужен разобранный реплей."
+      : "Предупреждений по доступным данным нет."));
   } else {
     const g = h("div", "grid wide");
-    g.append(aiArm("A", rec.A, ai.experiment), aiArm("B", rec.B, ai.experiment));
+    g.append(aiArm("A", rec.A), aiArm("B", rec.B));
     as.append(g);
   }
-  if (!quiet && rec?._pair) {
+  const pair = pairId(rec);
+  if (!quiet && pair) {
     const vv = voteFor(id, rec);
     const vt = h("div", "votes");
     vt.style.marginTop = "12px";
     if (vv) vt.append(h("span", null, "Ваш голос: " + (vv === "=" ? "равны" : "вариант " + vv)));
     else vt.append(h("span", "muted", "Какой разбор лучше?"));
     [["A", "Вариант A"], ["B", "Вариант B"], ["=", "Равны"]].forEach(([k, t]) => {
-      const title = encodeURIComponent(["vote", id, k, rec._pair].join(" "));
+      const title = encodeURIComponent(["vote", id, k, pair].join(" "));
       const u = "https://github.com/" + REPO + "/issues/new?title=" + title;
       vt.append(link(u, t, null, true));
     });
@@ -865,21 +924,27 @@ function viewDraft(q) {
 }
 
 /* ---------- A/B ---------- */
-function voteFor(id, pair) {
-  const vote = S.votes?.votes?.[id];
-  return pair?._pair && vote?.pair === pair._pair ? vote.value : null;
+function pairId(rec) {
+  const { A, B } = rec || {};
+  return A?.ok && B?.ok && A.spec && A.model && A.spec === B.spec && A.model === B.model ? rec._pair : null;
+}
+function voteFor(id, rec) {
+  const vote = S.votes?.votes?.[id], pair = pairId(rec);
+  return pair && vote?.pair === pair ? vote.value : null;
 }
 
 function viewAb() {
   const root = h("div");
   root.append(h("h1", null, "A/B-эксперимент разборов"));
+  const old = Object.values(S.votes?.votes || {}).filter((v) => ["A", "B", "="].includes(v)).length;
+  if (old) root.append(h("p", "muted", "старые голоса без привязки к паре: " + old));
   const ai = S.ai;
   if (!ai || !ai.experiment) return add(root, state("Данных эксперимента пока нет: файл ai.json появится после первого запуска разборов."));
   const ex = ai.experiment;
   const cohort = ai.cohorts?.[0];
   if (!cohort) return add(root, state("Сопоставимых опубликованных пар пока нет."));
   const byId = new Map(S.p.matches.map((x) => [String(x.id), x]));
-  const ids = cohort.matches.filter((id) => byId.has(id) && ai.matches?.[id])
+  const ids = cohort.matches.filter((id) => byId.has(id) && pairId(ai.matches?.[id]))
     .sort((a, b) => byId.get(b).t - byId.get(a).t);
   const votes = {A: 0, B: 0, "=": 0};
   for (const id of ids) {
