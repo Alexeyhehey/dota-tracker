@@ -111,10 +111,10 @@ def numbers_in(obj, acc):
     if isinstance(obj, bool):
         return acc
     if isinstance(obj, (int, float)):
-        acc.add(obj)
+        acc.update((round(obj, 1), round(obj)))
     elif isinstance(obj, str):
         for n in NUM_RE.findall(obj):
-            acc.add(float(n.replace(",", ".")))
+            acc.add(round(float(n.replace(",", ".")), 1))
     elif isinstance(obj, dict):
         for v in obj.values():
             numbers_in(v, acc)
@@ -125,9 +125,8 @@ def numbers_in(obj, acc):
 
 
 def valid_numbers(texts, facts):
-    known = numbers_in({k: v for k, v in facts.items() if k not in ("match_id", "allowed_rule_ids", "playbook")}, set())
-    known.update(m for m in (10, 20, 30) if facts.get("lh%d" % m) is not None)
-    if any(float(n.replace(",", ".")) not in known for t in texts for n in NUM_RE.findall(t)):
+    known = numbers_in(facts, {5, 10, 15, 20, 25, 30})
+    if any(round(float(n.replace(",", ".")), 1) not in known for t in texts for n in NUM_RE.findall(t)):
         return False
     evidence = {f["id"]: f.get("ev", {}) for f in facts["flags"]}
     gpm = evidence.get("R-GPM", {})
@@ -143,8 +142,8 @@ def valid_numbers(texts, facts):
     for key, word in METRICS.items():
         before = rf"({NUM_RE.pattern})\s+{word}(?![a-zа-яё])"
         after = rf"(?<![a-zа-яё]){word}\s*[:=]?\s*({NUM_RE.pattern})"
-        valid = [facts.get(key), *values.get(key, [])]
-        if any(float(n.replace(",", ".")) not in valid
+        valid = numbers_in([facts.get(key), *values.get(key, [])], set())
+        if any(round(float(n.replace(",", ".")), 1) not in valid
                for t in texts for p in (before, after) for n in re.findall(p, t.lower())):
             return False
     return True
@@ -181,8 +180,8 @@ def validate(raw, facts):
     letters = [ch for ch in joined if ch.isalpha()]
     cyr = sum(1 for ch in letters if "а" <= ch <= "я" or ch == "ё")
     c["tone"] = int(not any(b in joined for b in BLAME) and bool(letters) and cyr / len(letters) > 0.6)
-    first = next((f["id"] for f in facts["flags"] if f["sev"] in ("bad", "warn")), None)
-    c["priority"] = int(first is None or bool(ids and ids[0] == first))
+    bad = {f["id"] for f in facts["flags"] if f["sev"] == "bad"}
+    c["priority"] = int(not bad or bool(ids and ids[0] in bad))
     flag_texts = {x["text"].lower() for x in facts["flags"]}
     c["no_copy"] = int(all(g["actionRu"].lower() not in flag_texts for g in goals))
     names = {x.lower() for x in facts.get("final_items", [])} | {x.lower() for x in facts.get("buys_minute", {})}
@@ -191,10 +190,11 @@ def validate(raw, facts):
     concrete = lambda t: bool(NUM_RE.search(t)) or any(a in t for a in ANCHORS) or any(n in t for n in names if len(n) > 2)
     c["concrete"] = int(all(concrete(g["actionRu"].lower()) for g in goals))
     c["no_vague"] = int(not any(v in g["actionRu"].lower() for g in goals for v in VAGUE))
-    win = ("побед", "выигр")
-    loss = ("поражени", "проигр")
-    wrong = {"победа": loss, "поражение": win}.get(facts["result"], win + loss)
-    c["result"] = int(not any(word in out["summaryRu"].lower() for word in wrong))
+    summary = out["summaryRu"].lower()
+    win = re.search(r"побед|выигр", summary)
+    loss = re.search(r"поражени|проигр", summary)
+    right, wrong = {"победа": (win, loss), "поражение": (loss, win)}.get(facts["result"], (None, win or loss))
+    c["result"] = int(not wrong or bool(right and right.start() < wrong.start()))
     c["why_number"] = int(all(NUM_RE.search(g["whyRu"]) for g in goals))
     return c, out
 
@@ -256,7 +256,6 @@ def analyze_match(match, exp, facts, prompts, published, pending, *, force=False
         attempts = previous.get("invalid_attempts", 0)
         if not force and (previous.get("ok") or attempts >= MAX_INVALID_ATTEMPTS):
             continue
-        attempted = True
         try:
             if other and (name == "B" or not previous.get("ok")):
                 reply = run_arm({**arm, "model": other[0]}, {**exp, "fallback": None}, facts, prompts)
@@ -266,9 +265,11 @@ def analyze_match(match, exp, facts, prompts, published, pending, *, force=False
                 reply = run_arm(arm, exp, facts, prompts)
         except Exception as exc:  # провайдер может быть временно недоступен
             print("  %s %s: ошибка %s" % (match["id"], name, exc))
-            reply = {"ok": False}
-        else:
-            time.sleep(4)
+            if attempted:
+                return published or result, result, False, True
+            return published, pending, False, True
+        time.sleep(4)
+        attempted = True
         if reply["ok"] or not previous.get("ok"):
             result[name] = {**reply, **tag, "input": version,
                             "invalid_attempts": 0 if reply["ok"] else (1 if force else attempts + 1)}
@@ -277,8 +278,8 @@ def analyze_match(match, exp, facts, prompts, published, pending, *, force=False
     if model and model == model_of(result.get("B")):
         pair = digest([version, {name: {k: result[name][k] for k in ("spec", "model", "out", "score")}
                                  for name in arms}])[:20]
-        return {**result, "_pair": pair}, {}, attempted
-    return (published if pair_id(published) else result), result, attempted
+        return {**result, "_pair": pair}, {}, attempted, False
+    return (published if pair_id(published) else result), result, attempted, False
 
 
 INPUTS_MAX = 15  # сколько последних каток без разбора отдавать сайту
@@ -331,7 +332,7 @@ def main():
               % write_inputs(cfg, exp, prompts, const, bench, ai))
         return
     pending = ai.setdefault("pending", {})
-    done = 0
+    done = provider_errors = 0
     for p in cfg["players"]:
         pdata = load(os.path.join(DATA, "p%d.json" % p["account_id"]), {})
         for m in pdata.get("matches", []):
@@ -352,7 +353,7 @@ def main():
             except (KeyError, TypeError, ValueError) as exc:
                 print("  %s: неполные данные для разбора: %s" % (m["id"], exc))
                 continue
-            visible, waiting, attempted = analyze_match(
+            visible, waiting, attempted, provider_error = analyze_match(
                 m, exp, facts, prompts, cur, pending.get(key, {}), force=force)
             if waiting:
                 pending[key] = waiting
@@ -360,9 +361,16 @@ def main():
                 pending.pop(key, None)
             if visible:
                 ai["matches"][key] = visible
-            if attempted:
+            if provider_error:
+                provider_errors += 1
+                if provider_errors == 3:
+                    break
+            elif attempted:
                 done += 1
                 save(path, finish(ai, exp))
+        if provider_errors == 3:
+            print("ai: 3 ошибки провайдера, останавливаю разбор")
+            break
     save(path, finish(ai, exp))
     write_inputs(cfg, exp, prompts, const, bench, ai)
     print("ai: разобрано %d" % done)

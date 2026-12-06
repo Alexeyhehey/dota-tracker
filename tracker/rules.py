@@ -7,7 +7,6 @@
 
 RULES_VERSION = "r6"  # r2: R-CSTOTAL для неразобранных реплеев; r3: подписи «медиана профи / лучшая четверть профи»,
                       # ступенчатая цель по крипам (cs_goal); r4: R-GOLDSRC, R-CARRY, R-DISASSEMBLE (05.12)
-
                       # r6: фактическая роль и пропуски эталонов, оценка крипов после 30, равные тайминги
 # Внутренние имена героев OpenDota (npc_dota_hero_<имя>) — они не меняются при переименованиях.
 EVASION_HEROES = {"phantom_assassin", "windrunner", "brewmaster"}

@@ -101,6 +101,19 @@ class WatchTest(unittest.TestCase):
         self.assertTrue(any(cmd == ["publish", "watch: катка 101", "docs/data"] for cmd, _ in self.commands))
         self.assertEqual({"last": 100, "pending": {"101": NOW}, "seen": {"1": [101]}}, self.state())
 
+    def test_legacy_last_blocks_only_matches_at_or_below_it(self):
+        _, post, _ = self.run_watch(
+            [{"match_id": mid, "hero_id": 67} for mid in (99, 100, 101)],
+            state={"last": 100, "pending": {}},
+        )
+        post.assert_called_once_with("request/101")
+        self.assertEqual(self.state()["pending"], {"101": NOW})
+
+    def test_seen_keeps_only_latest_hundred_ids_per_player(self):
+        self.run_watch([{"match_id": 101, "hero_id": 67}],
+                       state={"last": 0, "pending": {}, "seen": {"1": list(range(1, 101)), "2": [7]}})
+        self.assertEqual(self.state()["seen"], {"1": list(range(2, 102)), "2": [7]})
+
     def test_request_failure_is_durable_and_retried_after_discovery(self):
         self.run_watch([{"match_id": 101, "hero_id": 67}], state={"last": 100, "pending": {}},
                        request_error=OSError("temporary"))
@@ -162,6 +175,18 @@ class WatchTest(unittest.TestCase):
 
         self.run_watch([], detail=detail, state={"last": 100, "pending": {"101": NOW}})
         self.assertEqual(self.state()["pending"], {"102": NOW})
+
+    def test_poll_does_not_refetch_match_removed_during_detail_wait(self):
+        def detail(_):
+            with watch.publish.update_lock(watch.ROOT):
+                state, _, _ = watch.read_state()
+                del state["pending"]["101"]
+                watch.save_state(state)
+            return {"version": 1}
+
+        _, _, run = self.run_watch([], detail=detail, state={"last": 100, "pending": {"101": NOW}})
+        self.assertEqual(self.state()["pending"], {})
+        self.assertEqual(run.call_count, 0)
 
     def test_partial_refetch_publishes_ready_match_and_keeps_expired_unavailable_one(self):
         def detail(path):
@@ -282,6 +307,21 @@ class WatchTest(unittest.TestCase):
         # Плановый запуск её не перепубликует сразу, но после разбора — да.
         self.assertEqual({"last": 100, "pending": {"105": NOW}, "seen": {"1": [105]}}, self.state())
         self.assertIn("после игры за 60 с", self.log())
+
+    def test_after_game_does_not_publish_match_finished_during_wait(self):
+        def get(_):
+            with watch.publish.update_lock(watch.ROOT):
+                state, _, _ = watch.read_state()
+                del state["pending"]["105"]
+                watch.save_state(state)
+            return [{"match_id": 105}]
+
+        watch.save_state({"last": 100, "pending": {"105": NOW}})
+        with patch.object(watch.od, "get", side_effect=get), patch.object(watch.od, "post"), \
+                patch.object(watch.publish, "publish") as publish:
+            self.assertTrue(watch.after_game(105))
+        self.assertEqual(self.state()["pending"], {})
+        publish.assert_not_called()
 
     def test_after_game_retries_request_when_steam_is_late(self):
         found, post, _ = self.run_after_game(appear_after=2, post_error=[RuntimeError("OpenDota 500"), None])

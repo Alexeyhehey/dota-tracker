@@ -107,7 +107,7 @@ def discover(cfg, state, recent):
                 new.append(mid)
             known.add(mid)
             player_ids.add(mid)
-        seen[aid] = sorted(player_ids)
+        seen[aid] = sorted(player_ids)[-100:]
     return new
 
 

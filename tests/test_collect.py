@@ -101,13 +101,15 @@ class CollectTest(unittest.TestCase):
         self.assertEqual({m["id"]: m.get("parsed") for m in matches}, {1: None, 2: True})
         self.assertEqual(out.getvalue().splitlines()[-1], "refetched: [2]")
 
-    def test_const_includes_hero_without_any_matches(self):
-        hero = {"id": 2, "localized_name": "Axe", "name": "npc_dota_hero_axe", "img": "/axe.png?2"}
+    def test_const_includes_all_heroes_even_without_matches(self):
+        heroes = {"2": {"id": 2, "localized_name": "Axe", "name": "npc_dota_hero_axe", "img": "/axe.png?2"},
+                  "67": {"id": 67, "localized_name": "Spectre", "name": "npc_dota_hero_spectre"},
+                  "8": {"id": 8, "localized_name": "Juggernaut", "name": "npc_dota_hero_juggernaut"}}
 
         def get(path, **_):
             if path == "constants/heroes":
-                return {"2": hero}
-            return [] if "/matches?" in path else {}
+                return heroes
+            return [row(1)] if "/matches?" in path else {}
 
         with TemporaryDirectory() as tmp, patch.object(collect, "ROOT", tmp), patch.object(collect, "DATA", tmp), \
                 patch.object(collect, "update_bench", return_value={}), \
@@ -115,7 +117,9 @@ class CollectTest(unittest.TestCase):
                 patch("sys.argv", ["collect.py"]), redirect_stdout(io.StringIO()):
             collect.save(Path(tmp) / "config.json", MAIN_CFG)
             collect.main()
-            self.assertEqual(collect.load(Path(tmp) / "const.json", {})["heroes"]["2"], ["Axe", "/axe.png"])
+            const = collect.load(Path(tmp) / "const.json", {})
+            self.assertEqual(const["heroes"], {"2": ["Axe", "/axe.png"], "67": ["Spectre", ""],
+                                               "8": ["Juggernaut", ""]})
 
     def test_lobby_mmr_filters_missing_after_taking_ten_ranked(self):
         matches = [{"t": t, "ranked": True, "lobby_mmr": 4000 if t == 0 else None if t == 10 else 3000}
@@ -155,6 +159,17 @@ class BenchTest(unittest.TestCase):
         self.assertNotIn("R-CS20", flags)
         self.assertEqual(flags["R-DEATHS"]["ev"], {"deaths": 7})
         self.assertEqual(rules.pro_lh_at(bench["lh"], 20, 0), 100)
+
+    def test_null_timing_is_skipped_without_losing_other_timings(self):
+        row = {"hero_id": 67, "lane_role": 1, "n": 12, "g50": None, "g75": None, "dw": None, "dl": None}
+        row.update({f"l{t}_{q}": q for t in (10, 20, 30) for q in (50, 75, 90)})
+        timing = {"hero_id": 67, "lane_role": 1, "n": 6}
+        rows = [{**timing, "it": "radiance", "med": None}, {**timing, "it": "power_treads", "med": 420}]
+        with TemporaryDirectory() as tmp, patch.object(collect, "DATA", tmp), \
+                patch.object(collect.od, "explorer", side_effect=[[row], rows]):
+            bench = collect.update_bench(MAIN_CFG)["heroes"]["67"]
+        self.assertEqual(bench["timing"], {"power_treads": 7})
+        self.assertEqual(bench["share"], {"power_treads": 0.5})
 
     def test_sql_uses_median_and_upper_quartile_for_each_minute(self):
         with TemporaryDirectory() as tmp, patch.object(collect, "DATA", tmp), \

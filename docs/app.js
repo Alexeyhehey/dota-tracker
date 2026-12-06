@@ -289,12 +289,13 @@ function viewHero(id) {
     const row = h("div", "goal");
     const st = g.ok === true ? ["выполнено", "ok"] : g.ok === false ? ["не выполнено", "no"] : ["нет данных", "na"];
     const sample = g.n == null ? "последние 5" : g.n === 1 ? "по 1 матчу" : `по ${g.n} матчам`;
-    const target = g.key === "d" ? deathsMax : g.target;
+    const note = g.target_note
+      ? ` (${g.target_note})` + (g.norm != null ? ` · ${g.norm_note || P50} ${fmt(g.norm)}` : "")
+      : "";
     add(row, h("div", null, g.label), h("div", "st " + st[1], st[0]),
-      h("div", "sub num", g.target_note
-        ? `цель: ${g.more ? "не меньше" : "не больше"} ${fmt(target)} (${g.target_note})`
-          + (g.norm != null ? ` · ${g.norm_note || P50} ${fmt(g.norm)}` : "") + ` · сейчас (${sample}) ${fmt(g.value)}`
-        : `${g.more ? "не меньше" : "не больше"} ${fmt(target)} · сейчас (${sample}) ${fmt(g.value)}`),
+      h("div", "sub num", (g.target_note ? "цель: " : "")
+        + `${g.more ? "не меньше" : "не больше"} ${fmt(g.key === "d" ? deathsMax : g.target)}${note}`
+        + ` · сейчас (${sample}) ${fmt(g.value)}`),
       g.step_note ? h("div", "sub step", g.step_note) : null);
     gp.append(row);
   });
@@ -450,22 +451,25 @@ const PROV = {
   groq: { name: "Groq", url: "https://api.groq.com/openai/v1/chat/completions", help: "https://console.groq.com/keys" },
 };
 const NUM_RE = /\d+(?:[.,]\d+)?/g;
-const replyNumber = (n) => Number(n.replace(",", "."));
+// Как в Python: ровно посередине округляем к чётному.
+const roundTenth = (n) => Math.abs(n % 1) === 0.25 ? Math.trunc(n * 10) / 10 : Number(n.toFixed(1));
+const replyNumber = (n) => roundTenth(Number(n.replace(",", ".")));
 const METRICS = { deaths: "смерт[а-яё]*", kills: "(?:убийств|килл)[а-яё]*",
   assists: "(?:ассист|помощ)[а-яё]*", gpm: "gpm", last_hits: "крип[а-яё]*" };
 function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function lsSet(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* приватный режим */ } }
 function numbersIn(v, acc) {
   if (typeof v === "boolean" || v == null) return acc;
-  if (typeof v === "number") acc.add(v);
-  else if (typeof v === "string") (v.match(NUM_RE) || []).forEach((n) => acc.add(replyNumber(n)));
+  if (typeof v === "number") {
+    acc.add(roundTenth(v));
+    acc.add(Math.abs(v % 2) === 0.5 ? Math.trunc(v) : Number(v.toFixed(0)));
+  } else if (typeof v === "string") (v.match(NUM_RE) || []).forEach((n) => acc.add(replyNumber(n)));
   else if (Array.isArray(v)) v.forEach((x) => numbersIn(x, acc));
   else if (typeof v === "object") Object.values(v).forEach((x) => numbersIn(x, acc));
   return acc;
 }
 function validNumbers(texts, facts) {
-  const keys = Object.keys(facts).filter((k) => !["match_id", "allowed_rule_ids", "playbook"].includes(k));
-  const known = numbersIn(keys.map((k) => facts[k]), new Set([10, 20, 30].filter((m) => facts["lh" + m] != null)));
+  const known = numbersIn(facts, new Set([5, 10, 15, 20, 25, 30]));
   if (texts.some((t) => (t.match(NUM_RE) || []).some((n) => !known.has(replyNumber(n))))) return false;
   const gpm = facts.flags?.find((f) => f.id === "R-GPM");
   const gold = facts.flags?.find((f) => f.id === "R-GOLDSRC")?.ev;
@@ -481,9 +485,9 @@ function validNumbers(texts, facts) {
   return Object.entries(METRICS).every(([key, word]) => {
     const before = new RegExp("(" + NUM_RE.source + ")\\s+" + word + "(?![a-zа-яё])", "gi");
     const after = new RegExp("(?<![a-zа-яё])" + word + "\\s*[:=]?\\s*(" + NUM_RE.source + ")", "gi");
-    const valid = [facts[key], ...(extra[key] || [])];
+    const valid = numbersIn([facts[key], ...(extra[key] || [])], new Set());
     return texts.every((t) => [...t.matchAll(before), ...t.matchAll(after)]
-      .every((m) => valid.includes(replyNumber(m[1]))));
+      .every((m) => valid.has(replyNumber(m[1]))));
   });
 }
 // Те же критичные проверки, что в tracker/ai.py.
@@ -504,11 +508,12 @@ function checkReply(raw, facts) {
   c.numbers = +validNumbers(texts, facts);
   c.length = +([...out.summaryRu].length <= 220
     && goals.every((g) => [...g.actionRu].length <= 140 && [...g.whyRu].length <= 200));
-  const first = facts.flags?.find((f) => f.sev === "bad" || f.sev === "warn");
-  c.priority = +(!first || ids[0] === first.id);
-  const win = /побед|выигр/i, loss = /поражени|проигр/i;
-  const wrong = facts.result === "победа" ? [loss] : facts.result === "поражение" ? [win] : [win, loss];
-  c.result = +(!wrong.some((re) => re.test(out.summaryRu)));
+  const bad = (facts.flags || []).filter((f) => f.sev === "bad");
+  c.priority = +(!bad.length || bad.some((f) => f.id === ids[0]));
+  const win = out.summaryRu.search(/побед|выигр/i), loss = out.summaryRu.search(/поражени|проигр/i);
+  const [right, wrong] = facts.result === "победа" ? [win, loss] : facts.result === "поражение" ? [loss, win]
+    : [-1, win >= 0 ? win : loss];
+  c.result = +(wrong < 0 || (right >= 0 && right < wrong));
   return { c, out };
 }
 async function askModel(prov, key, model, system, user) {
@@ -540,9 +545,7 @@ async function analyzeHere(id, prov, key, res, onStep) {
     const model = prov === "groq" && arm.model.startsWith("groq:") ? arm.model.slice(5)
       : (inp.fallback || "gemini:gemini-3.1-flash-lite").split(":").slice(1).join(":");
     const t0 = Date.now();
-    // Старые ai_inputs.json ещё содержат инструкцию выбирать сначала bad.
-    const system = inp.prompts[arm.prompt].replace('Первая — по флагу с sev "bad", если он есть, иначе по "warn".',
-      "Первая цель — по первому флагу bad или warn в flags. Личная норма GPM есть в тексте флага R-GPM.");
+    const system = inp.prompts[arm.prompt];
     const { raw, model: used } = await askModel(prov, key, model, system, JSON.stringify(f));
     const { c, out } = checkReply(raw, f);
     if (!Object.values(c).every(Boolean)) throw new Error("вариант " + name + " не прошёл проверку ответа");

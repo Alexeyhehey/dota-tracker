@@ -7,7 +7,7 @@ const { test } = require("node:test");
 const app = readFileSync(__dirname + "/../docs/app.js", "utf8").replace(/\r?\ninit\(\);\s*$/, "");
 const facts = {
   result: "поражение", deaths: 10, lh20: 20, gpm: 400, allowed_rule_ids: ["R-DEATHS", "R-GPM"],
-  flags: [{ id: "R-DEATHS", sev: "warn", text: "10 смертей" }, { id: "R-GPM", sev: "bad", text: "GPM 400" }],
+  flags: [{ id: "R-DEATHS", sev: "bad", text: "10 смертей" }, { id: "R-GPM", sev: "warn", text: "GPM 400" }],
 };
 const goal = { ruleId: "R-DEATHS", actionRu: "Вступай в драку после контроля.", whyRu: "Было 10 смертей." };
 const reply = { summaryRu: "Поражение.", goals: [goal], abstain: false };
@@ -181,13 +181,43 @@ test("Н09 — у формы ключа цвета заданы через пе�
   assert.doesNotMatch(rules, /#[\da-f]{3,8}\b/i);
 });
 
-test("С07 — браузер проверяет метрику, исход, первый флаг и длину обоснования", () => {
+test("С07 — браузер принимает минуты из playbook, контрольные минуты и округления", () => {
+  const { checkReply } = setup();
+  const g = { ...goal, actionRu: "Купи Gem к 35-й минуте, проверяй карту каждые 5 минут.",
+    whyRu: "У профи предмет на 18-й, точнее 18,2 минуты." };
+  const f = { ...facts, playbook: { "R-DEATHS": "Купи Gem к 35-й минуте." }, pro: { core_minute: 18.25 } };
+  const { c } = checkReply(JSON.stringify({ ...reply, goals: [g] }), f);
+  assert.ok(c.numbers);
+});
+
+test("С07 — браузер принимает bad после warn и передаёт опубликованный промпт без подмены", async () => {
+  const raw = JSON.stringify(reply);
+  const { S, viewMatch, requests, stored } = setup([raw, raw]);
+  const prompt = 'Первая — по флагу с sev "bad", если он есть, иначе по "warn".';
+  S.aiIn.prompts.v1 = prompt;
+  S.aiIn.matches[1] = { ...facts, flags: [...facts.flags].reverse() };
+  const root = viewMatch("1");
+  password(root).value = "test";
+  await click(root, "Разобрать");
+  assert.deepEqual(Object.keys(JSON.parse(stored.get("dt_ai_local:1") || "{}")), ["A", "B"]);
+  assert.equal(JSON.parse(requests[0].body).messages[0].content, prompt);
+});
+
+test("С07 — браузер принимает свой исход перед сравнением с чужим", () => {
+  const { checkReply } = setup();
+  const f = { ...facts, result: "победа", pro: { deaths_loss: 6.9 } };
+  const summary = (summaryRu) => checkReply(JSON.stringify({ ...reply, summaryRu }), f).c.result;
+  assert.ok(summary("Победа, хотя у профи в поражениях 6,9 смерти."));
+  assert.equal(summary("Поражение, хотя могли победить."), 0);
+});
+
+test("С07 — браузер проверяет метрику, исход, приоритет и длину обоснования", () => {
   const { checkReply } = setup();
   const valid = (out) => Object.values(checkReply(JSON.stringify(out), facts).c).every(Boolean);
   assert.ok(valid(reply));
   assert.equal(valid({ ...reply, summaryRu: "Победа." }), false);
   assert.equal(valid({ ...reply, summaryRu: "Добито 400 крипов." }), false);
-  for (const g of [{ whyRu: "20 смертей." }, { whyRu: "я".repeat(201) }, { ruleId: "R-GPM" }]) {
+  for (const g of [{ whyRu: "20 смертей." }, { whyRu: "я".repeat(201) }, { ruleId: "R-GPM" }, { ruleId: "R-OTHER" }]) {
     assert.equal(valid({ ...reply, goals: [{ ...goal, ...g }] }), false);
   }
 });
