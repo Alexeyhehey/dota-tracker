@@ -1,0 +1,45 @@
+"""SQLite: соединение, схема и миграции. Время везде — целые секунды Unix."""
+import sqlite3
+
+# Миграции: номер в PRAGMA user_version = число применённых скриптов.
+MIGRATIONS = ["""
+CREATE TABLE users (
+    id INTEGER PRIMARY KEY, steam_id INTEGER NOT NULL UNIQUE, account_id INTEGER NOT NULL UNIQUE,
+    name TEXT, avatar TEXT, created INTEGER NOT NULL, last_seen INTEGER NOT NULL,
+    config_json TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE sessions (
+    token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires INTEGER NOT NULL);
+CREATE TABLE devices (
+    token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT, created INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE nonces (value TEXT PRIMARY KEY, seen INTEGER NOT NULL);
+CREATE TABLE jobs (
+    id INTEGER PRIMARY KEY, kind TEXT NOT NULL, key TEXT NOT NULL, payload TEXT,
+    state TEXT NOT NULL DEFAULT 'queued', run_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+    error TEXT, created INTEGER NOT NULL, started INTEGER, finished INTEGER);
+CREATE UNIQUE INDEX jobs_active ON jobs(kind, key) WHERE state IN ('queued', 'running');
+CREATE INDEX jobs_ready ON jobs(state, run_at);
+CREATE TABLE events (
+    id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL, match_id INTEGER, t INTEGER NOT NULL,
+    kind TEXT NOT NULL, payload TEXT);
+CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT);
+"""]
+
+
+def connect(path):
+    """Новое соединение (одно на поток). Автокоммит: транзакции — явным BEGIN."""
+    db = sqlite3.connect(path, timeout=5, isolation_level=None)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA foreign_keys=ON")
+    db.execute("PRAGMA busy_timeout=5000")
+    return db
+
+
+def migrate(db):
+    """Применяет недостающие миграции; повторный запуск ничего не меняет."""
+    done = db.execute("PRAGMA user_version").fetchone()[0]
+    for n, script in enumerate(MIGRATIONS[done:], done + 1):
+        db.executescript("BEGIN;" + script + "COMMIT;")
+        db.execute(f"PRAGMA user_version={n}")

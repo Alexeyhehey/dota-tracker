@@ -1,0 +1,82 @@
+"""Очередь задач в SQLite: постановка без дублей, захват, повтор с задержкой, рабочий поток."""
+import json
+import time
+
+from . import db as dbm
+
+RETRY = (60, 300, 1800)  # задержки повторов, секунды; дальше — последняя
+MAX_ATTEMPTS = 5
+STUCK = 15 * 60
+KEEP_DONE = 7 * 86400
+
+
+def enqueue(db, kind, key, payload=None, delay=0, now=None):
+    """Ставит задачу; активная (queued/running) с тем же (kind, key) уже есть — возвращает её id."""
+    now = int(now if now is not None else time.time())
+    cur = db.execute("INSERT OR IGNORE INTO jobs(kind, key, payload, run_at, created) VALUES (?, ?, ?, ?, ?)",
+                     (kind, key, json.dumps(payload), now + delay, now))
+    if cur.rowcount:
+        return cur.lastrowid
+    row = db.execute("SELECT id FROM jobs WHERE kind=? AND key=? AND state IN ('queued', 'running')",
+                     (kind, key)).fetchone()
+    return row[0] if row else enqueue(db, kind, key, payload, delay, now)  # активная успела закончиться
+
+
+def claim(db, now=None):
+    """Атомарно берёт самую раннюю готовую задачу и помечает running; нет задач — None."""
+    now = int(now if now is not None else time.time())
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        job = db.execute("SELECT * FROM jobs WHERE state='queued' AND run_at <= ? ORDER BY run_at, id LIMIT 1",
+                         (now,)).fetchone()
+        if job:
+            db.execute("UPDATE jobs SET state='running', started=? WHERE id=?", (now, job["id"]))
+        db.execute("COMMIT")
+    except BaseException:
+        db.execute("ROLLBACK")
+        raise
+    return job
+
+
+def finish(db, job, error=None, now=None):
+    """Успех -> done; ошибка -> повтор через 1, 5, 30 минут, после 5 попыток failed."""
+    now = int(now if now is not None else time.time())
+    if error is None:
+        db.execute("UPDATE jobs SET state='done', finished=? WHERE id=?", (now, job["id"]))
+        return
+    attempts = job["attempts"] + 1
+    if attempts >= MAX_ATTEMPTS:
+        db.execute("UPDATE jobs SET state='failed', attempts=?, error=?, finished=? WHERE id=?",
+                   (attempts, str(error)[:500], now, job["id"]))
+    else:
+        db.execute("UPDATE jobs SET state='queued', attempts=?, error=?, run_at=? WHERE id=?",
+                   (attempts, str(error)[:500], now + RETRY[min(attempts, len(RETRY)) - 1], job["id"]))
+
+
+def cleanup(db, now=None, stuck=STUCK):
+    """Зависшие running возвращает в очередь, старые done удаляет."""
+    now = int(now if now is not None else time.time())
+    db.execute("UPDATE jobs SET state='queued' WHERE state='running' AND started <= ?", (now - stuck,))
+    db.execute("DELETE FROM jobs WHERE state='done' AND finished < ?", (now - KEEP_DONE,))
+
+
+def worker(db_path, handlers, stop):
+    """Цикл единственного рабочего потока: handlers — {kind: функция(job)}; stop — threading.Event."""
+    db = dbm.connect(db_path)
+    try:
+        cleanup(db, stuck=0)  # поток один: всё, что на старте числится running, осталось от прошлого запуска
+        while not stop.is_set():
+            job = claim(db)
+            if not job:
+                stop.wait(1)
+                continue
+            try:
+                handler = handlers.get(job["kind"])
+                if handler is None:
+                    raise LookupError("нет обработчика")
+                handler(job)
+                finish(db, job)
+            except Exception as e:  # noqa: BLE001 — обработчик не должен ронять поток
+                finish(db, job, error=f"{type(e).__name__}: {e}")
+    finally:
+        db.close()
