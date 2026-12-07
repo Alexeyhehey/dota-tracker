@@ -1653,6 +1653,8 @@ def main():
         return
 
     if args.test:
+        # Консоль Windows (cp1251) не знает «−», а PYTHONIOENCODING встроенный Python сборки не читает.
+        sys.stdout.reconfigure(encoding="utf-8")
         model = OverlayModel()
         for st in demo_states(step_sec=120):
             model.handle(st)
