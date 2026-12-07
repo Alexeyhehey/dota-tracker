@@ -7,27 +7,63 @@
 - Стабильный канал проверяется после старта и затем каждые шесть часов. Можно проверить вручную. Приложение сверяет подпись Ed25519, SHA-256 и размер пакета. Скачанная версия применяется, когда оверлей считает матч завершённым. Сторож сохраняет предыдущую рабочую версию для отката.
 - Локальные настройки и журналы находятся в profile рядом с лаунчером. Храните рабочую папку на локальном диске с правами записи текущего пользователя.
 
+## Публичный адрес беты
+
+Рабочее название продукта — DotaImprove. Адрес первой беты: https://dotaimprove.alwaysdata.net. Он записан в tools/beta.json вместе с адресом манифеста, шаблоном адреса пакета и публичными ключами выпуска. Сборка ZIP, подпись манифеста и запуск сервера читают адрес из этого файла.
+
+Площадка — бесплатный план alwaysdata. Условия проверены по официальным страницам 07.12.2026:
+
+- 0 € в месяц бессрочно, 1 ГБ диска, 256 МБ памяти, адрес вида имя-аккаунта.alwaysdata.net с сертификатом Let's Encrypt. Источник: https://www.alwaysdata.com/en/pricing/
+- Оплата у площадки предоплатная: счёт списывается с пополненного баланса. Автоплатёж включается только вручную. Платёжные данные для бесплатного плана не нужны. Источники: https://help.alwaysdata.com/en/docs/admin-billing/billing/payment-methods/ и https://help.alwaysdata.com/en/docs/admin-billing/profile/restricted-mode/
+- Сайт типа «User program» запускает свою команду. Программа слушает IPv6-адрес и порт площадки из $IP и $PORT. Исходящие соединения не фильтруются. Источники: https://help.alwaysdata.com/en/docs/web-hosting/sites/http-servers/user-program/ и https://help.alwaysdata.com/en/docs/technical-specifications/limits/
+- Ограничения бесплатного плана. Сайт останавливается после 30 минут без запросов и поднимается первым же запросом. Очередь задач в SQLite переживает остановку. В панель управления нужно входить не реже раза в 120 дней, иначе профиль приостанавливают до следующего входа. Свой домен и коммерческое использование требуют платного плана. Источник: https://help.alwaysdata.com/en/docs/admin-billing/profile/suspension/
+
+### Развёртывание
+
+1. Владелец регистрирует на https://www.alwaysdata.com/en/register/ бесплатный аккаунт с именем dotaimprove. Имя аккаунта задаёт адрес.
+2. По SSH на площадке: `git clone https://github.com/Alexeyhehey/dota-tracker.git ~/dota-tracker`, затем `git -C ~/dota-tracker checkout <ветка или тег выпуска>`.
+3. В панели Web → Sites оставить один сайт с адресом dotaimprove.alwaysdata.net, тип User program, команда `./deploy/alwaysdata-start.sh`, рабочий каталог `/home/dotaimprove/dota-tracker`. Скрипт берёт DT_BASE_URL из tools/beta.json, базу кладёт в ~/dota-data/dota.db, снимки игроков в ~/dota-data/players. Эти каталоги лежат на постоянном диске аккаунта.
+4. Проверка: https://dotaimprove.alwaysdata.net/healthz отвечает `ok queued=N`. Журнал сайта — ~/admin/logs/sites/.
+5. Обновление сервера: `git -C ~/dota-tracker pull` и перезапуск сайта в панели.
+
+### Смена адреса
+
+- Steam. Адрес возврата и realm строятся из DT_BASE_URL. Регистрировать домен в Steam не нужно. SteamID игрока от адреса не зависит, поэтому после переноса базы пользователи остаются теми же.
+- Сервер. Перенесите ~/dota-data целиком и поменяйте server в tools/beta.json. Токены устройств хранятся в базе хешами и продолжают действовать на новом адресе.
+- Клиент. Адрес сервера зашит в client.json стартового ZIP, обновление канала его не меняет. Файл токена назван по адресу сервера. Поэтому при смене адреса пользователю нужен новый ZIP и повторная привязка Steam. Пока старый адрес жив, старые клиенты работают с ним. Перенос привязки обновлением без нового ZIP не реализован.
+- Канал обновлений. Адрес манифеста от сервера не зависит. Он остаётся прежним при смене адреса сервера.
+
 ## Сборка первого клиентского ZIP
 
-Нужны Windows x64, официальный полный CPython с Tcl/Tk и публичный ключ выпуска. Используйте один и тот же публичный ключ для начального ZIP и канала обновлений. Приватный ключ хранится отдельно от приложения и репозитория.
+Нужны Windows x64, официальный полный CPython с каталогом tcl и файл tools/beta.json. Используйте один и тот же набор публичных ключей для начального ZIP и канала обновлений. Приватные ключи хранятся отдельно от приложения и репозитория.
 
 ~~~powershell
-python tools/build_beta.py --runtime C:/Python315 --server https://tracker.example.com --manifest https://releases.example.com/manifest.json --public-key "stable:PUBLIC_KEY_HEX"
+python tools/build_beta.py --runtime C:/Python315
 ~~~
 
-Результат — dist/Dota-Tracker-Beta-Windows.zip. Параметр --server указывает на опубликованный экземпляр python -m server с HTTPS-прокси и постоянной SQLite. DT_BASE_URL на экземпляре должен соответствовать внешнему HTTPS-адресу. Параметр --manifest указывает на подписанный JSON канала. Loopback допускается для локальных проверок. GitHub Pages обслуживает статический сайт и не исполняет Python-сервер Steam-входа.
+Результат — dist/Dota-Tracker-Beta-Windows.zip. Адрес сервера, манифест и ключи берутся из tools/beta.json. Параметры --server, --manifest и --public-key заменяют их для локальных проверок, loopback там допускается. Сервер по адресу из server — это экземпляр python -m server за HTTPS-прокси с постоянной SQLite. GitHub Pages обслуживает статический сайт и не исполняет Python-сервер Steam-входа.
 
 ## Выпуск стабильного обновления
 
+Канал лежит в выпуске GitHub с постоянным тегом stable: https://github.com/Alexeyhehey/dota-tracker/releases/tag/stable. Манифест — https://github.com/Alexeyhehey/dota-tracker/releases/download/stable/manifest.json. Файлы выпусков публичного репозитория GitHub раздаёт по HTTPS без платы за объём и трафик: https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases
+
+В tools/beta.json два публичных ключа: stable-1 для обычных выпусков и backup-1 на случай потери первого. Клиент принимает подпись любого из них.
+
 1. Увеличьте VERSION в tracker/version.py и прогоните тесты. Сборку переносимого ZIP для новых пользователей и пакет обновления выпускайте с этой же ревизии.
-2. Соберите пакет версии и подпишите манифест на машине выпуска. Инструмент подписи использует Python-библиотеку cryptography. Значение seq увеличивайте с каждым новым опубликованным манифестом.
+2. Соберите пакет версии и подпишите манифест на машине выпуска. Инструмент подписи использует Python-библиотеку cryptography. Адрес пакета подставляется из payload_url. Значение seq увеличивайте с каждым новым опубликованным манифестом.
 
 ~~~powershell
 python tools/build_client.py --beta-payload --out dist/dota-tracker-0.1.1.zip
-python tools/release_sign.py dist/dota-tracker-0.1.1.zip --url https://releases.example.com/dota-tracker-0.1.1.zip --key-id stable --key-file C:/path/to/offline-ed25519.pem --seq 2
+python tools/release_sign.py dist/dota-tracker-0.1.1.zip --key-id stable-1 --key-file C:/path/to/stable-1.pem --seq 2
 ~~~
 
-3. Опубликуйте ZIP по HTTPS-адресу из манифеста. После загрузки пакета разместите manifest.json и manifest.json.sig рядом по адресу, зашитому при сборке клиента. Манифест действует 30 дней. Для продления того же выпуска можно переподписать манифест с новым seq.
+3. Опубликуйте сначала пакет, затем манифест с подписью. Манифест действует 30 дней. Для продления того же выпуска можно переподписать манифест с новым seq.
+
+~~~powershell
+gh release upload stable dist/dota-tracker-0.1.1.zip dist/Dota-Tracker-Beta-Windows.zip --clobber
+gh release upload stable dist/manifest.json dist/manifest.json.sig --clobber
+~~~
+
 4. Проверьте на отдельной копии клиента старой версии, что проверка показывает новую версию и после её запуска сохраняет предыдущую.
 
 ## Проверка
@@ -37,4 +73,4 @@ python -m unittest discover -s tests
 node --test tests/test_site.js
 ~~~
 
-Модульные проверки покрывают связывание Steam return_to с запросом, получение токена устройства, проверку и распаковку релиза, ожидание завершения матча и переключение версий. Для приёмки публичного выпуска дополнительно нужен вход через настоящий Steam и загрузка стабильного манифеста с адресов выпуска.
+Модульные проверки покрывают связывание Steam return_to с запросом, получение токена устройства, проверку и распаковку релиза, ожидание завершения матча и переключение версий. Для приёмки публичного выпуска дополнительно нужен вход через настоящий Steam на публичном адресе.

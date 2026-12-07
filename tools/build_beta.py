@@ -13,6 +13,7 @@ ROOT = Path(build_client.ROOT)
 sys.path.insert(0, str(ROOT / "tracker"))
 import installed  # noqa: E402
 
+CONFIG = ROOT / "tools" / "beta.json"  # публичный адрес беты и канал обновлений
 START = '@echo off\r\nstart "" "%~dp0runtime\\pythonw.exe" "%~dp0launcher.pyw"\r\n'
 
 
@@ -59,17 +60,23 @@ def build(out, runtime, config):
     return out
 
 
+def client_config(path, server=None, manifest=None, public_keys=None):
+    """client.json для ZIP: адреса и ключи из файла конфигурации сборки, параметры командной строки важнее."""
+    base = json.loads(Path(path).read_text(encoding="utf-8"))
+    keys = dict(key.split(":", 1) for key in public_keys) if public_keys else base["release_keys"]
+    return {"server": server or base["server"], "manifest": manifest or base["manifest"], "release_keys": keys}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--server", required=True)
-    ap.add_argument("--manifest", required=True)
-    ap.add_argument("--public-key", action="append", required=True, metavar="ID:HEX")
+    ap.add_argument("--config", type=Path, default=CONFIG, help="адрес сервера, манифест и ключи выпуска")
+    ap.add_argument("--server", help="вместо адреса из --config")
+    ap.add_argument("--manifest", help="вместо манифеста из --config")
+    ap.add_argument("--public-key", action="append", metavar="ID:HEX", help="вместо ключей из --config")
     ap.add_argument("--runtime", type=Path, default=Path(sys.executable).parent)
     ap.add_argument("--out", type=Path, default=ROOT / "dist" / "Dota-Tracker-Beta-Windows.zip")
     args = ap.parse_args()
-    config = {"server": args.server, "manifest": args.manifest,
-              "release_keys": dict(key.split(":", 1) for key in args.public_key)}
-    print(build(args.out, args.runtime, config))
+    print(build(args.out, args.runtime, client_config(args.config, args.server, args.manifest, args.public_key)))
 
 
 if __name__ == "__main__":

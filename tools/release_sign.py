@@ -14,6 +14,8 @@ import build_client
 sys.path.insert(0, str(Path(build_client.ROOT) / "tracker"))
 import release  # noqa: E402
 
+VERSION_LINE = re.compile(r'VERSION = "([0-9]+(?:\.[0-9]+)+)"\s*')
+
 
 def sign(payload, url, key_id, private_key, seq, min_version, now=None):
     payload = Path(payload)
@@ -22,8 +24,7 @@ def sign(payload, url, key_id, private_key, seq, min_version, now=None):
         required = {"tracker/overlay.py", "tracker/installed.py", "config.json", "docs/data/const.json"}
         if not required <= names:
             raise ValueError("Нужен полный пакет обновления из build_client.py --beta-payload")
-        match = re.fullmatch(r'VERSION = "([0-9]+(?:\.[0-9]+)+)"\s*',
-                             archive.read("tracker/version.py").decode("utf-8"))
+        match = VERSION_LINE.fullmatch(archive.read("tracker/version.py").decode("utf-8"))
         if match is None:
             raise ValueError("Пакет должен содержать номер версии")
         version = match.group(1)
@@ -47,13 +48,22 @@ def sign(payload, url, key_id, private_key, seq, min_version, now=None):
     return raw, signature
 
 
+def payload_url(payload, config=Path(build_client.ROOT) / "tools" / "beta.json"):
+    """Адрес пакета из конфигурации сборки: {version} берётся из самого пакета."""
+    with zipfile.ZipFile(payload) as archive:
+        match = VERSION_LINE.fullmatch(archive.read("tracker/version.py").decode("utf-8"))
+    if match is None:
+        raise ValueError("Пакет должен содержать номер версии")
+    return json.loads(Path(config).read_text(encoding="utf-8"))["payload_url"].format(version=match.group(1))
+
+
 def main():
     from cryptography.hazmat.primitives.serialization import load_pem_private_key
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("payload", type=Path)
-    ap.add_argument("--url", required=True)
+    ap.add_argument("--url", help="адрес пакета; по умолчанию payload_url из tools/beta.json")
     ap.add_argument("--key-id", required=True)
     ap.add_argument("--key-file", required=True, type=Path)
     ap.add_argument("--seq", required=True, type=int)
@@ -63,11 +73,12 @@ def main():
     key = load_pem_private_key(args.key_file.read_bytes(), password=None)
     if not isinstance(key, Ed25519PrivateKey):
         ap.error("нужен приватный ключ Ed25519")
-    raw, signature = sign(args.payload, args.url, args.key_id, key, args.seq, args.min_version)
+    url = args.url or payload_url(args.payload)
+    raw, signature = sign(args.payload, url, args.key_id, key, args.seq, args.min_version)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_bytes(raw)
     args.out.with_suffix(args.out.suffix + ".sig").write_text(signature + "\n", encoding="ascii")
-    print(f"Манифест подписан. Публичный ключ {args.key_id}:{key.public_key().public_bytes_raw().hex()}")
+    print(f"Манифест подписан: {url}. Публичный ключ {args.key_id}:{key.public_key().public_bytes_raw().hex()}")
 
 
 if __name__ == "__main__":

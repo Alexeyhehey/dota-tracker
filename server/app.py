@@ -7,6 +7,7 @@ import mimetypes
 import os
 import re
 import secrets
+import socket
 import time
 import urllib.parse
 from http import cookies
@@ -52,7 +53,8 @@ def config(env=os.environ):
     cache = ROOT / ".cache" / "server"
     return SimpleNamespace(
         base_url=env.get("DT_BASE_URL", "http://127.0.0.1:8080").rstrip("/"),
-        port=int(env.get("DT_PORT", 8080)), db=env.get("DT_DB", str(cache / "dota.db")),
+        host=env.get("DT_HOST", "127.0.0.1"),  # площадка с собственным HTTPS-прокси задаёт свой адрес, например ::
+        port=int(env.get("DT_PORT") or env.get("PORT") or 8080), db=env.get("DT_DB", str(cache / "dota.db")),
         data=env.get("DT_DATA", str(cache / "data")), site=ROOT / "docs",
         admins={int(s) for s in env.get("DT_ADMIN_STEAM_IDS", "").replace(" ", "").split(",") if s})
 
@@ -329,13 +331,20 @@ class Handler(BaseHTTPRequestHandler):
     do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = other
 
 
+class Server(ThreadingHTTPServer):
+    def __init__(self, address, handler):
+        if ":" in address[0]:  # IPv6: так слушают за прокси площадки (alwaysdata выдаёт $IP вида ::)
+            self.address_family = socket.AF_INET6
+        super().__init__(address, handler)
+
+
 def make_server(cfg, opener=None, log=print):
-    """Сервер на 127.0.0.1:cfg.port (0 — случайный); база уже мигрирована."""
+    """Сервер на cfg.host:cfg.port (по умолчанию 127.0.0.1; порт 0 — случайный); база уже мигрирована."""
     os.makedirs(os.path.dirname(os.path.abspath(cfg.db)), exist_ok=True)
     db = dbm.connect(cfg.db)
     dbm.migrate(db)
     db.close()
-    srv = ThreadingHTTPServer(("127.0.0.1", cfg.port), Handler)
+    srv = Server((getattr(cfg, "host", "127.0.0.1"), cfg.port), Handler)
     srv.daemon_threads = True
     srv.cfg, srv.opener, srv.log = cfg, opener, log
     return srv
