@@ -183,9 +183,30 @@ class TestHandlers(PipelineCase):
 
     def test_followup_waits_for_parsed_replay(self):
         def unparsed(cfg, account_id, script, args=(), timeout=0, keys=False):
-            snapshot(cfg, account_id, [9], parsed=False)
+            if script == "collect.py":
+                self.assertEqual(args, ["--refetch", "9"])
+                snapshot(cfg, account_id, [9], parsed=False)
         pipeline.followup(self.cfg, self.db, "%d:9:0" % AID, unparsed)
         self.assertEqual(self.queued("followup"), [("%d:9:1" % AID, 300)])
+
+    def test_repeat_match_end_keeps_followup_that_already_advanced(self):
+        first = pipeline.match_ended(self.db, AID, 9)
+        self.assertEqual(pipeline.match_ended(self.db, AID, 9), first)
+        job = jobs.claim(self.db, now=10 ** 12)
+        pipeline.followup(self.cfg, self.db, job["key"], self.run_fake)
+        jobs.finish(self.db, job)
+        next_job = self.db.execute("SELECT * FROM jobs WHERE key=?", ("%d:9:1" % AID,)).fetchone()
+        self.assertEqual(pipeline.match_ended(self.db, AID, 9), next_job["id"])
+        self.assertEqual(self.queued("followup"), [("%d:9:1" % AID, 300)])
+        jobs.finish(self.db, next_job)
+        self.assertEqual(pipeline.match_ended(self.db, AID, 9), next_job["id"])
+        self.assertEqual(self.queued("followup"), [])
+
+    def test_repeat_match_end_can_retry_failed_followup(self):
+        first = pipeline.match_ended(self.db, AID, 9)
+        self.db.execute("UPDATE jobs SET state='failed' WHERE id=?", (first,))
+        self.assertNotEqual(pipeline.match_ended(self.db, AID, 9), first)
+        self.assertEqual(self.queued("followup"), [("%d:9:0" % AID, 120)])
 
     def test_handlers_run_through_worker_contract(self):
         handlers = pipeline.handlers(self.cfg, self.run_fake)
