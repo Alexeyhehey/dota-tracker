@@ -165,15 +165,24 @@ class FrameTraceTest(TraceCase):
         self.assertIn("=== СЕЙЧАС", text)
         self.assertIn("ЭКРАН: оверлей спрятан", text.split("=== СЕЙЧАС")[1])
 
+    def test_ticking_clock_alone_does_not_fill_the_trace(self):
+        win = self.window()
+        for second in range(38, 41):
+            win._traced_at = -1.0
+            overlay.OverlayWindow._trace_frame(win, {
+                "visible": True, "header": {"hero": "Spectre", "clock": "0:%d" % second},
+                "lines": [("Spectre · 0:%d" % second, "#fff"), ("Крипы 0 / 3 (−3)", "#fff")]})
+        self.assertEqual([f["lines"][0] for f in self.events("frame")], ["Spectre · 0:38"])
+
     def test_frames_are_not_written_more_than_once_a_second(self):
         win = self.window()
-        overlay.OverlayWindow._trace_frame(win, {"visible": True, "lines": [("Крипы 10", "#fff")]})
-        later = {"visible": True, "lines": [("Крипы 11", "#fff")]}
+        overlay.OverlayWindow._trace_frame(win, {"visible": True, "lines": [("Spectre · 5:00", "#fff"), ("Крипы 10", "#fff")]})
+        later = {"visible": True, "lines": [("Spectre · 5:01", "#fff"), ("Крипы 11", "#fff")]}
         overlay.OverlayWindow._trace_frame(win, later)
         self.assertEqual(len(self.events("frame")), 1)
         win._traced_at -= 2  # прошла секунда: следующий такт дописывает последний кадр
         overlay.OverlayWindow._trace_frame(win, later)
-        self.assertEqual(self.events("frame")[-1]["lines"], ["Крипы 11"])
+        self.assertEqual(self.events("frame")[-1]["lines"][1], "Крипы 11")
 
 
 if __name__ == "__main__":

@@ -1543,9 +1543,11 @@ class OverlayWindow:
             self._trace_frame(f)
 
     def _trace_frame(self, f):
-        """В журнал: текст кадра, если он изменился; не чаще раза в секунду (следующий такт допишет последний)."""
+        """В журнал: текст кадра, если он изменился; не чаще раза в секунду (следующий такт допишет последний).
+        Тиканье часов в шапке изменением не считается: иначе журнал рос бы на строку в секунду."""
         lines = [text for text, _color in f.get("lines") or []]
-        key = (bool(f["visible"]), tuple(lines))
+        header = f.get("header") or {}
+        key = (bool(f["visible"]), header.get("hero"), tuple(lines[1:]))
         if key == self._traced_key:
             self._traced = f
             return
