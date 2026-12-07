@@ -134,9 +134,10 @@ def describe(event):
             if event.get("window"):
                 lines.append("    мешает окно: %s" % json.dumps(event["window"], ensure_ascii=False))
             return lines
-        lines = [head + "полоса %s, окно Dota %s, эталонов %s, распознано: свои/чужие %s" % (
+        lines = [head + "полоса %s, окно Dota %s, эталонов %s, распознано %s%s" % (
             event.get("strip"), event.get("client"), event.get("references"),
-            json.dumps(event.get("picks"), ensure_ascii=False))]
+            json.dumps(event.get("picks"), ensure_ascii=False),
+            " · сквозь прозрачные окна: " + ", ".join(event["through"]) if event.get("through") else "")]
         for layout in event.get("layouts", []):
             lines.append("    раскладка «%s»: %s" % (layout.get("name"), "; ".join(_slots(layout))))
         return lines

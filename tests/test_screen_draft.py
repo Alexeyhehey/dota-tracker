@@ -227,7 +227,7 @@ class BmpTest(unittest.TestCase):
 
 @unittest.skipUnless(os.name == "nt", "путь Win32")
 class WinCaptureTest(unittest.TestCase):
-    def fake_api(self, *, foreground=1, covering=False):
+    def fake_api(self, *, foreground=1, covering=False, exstyle=0):
         from unittest.mock import Mock
         from ctypes import Structure, c_long
         class Rect(Structure):
@@ -252,6 +252,7 @@ class WinCaptureTest(unittest.TestCase):
         user32.ClientToScreen.return_value = True
         user32.GetWindow.side_effect = [2, 0] if covering else [0]
         user32.IsWindowVisible.return_value = True
+        user32.GetWindowLongW.return_value = exstyle
         user32.GetWindowRect.side_effect = bounds
         gdi32.SelectObject.side_effect = [1, 2]
         gdi32.GetDIBits.side_effect = lambda dc, bitmap, start, height, buf, info, usage: height
@@ -263,6 +264,26 @@ class WinCaptureTest(unittest.TestCase):
             with patch.object(sd, "_gdi", return_value=api):
                 self.assertIsNone(sd._capture_topbar((0.25, 0.5, 0.5)))
             api[0].GetDC.assert_not_called()
+
+    def test_transparent_overlay_above_dota_does_not_cancel_the_shot(self):
+        # Discord Overlay — прозрачное окно во весь экран поверх игры: из-за него пики оставались 0/5.
+        from unittest.mock import patch
+        for exstyle in (sd.WS_EX_LAYERED | sd.WS_EX_TRANSPARENT, sd.WS_EX_LAYERED | sd.WS_EX_NOACTIVATE):
+            api = self.fake_api(covering=True, exstyle=exstyle)
+            with patch.object(sd, "_gdi", return_value=api):
+                image = sd._capture_topbar((0.25, 0.5, 0.5))
+            self.assertEqual((image.width, image.height), (250, 28))
+            self.assertEqual(len(sd.last_capture_info()["through"]), 1)
+
+    def test_opaque_window_above_dota_cancels_the_shot_and_is_named(self):
+        from unittest.mock import patch
+        for exstyle in (0, sd.WS_EX_LAYERED, sd.WS_EX_TRANSPARENT):
+            api = self.fake_api(covering=True, exstyle=exstyle)
+            with patch.object(sd, "_gdi", return_value=api):
+                self.assertIsNone(sd._capture_topbar((0.25, 0.5, 0.5)))
+            info = sd.last_capture_info()
+            self.assertIn("перекрывает другое окно", info["failed"])
+            self.assertTrue(info["hint"].startswith("мешает окно"))
 
     def test_deselects_bitmap_before_getdibits(self):
         from unittest.mock import patch

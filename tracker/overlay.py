@@ -209,6 +209,14 @@ def screen_enemy_picks(enemy, screen_draft):
         return {}
 
 
+def screen_trouble(screen_draft):
+    """Короткая причина, почему полосу пиков не удаётся снять (например, мешает чужое окно), или None."""
+    try:
+        return screen_draft.picks().get("trouble") if screen_draft is not None else None
+    except Exception:  # noqa: BLE001 — сбой захвата не должен ломать оверлей
+        return None
+
+
 def draft_teams(state, heroes, confirmed=None):
     """Combine confirmed visible slots with GSI, whose picks take precedence."""
     draft = state.get("draft")
@@ -684,7 +692,8 @@ class OverlayModel:
             enemies = [slots[n] for n in sorted(slots)]
             extras = self._extras(enemies, hero_id, game_state == HERO_SELECTION) if enemies else {}
             status = ("ВРАГИ %d/5" % len(enemies) if enemies else
-                      "Пики врагов 0/5 · ждём данные" if self.screen_draft is not None else NO_DRAFT_TEXT)
+                      "Пики врагов 0/5 · " + (screen_trouble(self.screen_draft) or "ждём данные")
+                      if self.screen_draft is not None else NO_DRAFT_TEXT)
             f["draft"] = {"known": bool(enemies), "source": source, "status": status,
                           "pick": extras.get("pick"), "threat": extras.get("threat"),
                           "tips": self._tips(enemies, hero_id) if enemies else [],
