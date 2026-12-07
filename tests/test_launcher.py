@@ -167,5 +167,24 @@ class ClosedByUserTest(unittest.TestCase):
         self.assertEqual((action, version, new["pending"], new["bad"]), ("run", "1.0.0", None, ["1.1.0"]))
 
 
+class LoggedSpawnTest(unittest.TestCase):
+    def test_child_output_keeps_earlier_launcher_lines(self):
+        """Падение версии пишет трассировку в журнал после строк сторожа, а не поверх них."""
+        with TemporaryDirectory() as root:
+            log = os.path.join(root, "profile", "logs", "launcher.log")
+            spawn = launcher.logged_spawn(root, log, dict(os.environ))
+            self.assertEqual(spawn([sys.executable, "-c", "pass"]), 0)
+            with open(log, "a", encoding="utf-8") as f:
+                f.write("0.1.0: code 75, healthy=True\n")
+            crash = "import sys; sys.stderr.write('boom ' * 20); sys.exit(3)"
+            self.assertEqual(spawn([sys.executable, "-c", crash]), 3)
+            with open(log, "a", encoding="utf-8") as f:
+                f.write("0.1.1: code 3, healthy=False\n")
+            with open(log, encoding="utf-8") as f:
+                text = f.read()
+            self.assertLess(text.index("0.1.0: code 75"), text.index("boom"))
+            self.assertLess(text.index("boom"), text.index("0.1.1: code 3"))
+
+
 if __name__ == "__main__":
     unittest.main()

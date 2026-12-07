@@ -53,14 +53,14 @@ python tools/build_beta.py --runtime C:/Python315
 2. Соберите пакет версии и подпишите манифест на машине выпуска. Инструмент подписи использует Python-библиотеку cryptography. Адрес пакета подставляется из payload_url. Значение seq увеличивайте с каждым новым опубликованным манифестом.
 
 ~~~powershell
-python tools/build_client.py --beta-payload --out dist/dota-tracker-0.1.1.zip
-python tools/release_sign.py dist/dota-tracker-0.1.1.zip --key-id stable-1 --key-file C:/path/to/stable-1.pem --seq 2
+python tools/build_client.py --beta-payload --out dist/dota-tracker-0.1.3.zip
+python tools/release_sign.py dist/dota-tracker-0.1.3.zip --key-id stable-1 --key-file C:/path/to/stable-1.pem --seq 3
 ~~~
 
 3. Опубликуйте сначала пакет, затем манифест с подписью. Манифест действует 30 дней. Для продления того же выпуска можно переподписать манифест с новым seq.
 
 ~~~powershell
-gh release upload stable dist/dota-tracker-0.1.1.zip dist/Dota-Tracker-Beta-Windows.zip --clobber
+gh release upload stable dist/dota-tracker-0.1.3.zip dist/Dota-Tracker-Beta-Windows.zip --clobber
 gh release upload stable dist/manifest.json dist/manifest.json.sig --clobber
 ~~~
 
