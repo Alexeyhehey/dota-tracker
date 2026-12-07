@@ -527,7 +527,18 @@ test("Матчи отдельно показывают свежесть сним
   assert.match(root.textContent, /Ждём свежий матч или его реплей/);
   assert.match(root.textContent, /Реплей разобран/);
   assert.match(root.textContent, /Базовые данные/);
-  assert.ok(links(root).some(([, url]) => url === "#/match/1"));
+  const imports = find(root, (n) => n.className?.includes("match-import-compact"));
+  assert.ok(button(imports, "Обновить матчи"));
+  assert.ok(button(imports, "Перезагрузить страницу"));
+  const rows = find(root, (n) => n.tag === "tbody").childNodes;
+  const review = find(rows[0], (n) => n.tag === "a" && n.textContent === "Разбор");
+  assert.equal(review.href, "#/match/1");
+  assert.match(review.attrs["aria-label"], /Разбор матча, Spectre, .+, Поражение/);
+  assert.deepEqual(links(rows[1]).map(([, href]) => href), ["#/match/2", "#/match/2"]);
+  rows[0].events.click({ target: { closest: () => review } });
+  assert.equal(t.location.hash, "");
+  rows[0].events.click({ target: { closest: () => null } });
+  assert.equal(t.location.hash, "#/match/1");
 });
 
 test("Пустая история подсказывает включить доступ к матчам", () => {

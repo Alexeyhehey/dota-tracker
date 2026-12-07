@@ -457,15 +457,16 @@ function flagCount(m) {
   return c.childNodes.length ? c : h("span", "muted", "—");
 }
 function viewMatches(q) {
-  const root = h("div");
+  const root = h("div", "matches-page");
   root.append(h("h1", null, "Матчи"));
-  if (S.server && own()) root.append(matchImportPanel());
+  if (S.server && own()) root.append(matchImportPanel(true));
   if (!S.p.matches.length) {
     return add(root, state("Матчей пока нет. Проверьте, что общедоступная история матчей включена в Dota 2."));
   }
   const hid = q.get("h") || "", rk = q.get("r") === "1";
   const fl = h("div", "filters");
-  fl.style.margin = "12px 0";
+  fl.setAttribute("role", "group");
+  fl.setAttribute("aria-label", "Фильтры матчей");
   const mkf = (key, text, hh, rr, on) => {
     const p = [];
     if (hh) p.push("h=" + hh);
@@ -478,23 +479,32 @@ function viewMatches(q) {
   fl.append(mkf("all", "Все герои", "", rk, !hid));
   trackedHeroes().forEach((id) => fl.append(mkf("hero-" + id, heroName(id), id, rk, hid === id)));
   fl.append(h("span", "muted", "·"), mkf("ranked", "Только рейтинг", hid, !rk, rk));
-  root.append(fl);
   const list = S.p.matches.filter((m) => (!hid || String(m.hero) === hid) && (!rk || m.ranked));
-  root.append(h("p", "muted", `Показано ${list.length} из ${S.p.matches.length}. Флаги: красный — плохо, жёлтый — внимание, зелёный — хорошо, синий — справка.`));
+  root.append(add(h("div", "matches-toolbar"), fl,
+    h("p", "muted matches-count num", `Показано ${list.length} из ${S.p.matches.length}`)));
   if (!list.length) return add(root, state("Под фильтр ничего не подошло. Сбросьте фильтр: «Все герои»."));
+  root.append(h("p", "muted matches-legend", "Флаги: красный — плохо, жёлтый — внимание, зелёный — хорошо, синий — справка."));
   const tb = h("table");
-  const heads = [["Дата"], ["Герой"], ["Итог"], ["KDA", "r"], ["Время", "r hide-s"], ["Крипы / дены", "r"], ["GPM", "r hide-s"], ["Рейтинг"], ["Флаги"]];
+  const heads = [["Дата"], ["Герой"], ["Итог"], ["KDA", "r"], ["Время", "r hide-s"], ["Крипы / дены", "r"],
+    ["GPM", "r hide-s"], ["Рейтинг"], ["Флаги"], ["Действие", "match-action"]];
   tb.append(add(h("thead"), add(h("tr"), ...heads.map(([t, c]) => h("th", c, t)))));
   const b = h("tbody");
   list.forEach((m) => {
     const tr = h("tr", "click");
-    tr.addEventListener("click", () => { location.hash = "#/match/" + m.id; });
-    add(tr, add(h("td"), link("#/match/" + m.id, dt(m.t)), h("div", "muted replay-label", replayLabel(m))), add(h("td"), heroCell(m.hero)),
+    const href = "#/match/" + m.id;
+    tr.addEventListener("click", (event) => {
+      if (event.target.closest("a") || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      location.hash = href;
+    });
+    const review = link(href, "Разбор", "match-review-link");
+    review.setAttribute("aria-label", ["Разбор матча", heroName(m.hero),
+      Number.isFinite(m.t) ? dt(m.t, true) : null, outcomeText(m.win)].filter(Boolean).join(", "));
+    add(tr, add(h("td"), link(href, dt(m.t)), h("div", "muted replay-label", replayLabel(m))), add(h("td"), heroCell(m.hero)),
       h("td", m.win == null ? "muted" : m.win ? "win" : "loss", outcomeText(m.win)),
       h("td", "r", [m.k, m.d, m.a].map((n) => fmt(n)).join("/")), h("td", "r hide-s", dur(m.dur)),
       h("td", "r", [m.lh, m.dn].map((n) => fmt(n)).join(" / ")), h("td", "r hide-s", m.gpm),
       add(h("td"), m.ranked ? h("span", "badge rk", "рейтинг") : h("span", "muted", "—")),
-      add(h("td"), flagCount(m)));
+      add(h("td"), flagCount(m)), add(h("td", "match-action"), review));
     b.append(tr);
   });
   tb.append(b);
@@ -1145,22 +1155,25 @@ function viewDraft(q) {
 }
 
 /* ---------- Кабинет ---------- */
-function matchImportPanel() {
-  const panel = add(h("section", "panel match-import"), h("h2", null, "Импорт матчей"));
-  if (Number.isFinite(S.p.updated)) panel.append(h("p", "muted", "Данные на странице от " + dt(S.p.updated, true) + "."));
+function matchImportPanel(compact = false) {
+  const panel = h("section", compact ? "panel match-import match-import-compact" : "panel match-import");
+  const title = h("h2", null, "Импорт матчей");
+  const updated = Number.isFinite(S.p.updated) ? h("p", "muted", "Данные на странице от " + dt(S.p.updated, true) + ".") : null;
   const latest = S.p.matches[0];
-  if (Number.isFinite(latest?.t)) {
-    panel.append(add(h("p"), "Последний матч начался ",
-      link("#/match/" + latest.id, dt(latest.t, true)), "."));
-  }
+  const lastMatch = Number.isFinite(latest?.t) ? add(h("p"), "Последний матч начался ",
+    link("#/match/" + latest.id, dt(latest.t, true)), ".") : null;
   const state = h("p", "muted", "Проверяем состояние импорта…");
   state.setAttribute("role", "status");
   const sync = h("button", "btn", "Обновить матчи");
   const refresh = h("button", "ghost", "Перезагрузить страницу");
   refresh.addEventListener("click", () => location.reload());
-  const message = h("p", "muted");
+  const message = h("p", compact ? "muted match-import-message" : "muted");
   message.setAttribute("role", "status");
-  add(panel, state, add(h("div", "links"), sync, refresh), message);
+  const actions = add(h("div", compact ? "links match-import-actions" : "links"), sync, refresh);
+  if (compact) {
+    const meta = updated || lastMatch ? add(h("div", "match-import-meta"), updated, lastMatch) : null;
+    add(panel, add(h("div", "match-import-info"), title, state, meta), actions, message);
+  } else add(panel, title, updated, lastMatch, state, actions, message);
   sync.addEventListener("click", async () => {
     sync.disabled = true;
     try {
