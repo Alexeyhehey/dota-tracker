@@ -39,7 +39,9 @@ class BuildClientTest(unittest.TestCase):
                 self.assertTrue(i.filename.startswith("tracker/") and i.filename.count("/") == 1)
                 with open(os.path.join(ROOT, i.filename), "rb") as f:
                     self.assertEqual(z.read(i), f.read())
-        for bad in client_files.SERVER_ONLY + ("__pycache__", ".cache", "test_"):
+        for bad in client_files.SERVER_ONLY:
+            self.assertNotIn("tracker/" + bad, names)
+        for bad in ("__pycache__", ".cache", "test_"):
             self.assertFalse([n for n in names if bad in n], bad)
 
     def test_files_exist(self):

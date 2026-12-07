@@ -1,12 +1,11 @@
 """Какие файлы tracker/ входят в клиент (собирает tools/build_client.py)."""
 
 FILES = (
-    "account.py", "client_files.py", "coach.py", "dpapi.py", "draft.py", "ed25519.py", "gsi_setup.py", "icons.py", "launcher.py",
-    "outbox.py", "overlay.py", "paths.py", "release.py", "release_keys.py", "rules.py", "screen_draft.py", "settings.py", "updater.py", "version.py",
-    "winprob.py",
-    "collect.py", "od.py",  # временно, до разделения draft: draft.py импортирует od и collect
+    "account.py", "client_files.py", "coach.py", "dpapi.py", "draft_core.py", "ed25519.py", "gsi_setup.py",
+    "icons.py", "launcher.py", "outbox.py", "overlay.py", "paths.py", "release.py", "release_keys.py", "rules.py",
+    "screen_draft.py", "settings.py", "updater.py", "version.py", "winprob.py",
 )
 # Можно не найти при сборке (файл пишется отдельным шагом).
-OPTIONAL = ("updater.py",)
-# Серверные модули, которых в клиенте быть не должно (кроме «временных» выше).
-SERVER_ONLY = ("ai.py", "watch.py", "publish.py")
+OPTIONAL = ()
+# Серверные модули: сборщик данных, разбор, публикация. В клиенте их быть не должно, и клиент их не импортирует.
+SERVER_ONLY = ("ai.py", "collect.py", "draft.py", "local_ai.py", "od.py", "publish.py", "watch.py")
