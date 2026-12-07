@@ -36,14 +36,60 @@ PAGE = ('<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="
         '<link rel="stylesheet" href="/style.css?v=12"></head><body><header class="top"><a class="brand" href="/">DotaImprove</a>'
         + WHO + '</header><main><h1>DotaImprove</h1>%s</main></body></html>')
 SETUP_URL = "https://github.com/Alexeyhehey/dota-tracker/releases/download/stable/DotaImprove-Setup.cmd"
-LANDING = PAGE % ("", '<p>История матчей, бесплатный разбор каждой игры и подсказки в оверлее Dota 2.</p>'
-                      '<div class="links landing-actions"><a class="btn" href="/auth/steam">Войти через Steam</a>'
-                      f'<a href="{SETUP_URL}">Скачать установщик для Windows</a></div>'
-                      '<section class="panel"><h2>Первый запуск</h2><ol>'
-                      '<li>Включите общедоступную историю матчей в настройках Dota 2.</li>'
-                      '<li>Войдите через Steam и дождитесь импорта. Первый разбор появится в карточке матча.</li>'
-                      '<li>Для оверлея установите клиент, привяжите Steam и нажмите «Настроить Dota». Перезапустите игру.</li>'
-                      '</ol></section>')
+LANDING = f"""<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="История матчей и разбор игры в Dota 2 с рекомендациями для следующего матча.">
+  <title>DotaImprove — разбор матчей Dota 2</title>
+  <link rel="stylesheet" href="/style.css?v=12">
+  <link rel="stylesheet" href="/landing.css?v=1">
+</head>
+<body class="landing-page">
+<header class="top"><a class="brand" href="/">DotaImprove</a></header>
+<main class="landing">
+  <section class="landing-hero" aria-labelledby="landing-title">
+    <div>
+      <h1 id="landing-title">Что улучшить в следующем матче Dota 2?</h1>
+      <p class="landing-lead">Импортируйте матчи из OpenDota и разберите свою игру: где потеряли темп
+        и над чем поработать в следующей катке.</p>
+      <div class="landing-actions">
+        <a class="btn" href="/auth/steam">Войти через Steam</a>
+        <a href="{SETUP_URL}">Скачать установщик для Windows</a>
+      </div>
+    </div>
+    <article class="landing-example" aria-labelledby="example-title">
+      <h2 id="example-title">Разбор матча · условный пример</h2>
+      <div class="landing-match">
+        <img src="https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/spectre.png"
+          width="88" height="50" alt="">
+        <div><strong>Spectre</strong><br><span class="loss">Поражение</span> · <span class="num">38:24</span></div>
+      </div>
+      <div class="landing-metric">
+        <div><h3>Добивания к 10-й минуте</h3><span>Цель · 50 крипов</span></div>
+        <strong class="num">38</strong>
+      </div>
+      <div class="landing-advice">
+        <h3>Фокус на следующую игру</h3>
+        <p>Потренируйте добивания на линии и сравните результат на 10-й минуте следующего матча.</p>
+      </div>
+    </article>
+  </section>
+  <section class="landing-setup" aria-labelledby="setup-title">
+    <h2 id="setup-title">Первый запуск</h2>
+    <div>
+      <section><h3>Разбор в браузере</h3><p>Включите общедоступную историю матчей в настройках Dota 2.
+        Войдите через Steam и дождитесь импорта. Разбор появится в карточке матча.</p></section>
+      <section><h3>Оверлей по желанию</h3><p>Для подсказок в игре установите клиент Windows, привяжите Steam,
+        нажмите «Настроить Dota» и перезапустите игру.</p></section>
+    </div>
+  </section>
+</main>
+<footer class="landing-foot"><p>Данные матчей — OpenDota</p>
+  <p><a href="https://github.com/Alexeyhehey/dota-tracker">Код проекта</a></p></footer>
+</body>
+</html>"""
 LINK = PAGE % ("", '<p>Привязать приложение «%s» к вашему аккаунту?</p><p class="muted">Подтверждайте, только если '
                    'сами только что запустили приложение и видите в нём этот же код: %s.</p>'
                    '<form method="post" action="/api/device/approve"><input type="hidden" name="code" value="%s">'
