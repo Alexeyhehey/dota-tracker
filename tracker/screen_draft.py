@@ -74,7 +74,9 @@ REF_CROP = (0.1, 0.1, 0.8, 0.65)  # (x, y, ширина, высота) доля�
 FEATURES_VERSION += ":%dx%d:%s" % (SAMPLE_W, SAMPLE_H, ",".join(map(str, REF_CROP)))
 EMPTY_DEVIATION = 20.0
 LOW_CONTRAST_DEVIATION = 26.0  # в зоне пересечения пустых слотов и тёмных портретов требуем более уверенное совпадение
-LOW_CONTRAST_DISTANCE = 800.0
+# Тёмный портрет отличает от пустого слота отрыв, а не расстояние. Живые снимки 08.12 (2560×1440): Shadow Fiend —
+# расстояние 598 и 816 при отрыве 1227 и 828; ложные кандидаты в этой зоне — отрыв не больше 243 при 755–1519.
+LOW_CONTRAST_DISTANCE = 1000.0
 LOW_CONTRAST_MARGIN = 600.0
 EMPTY_BRIGHTNESS = 18.0  # средняя яркость ниже этого — тёмный пустой слот (демо, тренировка), не портрет
 
@@ -1012,6 +1014,9 @@ class ScreenDraft:
                     self.debug_first = True
             observed = result["slots"]
             counts = Counter(key for slots in observed.values() for key in slots.values())
+            if self.debug and image is not None and 7 <= sum(counts.values()) < 10:
+                # Почти полный драфт с непрочитанным слотом: по этому кадру видно, что мешает (оверлей, тёмный портрет).
+                self._debug(image, "%s_partial" % (self.match_id or "unknown"))
             full = all(len(slots) == 5 for slots in observed.values()) and len(counts) == 10
             complete = tuple(tuple(sorted(slots.items())) for slots in observed.values()) if full else None
             self.complete_count = (self.complete_count + 1 if complete == self.last_complete else 1) if full else 0

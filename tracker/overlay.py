@@ -1819,7 +1819,7 @@ def main():
             VERSION = None
         overlay_trace.emit("start", version=VERSION, installed=bool(client), pid=os.getpid(), screen=screen,
                            settings={k: cfg.get(k) for k in ("x", "y", "font", "alpha", "capture", "winprob",
-                                                             "live_events", "gsi_port") if k in cfg})
+                                                             "live_events", "gsi_port", "capture_debug") if k in cfg})
     screen_draft = None
     if not args.demo and os.name == "nt" and capture:
         from screen_draft import ScreenDraft

@@ -18,6 +18,8 @@ SPEC = {
     "winprob": (True, lambda v: type(v) is bool),
     "gsi_port": (3010, lambda v: type(v) is int and 1024 <= v <= 65535),
     "channel": ("stable", lambda v: v in ("stable", "beta")),
+    # диагностика: сохранять полосу пиков в cache	opbar_*.bmp (не больше 5 файлов), включается только правкой файла
+    "capture_debug": (False, lambda v: type(v) is bool),
 }
 DEFAULTS = {k: default for k, (default, _) in SPEC.items()}
 

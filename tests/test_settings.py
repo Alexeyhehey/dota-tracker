@@ -34,6 +34,8 @@ class SettingsTest(unittest.TestCase):
             with open(self.path, "w", encoding="utf-8") as f:
                 f.write(text)
             self.assertEqual(settings.load(self.path), settings.DEFAULTS)
+        self.assertIs(settings.DEFAULTS["capture_debug"], False)  # полосу пиков на диск — только по явной правке файла
+        self.assertIs(settings.clean({"capture_debug": True})["capture_debug"], True)
         self.assertIs(settings.DEFAULTS["capture"], False)  # распознавание драфта выключено, пока не включат
 
     def test_save_and_load_round_trip(self):
