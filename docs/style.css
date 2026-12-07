@@ -174,6 +174,10 @@ tr.click:hover td { background: var(--panel-2); }
 .votes a:hover { background: var(--panel-2); text-decoration: none; }
 .links { display: flex; gap: 16px; flex-wrap: wrap; }
 .words { overflow-wrap: anywhere; }
+.review-observations { margin: 0; padding-left: 1.25em; }
+.review-observations li + li { margin-top: 4px; }
+.match-ai > summary { cursor: pointer; font-weight: 600; }
+.match-ai-content { margin-top: 12px; }
 
 @media (max-width: 600px) {
   body { font-size: 14px; }

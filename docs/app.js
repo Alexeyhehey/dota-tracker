@@ -752,6 +752,66 @@ function matchAi(as, m, id) {
   show();
 }
 
+const FARM_CHECKPOINT = /^R-CS(10|20|30)$/;
+
+function nextMatchGoal(m, concerns) {
+  for (const { id, ev } of concerns) {
+    if (id === "R-DEATHS" && Number.isFinite(m.d) && m.d > 0) {
+      const personal = S.p.heroes?.[m.hero]?.goals?.find((g) => g.key === "d")?.target;
+      const target = Number.isInteger(personal) && personal >= 0 && personal < m.d ? personal : m.d - 1;
+      return `Перед входом в драку проверь, какие станы враг уже потратил. Закончи следующую игру с числом смертей не больше ${target}.`;
+    }
+    const minute = FARM_CHECKPOINT.exec(id)?.[1];
+    if (minute && Number.isFinite(ev?.pro_p50)) {
+      return `Добей хотя бы ${Math.ceil(ev.pro_p50)} крипов к ${minute}-й минуте.`;
+    }
+    if ((id === "R-CORE" || id === "R-BOOTS") && ev?.item && Number.isFinite(ev.pro_median)) {
+      return `Попробуй собрать ${itemName(ev.item)} не позднее ${fmt(ev.pro_median)} мин.`;
+    }
+    if (id === "R-GPM" && Number.isFinite(ev?.baseline)) {
+      return `В следующей игре на этом герое попробуй вернуться к своей норме — ${Math.ceil(ev.baseline)} GPM.`;
+    }
+  }
+  if (Number.isFinite(m.d)) {
+    return `После следующей игры на этом герое сравни число смертей с этой игрой (${fmt(m.d)}).`;
+  }
+  return "Отметь в следующей игре число добитых крипов к 10-й минуте.";
+}
+
+function matchReview(section, m) {
+  const farm = m.parsed === true && (m.lh5 || []).some(Number.isFinite);
+  const purchases = m.parsed === true && Object.values(m.buys || {}).some(Number.isFinite);
+  const flags = (m.flags || []).filter(({ id, text, sev, ev }) => {
+    if (!text || !["bad", "warn", "good"].includes(sev)) return false;
+    if (id === "R-DEATHS") return Number.isFinite(m.d);
+    if (id === "R-GPM") return Number.isFinite(m.gpm);
+    const minute = FARM_CHECKPOINT.exec(id)?.[1];
+    if (minute) return farm && Number.isFinite(m.lh5[minute / 5 - 1]);
+    return purchases && (id === "R-CORE" || id === "R-BOOTS") && Number.isFinite(m.buys[ev?.item]);
+  });
+  const concerns = [...flags.filter((f) => f.sev === "bad"), ...flags.filter((f) => f.sev === "warn")];
+  const findings = [...concerns, ...flags.filter((f) => f.sev === "good")];
+  const observed = findings.map((f) => f.id === "R-DEATHS" && Number.isFinite(m.d)
+    ? `Смертей за матч — ${fmt(m.d)}.` : f.text);
+  if (["k", "d", "a"].some((key) => Number.isFinite(m[key])) && !findings.some((f) => f.id === "R-DEATHS")) {
+    const kda = [m.k, m.d, m.a].map((value) => fmt(value)).join("/");
+    observed.push(`Убийства / смерти / помощь — ${kda}.`);
+  }
+  if (Number.isFinite(m.gpm) && !findings.some((f) => f.id === "R-GPM")) {
+    observed.push(`Золото в минуту — ${fmt(m.gpm)} GPM.`);
+  }
+  if (Number.isFinite(m.lh)) observed.push(`Добито крипов за матч — ${fmt(m.lh)}.`);
+  if (observed.length) {
+    section.append(add(h("ul", "review-observations"), ...observed.slice(0, 3).map((item) => h("li", null, item))));
+    if (!farm || !purchases) {
+      const missing = !farm && !purchases ? "Крипы по минутам и тайминги покупок пока недоступны."
+        : farm ? "Тайминги покупок пока недоступны." : "Крипы по минутам пока недоступны.";
+      section.append(h("p", "note", missing));
+    }
+  } else section.append(h("p", "muted", "Статистика матча пока недоступна."));
+  section.append(h("h3", null, "Цель на следующую игру"), h("p", null, nextMatchGoal(m, concerns)));
+}
+
 function viewMatch(id) {
   const m = S.p.matches.find((x) => String(x.id) === id);
   if (!m) return add(h("div"), state("Матч не найден. Вернитесь к списку матчей."), add(h("p", "state"), link("#/matches", "К списку матчей")));
@@ -768,6 +828,7 @@ function viewMatch(id) {
   hd.append(f);
   root.append(hd);
   const sec = (t) => { const s = h("section", "panel"); s.style.marginTop = "16px"; s.append(h("h2", null, t)); root.append(s); return s; };
+  matchReview(sec("Разбор матча"), m);
   if (m.lite) {
     root.append(add(h("section", "panel"), h("p", "muted", "Для этого матча сохранены только базовые данные.")));
   } else {
@@ -815,9 +876,13 @@ function viewMatch(id) {
       es.append(r);
     });
   }
-  // разбор ИИ
+  // Необязательное сравнение вариантов ИИ.
   const ai = S.ai, rec = ai && ai.matches && ai.matches[id];
-  const as = sec("Разбор ИИ");
+  const extra = add(h("details", "panel match-ai"), h("summary", null, "Дополнительный разбор ИИ (A/B)"));
+  extra.style.marginTop = "16px";
+  const as = h("div", "match-ai-content");
+  extra.append(as);
+  root.append(extra);
   const quiet = rec && (rec._skip || ["A", "B"].every((k) => rec[k] && rec[k].ok && rec[k].out && rec[k].out.abstain));
   const hasArm = rec && ["A", "B"].some((k) => rec[k] && rec[k].ok);
   if (quiet) as.append(h("p", "words", quietText(m)));

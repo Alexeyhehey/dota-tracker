@@ -92,6 +92,38 @@ const button = (root, text) => find(root, (n) => n.tag === "button" && n.textCon
 const click = (root, text) => button(root, text).events.click();
 const password = (root) => find(root, (n) => n.type === "password");
 
+test("Разбор без ключа выводит три наблюдения и одну измеримую цель до остальных разделов", () => {
+  const { S, viewMatch, requests } = setup();
+  S.p.heroes[67] = { goals: [{ key: "d", target: 4 }] };
+  Object.assign(S.p.matches[0], { k: 2, d: 9, a: 5, gpm: 380, lh: 175, lh5: [10, 21, 45, 101],
+    flags: [{ id: "R-CS10", sev: "warn", text: "Крипы к 10-й — 21.", ev: { pro_p50: 51 } },
+      { id: "R-DEATHS", sev: "bad", text: "Девять смертей." },
+      { id: "R-GPM", sev: "warn", text: "GPM — 380.", ev: { baseline: 500 } },
+      { id: "R-CS20", sev: "good", text: "Четвёртое наблюдение." }] });
+  const root = viewMatch("1");
+  const review = root.childNodes[1];
+  assert.equal(review.childNodes[0].textContent, "Разбор матча");
+  assert.equal(review.childNodes[1].childNodes.length, 3);
+  assert.match(review.textContent, /Смертей за матч — 9/);
+  assert.match(review.textContent, /числом смертей не больше 4/);
+  assert.doesNotMatch(review.textContent, /Четвёртое наблюдение/);
+  assert.equal(requests.length, 0);
+  assert.ok(find(root, (n) => n.tag === "details" && !n.open && /разбор ИИ/.test(n.textContent)));
+});
+
+test("Разбор без реплея использует доступные итоги и пропускает неподтверждённые тайминги", () => {
+  const { S, viewMatch } = setup();
+  Object.assign(S.p.matches[0], { lite: true, parsed: false, k: 0, d: 2, a: 0, gpm: 345, lh: 48,
+    flags: [{ id: "R-CS10", sev: "warn", text: "Крипы к 10-й — 3.", ev: { pro_p50: 51 } }] });
+  const review = viewMatch("1").childNodes[1];
+  assert.match(review.textContent, /0\/2\/0/);
+  assert.match(review.textContent, /345 GPM/);
+  assert.match(review.textContent, /матч — 48/);
+  assert.match(review.textContent, /тайминги покупок пока недоступны/);
+  assert.match(review.textContent, /с этой игрой \(2\)/);
+  assert.doesNotMatch(review.textContent, /Крипы к 10-й|51/);
+});
+
 test("В06 — ключ остаётся в памяти и забывается даже до перерисовки", async () => {
   const { viewMatch, stored, requests, footer, foot } = setup([new Error("сбой"), new Error("сбой")]);
   let root = viewMatch("1");
