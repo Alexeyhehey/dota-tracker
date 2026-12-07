@@ -467,6 +467,11 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None):
                         "wins": sum(m.get("win") is True for m in matches),
                         "mmr": mmr_block(p, matches, prof)},
            "heroes": heroes, "matches": matches[::-1], "state": state}
+    info = (prof or {}).get("profile") or {}
+    shown = {k: info[src] for k, src in (("name", "personaname"), ("avatar", "avatarmedium"))
+             if isinstance(info.get(src), str)}
+    if shown:
+        out["profile"] = shown
     save(path, out)
     print("игрок %d: матчей %d, загружено деталей %d, разобрано %d" % (
         aid, len(matches), fetched, sum(1 for m in matches if m.get("parsed"))))

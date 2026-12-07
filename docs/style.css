@@ -252,3 +252,11 @@ tr.click:hover td { background: var(--panel-2); }
 .keyform button:disabled { opacity: .5; cursor: wait; }
 .keyform button.ghost { color: var(--muted, inherit); }
 .keyform label { display: flex; gap: 6px; align-items: center; }
+
+/* страницы сервера: вход и выход */
+.btn { display: inline-block; padding: 8px 16px; border-radius: var(--r); border: 1px solid var(--accent);
+  color: var(--accent); font-weight: 600; }
+header.top .who { color: var(--muted); font-size: 14px; }
+header.top form.who { margin: 0; }
+header.top form.who button { font: inherit; font-size: 14px; padding: 4px 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--accent); cursor: pointer; }

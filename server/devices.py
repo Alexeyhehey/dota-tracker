@@ -71,3 +71,9 @@ def user_of(db, token):
 
 def revoke(db, token):
     return db.execute("UPDATE devices SET revoked=1 WHERE token_hash=? AND revoked=0", (_hash(token),)).rowcount == 1
+
+
+def revoke_own(db, device_id, user_id):
+    """Отзыв устройства из кабинета: только своё и ещё не отозванное."""
+    return db.execute("UPDATE devices SET revoked=1 WHERE rowid=? AND user_id=? AND revoked=0",
+                      (device_id, user_id)).rowcount == 1
