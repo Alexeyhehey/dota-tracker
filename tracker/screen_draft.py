@@ -1022,10 +1022,11 @@ class ScreenDraft:
                 self.version += 1
             if self.complete_count >= CONFIRM or self.captures >= self.limit:
                 self.done = True
-                overlay_trace.changed("capture", ("done", self.match_id, self.captures), decision="завершена",
-                                      match=self.match_id, why="составы подтверждены %d снимками подряд" % CONFIRM
-                                      if self.complete_count >= CONFIRM else
-                                      "исчерпан лимит снимков (%d)" % self.limit)
+                # emit, а не changed: иначе следом в журнале повторилось бы «разрешена», будто съёмка продолжается.
+                overlay_trace.emit("capture", decision="завершена", match=self.match_id,
+                                   why="составы подтверждены %d снимками подряд" % CONFIRM
+                                   if self.complete_count >= CONFIRM else
+                                   "исчерпан лимит снимков (%d)" % self.limit)
             return self._allowed()
 
     def _merge(self, slots, counts):

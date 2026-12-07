@@ -110,11 +110,16 @@ class CaptureTraceTest(TraceCase):
         refs = overlay._bench_portraits(sd, n=20)
         strip = overlay._bench_strip(sd, refs, ["hero%02d" % k for k in range(10)])
         screen = self.screen(lambda region=None: strip, refs)
-        for _ in range(sd.CONFIRM):
+        allowed = ("разрешена", "фаза STRATEGY", "77")
+        self.assertTrue(self.trace.changed("capture", allowed, decision="разрешена", why="фаза STRATEGY", match="77"))
+        for _ in range(sd.CONFIRM + 2):
             screen.step()
         done = [e for e in self.events("capture") if e.get("decision") == "завершена"]
         self.assertEqual(len(done), 1)
         self.assertIn("подтверждены", done[0]["why"])
+        # Оверлей повторяет своё решение на каждом пакете игры: после «завершена» оно не должно записаться снова.
+        self.assertFalse(self.trace.changed("capture", allowed, decision="разрешена", why="фаза STRATEGY", match="77"))
+        self.assertEqual(self.events("capture")[-1]["decision"], "завершена")
 
 
 class ModelTraceTest(TraceCase):
