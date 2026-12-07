@@ -236,7 +236,7 @@ class StructuredFrameTest(unittest.TestCase):
         self.assertEqual(f["lines"][0], ("Spectre · 10:00", overlay.MUTED))
 
 
-def draft_state(gs, enemy_picks, team="radiant", hero="spectre", match="9", own_picks=None):
+def draft_state(gs, enemy_picks, team="radiant", hero="spectre", match="9"):
     st = state(0, game_state=gs, match=match)
     st["hero"]["name"] = "npc_dota_hero_" + hero if hero else ""
     st["player"]["team_name"] = team
@@ -459,9 +459,14 @@ class ScreenDraftPanelTest(unittest.TestCase):
         self.assertEqual(len(self.screen.started), 1)
         full = draft_state(overlay.STRATEGY_TIME, ["sven", "lion", "riki", "axe", "juggernaut"])
         m.handle(full)
-        m.handle(full)
+        self.assertEqual((len(self.screen.started), self.screen.finished), (2, 0))
+        final = dict(full, draft={**full["draft"], "team2": {
+            "pick%d_class" % i: key for i, key in enumerate(("spectre", "ursa", "tidehunter", "bane", "enigma"))
+        }})
+        m.handle(final)
+        m.handle(final)
         self.assertEqual(len(m.frame()["draft"]["enemies"]), 5)
-        self.assertEqual((len(self.screen.started), self.screen.finished), (1, 1))
+        self.assertEqual((len(self.screen.started), self.screen.finished), (2, 1))
 
     def test_screen_does_not_duplicate_hero_known_from_gsi(self):
         self.screen.data["slots"]["dire"] = {0: "lion"}  # снимок увидел того же героя в другом слоте

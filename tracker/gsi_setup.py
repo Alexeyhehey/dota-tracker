@@ -118,7 +118,7 @@ def cfg_text(port, token):
     return (MARKER + '\n"dota-tracker"\n{\n'
             '  "uri"        "http://127.0.0.1:%d/"\n  "timeout"    "5.0"\n  "buffer"     "0.1"\n'
             '  "throttle"   "0.25"\n  "heartbeat"  "30.0"\n  "auth" { "token" "%s" }\n'
-            '  "data" { "provider" "1" "map" "1" "player" "1" "hero" "1" "items" "1" "draft" "1" }\n}\n'
+            '  "data" { "provider" "1" "map" "1" "player" "1" "hero" "1" "items" "1" "draft" "1" "buildings" "1" "events" "1" }\n}\n'
             % (port, token))
 
 

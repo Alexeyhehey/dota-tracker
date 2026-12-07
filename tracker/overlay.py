@@ -125,7 +125,7 @@ def relevant_key(state):
             p.get("last_hits"), p.get("deaths"), p.get("gold"), p.get("team_name"),
             p.get("gold_from_hero_kills"), p.get("gold_from_creep_kills"),
             frozenset(item_names(state.get("items") or {})),  # только названия: заряды и кулдауны кадру не нужны
-            state.get("draft"))
+            state.get("draft"), state.get("buildings"), state.get("events"))
 
 
 def mmss(minutes):
@@ -206,6 +206,27 @@ def screen_enemy_picks(enemy, screen_draft):
         return {}
 
 
+def draft_teams(state, heroes, confirmed=None):
+    """Combine confirmed visible slots with GSI, whose picks take precedence."""
+    draft = state.get("draft")
+    draft = draft if isinstance(draft, dict) else {}
+    confirmed = confirmed or {}
+    teams = {side: _team_picks(draft.get(key), heroes)
+             for side, key in (("radiant", "team2"), ("dire", "team3"))}
+    used = {hero for slots in teams.values() for hero in slots.values()}
+    for side, slots in teams.items():
+        for n, hero in confirmed.get(side, {}).items():
+            if n not in slots and hero not in used:
+                slots[n] = hero
+                used.add(hero)
+    return teams
+
+
+def full_draft(teams):
+    picks = [hero for slots in teams.values() for hero in slots.values()]
+    return len(picks) == 10 and len(set(picks)) == 10
+
+
 class OverlayModel:
     """Чистая логика оверлея: принимает состояние GSI, отдаёт кадр — список строк (текст, цвет). Без окна, тестируется."""
 
@@ -214,8 +235,7 @@ class OverlayModel:
                  winprob_model=None):
         self.clock = clock
         self.winprob = winprob_model  # коэффициенты шанса победы; None — строки шанса нет
-        self.fights = winprob.Fights()
-        self._chance_was = None       # шанс по прошлому пакету — точка отсчёта для драки
+        self._reset_forecast()
         self.publisher = publisher    # publish_after_game в настоящем запуске; в тестах и демо — None
         self._published = set()       # матчи, для которых публикация уже запущена
         self.heroes = Heroes(load_const() if const is None else const)
@@ -283,8 +303,7 @@ class OverlayModel:
                 self._game_state = game_state
             if (self.screen_draft is not None and not self._capture_closed
                     and game_state in DRAFT_STATES and state.get("draft")):
-                hero = (state.get("hero") or {}).get("name", "").removeprefix("npc_dota_hero_")
-                if len(enemy_picks(state, self.heroes, hero)[1]) == 5:
+                if full_draft(draft_teams(state, self.heroes)):
                     self._capture_closed = True
                     self.screen_draft.finish()
             self._update_screen_draft(state, self.match_id)
@@ -320,53 +339,91 @@ class OverlayModel:
         self.sample_has_draft = False
         self._capture_closed = False
         self._horn_deadline = None
-        self.fights = winprob.Fights()
-        self._chance_was = None
+        self._reset_forecast()
         if self.screen_draft is not None:
             self.screen_draft.reset(match_id)
 
-    def _chance(self, state):
-        """Шанс победы по пакету: (вероятность, секунда игры, свой счёт, чужой счёт) или None, если считать не из чего."""
-        m, p = state.get("map") or {}, state.get("player") or {}
-        side = str(p.get("team_name") or "").casefold()
-        if self.winprob is None or side not in ("radiant", "dire") or is_demo_map(m):
+    def _reset_forecast(self):
+        self.objectives = winprob.Objectives()
+        self._clear_live_forecast()
+
+    def _clear_live_forecast(self):
+        self.fights = winprob.Fights()
+        self._chance_was = None
+        self._live = None
+        self._live_event = None
+        self._last_live_clock = None
+
+    def _draft_chance(self, state, hero_raw):
+        if self.winprob is None:
             return None
-        game_state = m.get("game_state")
-        opponent = "dire" if side == "radiant" else "radiant"
-        if game_state == IN_GAME:
-            clock = m.get("clock_time")
-            own, enemy = m.get(side + "_score"), m.get(opponent + "_score")
-            if (type(clock) not in (int, float) or not math.isfinite(clock) or clock < 0
-                    or type(own) is not int or own < 0 or type(enemy) is not int or enemy < 0):
-                return None
-            return winprob.chance(self.winprob, side == "radiant", [], [], clock / 60, own - enemy), clock, own, enemy
-        draft = state.get("draft")
-        if game_state not in DRAFT_STATES or not isinstance(draft, dict):
+        readings = self.screen_draft.picks() if self.screen_draft is not None else {}
+        teams = draft_teams(state, self.heroes, readings.get("confirmed_slots"))
+        if not full_draft(teams):
             return None
-        teams = []
+        side = str((state.get("player") or {}).get("team_name") or "").casefold()
+        if side not in teams:
+            side = next((team for team, slots in teams.items() if hero_raw in slots.values()), None)
+        if side is None:
+            return None
         known = self.winprob["draft"]["heroes"]
-        for name in (side, opponent):
-            slots = _team_picks(draft.get("team2" if name == "radiant" else "team3"), self.heroes)
-            teams.append([self.heroes.id_for_key(key) for key in slots.values()])
-        mine, enemies = teams
-        if len(mine) != 5 or len(enemies) != 5 or len(set(mine + enemies)) != 10:
-            return None
+        mine = [self.heroes.id_for_key(hero) for hero in teams[side].values()]
+        enemies = [self.heroes.id_for_key(hero) for hero in teams[winprob.opponent(side)].values()]
         if any(str(hero) not in known for hero in mine + enemies):
             return None
-        return winprob.chance(self.winprob, side == "radiant", mine, enemies), None, None, None
+        value = winprob.chance(self.winprob, side == "radiant", mine, enemies)
+        return {"pct": round(value * 100), "basis": "по драфту 5×5", "fight": None}
 
     def _track_chance(self, state):
-        """Засчитываем драку только по непрерывной серии валидных показаний счёта."""
-        if (state.get("map") or {}).get("game_state") != IN_GAME:
+        m = state.get("map") or {}
+        if self.winprob is None or m.get("game_state") != IN_GAME or is_demo_map(m):
             return
-        cur = self._chance(state)
-        if cur is None:
-            if self._chance_was is not None:
-                self.fights = winprob.Fights()
-                self._chance_was = None
+        side = str((state.get("player") or {}).get("team_name") or "").casefold()
+        clock = m.get("clock_time")
+        if side not in ("radiant", "dire") or type(clock) not in (int, float) or not math.isfinite(clock) or clock < 0:
+            if self._live is not None:
+                self._clear_live_forecast()
             return
-        self.fights.feed(cur[1], cur[2], cur[3], cur[0] if self._chance_was is None else self._chance_was, cur[0])
-        self._chance_was = cur[0]
+        if self._last_live_clock is not None and clock < self._last_live_clock:
+            self._reset_forecast()
+        labels = self.objectives.feed(state, clock, side)
+        own, enemy = m.get(side + "_score"), m.get(winprob.opponent(side) + "_score")
+        if type(own) is not int or own < 0 or type(enemy) is not int or enemy < 0:
+            if self._live is not None:
+                self._clear_live_forecast()
+            return
+
+        self._last_live_clock = clock
+        modifier = self.objectives.logit(clock, side)
+        value = winprob.chance(self.winprob, side == "radiant", [], [], clock / 60, own - enemy, modifier)
+        last_fight, last_score = self.fights.last, self.fights.score
+        before = value if self._chance_was is None else self._chance_was
+        self.fights.feed(clock, own, enemy, before, value)
+        self._chance_was = value
+        corrected = last_score is not None and (own < last_score[0] or enemy < last_score[1])
+        new_fight = self.fights.last is not None and self.fights.last is not last_fight
+        minute = int(clock // 60)
+        if corrected:
+            self._live_event = None
+        if self._live is None or self._live["minute"] != minute or labels or new_fight or corrected:
+            pct = round(value * 100)
+            base = "счёт %d:%d" % (own, enemy)
+            if modifier:
+                base += " · карта"
+            if labels:
+                name = labels[0] if len(labels) == 1 else "события на карте"
+                delta = 0 if self._live is None else pct - self._live["pct"]
+                self._live_event = (clock, name, delta)
+            self._live = {"pct": pct, "basis": base, "minute": minute}
+
+    def _live_chance(self, clock):
+        if self._live is None:
+            return {"pct": None, "basis": "Ожидаем счёт обеих команд", "fight": None}
+        fight = self.fights.recent(clock)
+        event = self._live_event
+        recent_event = event[1:] if event and 0 <= clock - event[0] < winprob.EVENT_SHOW_SEC else None
+        return {"pct": self._live["pct"], "basis": self._live["basis"], "event": recent_event,
+                "fight": fight and {"delta": round(fight["delta"] * 100), "won": fight["won"], "lost": fight["lost"]}}
 
     def _track_core(self, state):
         """Минута сборки ключевого предмета (раньше считалось в frame(), теперь — один раз на пакет)."""
@@ -608,13 +665,11 @@ class OverlayModel:
                           "enemies": [{"name": self.heroes.name_for_key(k) or k.replace("_", " ").title(),
                                        "icon": "heroes/" + k if k in self.heroes.by_key else None}
                                       for k in enemies]}
-        cur = self._chance(st)
-        if cur:
-            in_game = game_state == IN_GAME
-            fight = self.fights.recent(cur[1]) if in_game else None
-            f["chance"] = {"pct": round(cur[0] * 100), "basis": "счёт %d:%d" % cur[2:] if in_game else "по драфту",
-                           "fight": fight and {"delta": round(fight["delta"] * 100), "won": fight["won"],
-                                               "lost": fight["lost"]}}
+        if self.winprob is not None and not is_demo_map(map_data):
+            if game_state == IN_GAME:
+                f["chance"] = self._live_chance(minute * 60)
+            elif game_state in DRAFT_STATES:
+                f["chance"] = self._draft_chance(st, hero_raw)
         goal = self.last_goals.get(hero_id)
         if goal and minute < 1 and not enemies:
             f["note"] = {"kind": "goal", "label": "Цель на игру", "text": goal}
@@ -781,13 +836,20 @@ def render_plan(last, f, icons_same=True):
 
 def chance_text(ch):
     """Строка шанса победы: «57 % · счёт 12:9», после драки — ещё «драка 3:1 +8»."""
+    pct = "—" if ch["pct"] is None else "%d %%" % ch["pct"]
+    text = pct + " · " + ch["basis"]
+    if ch.get("event"):
+        label, delta = ch["event"]
+        return text + " · " + label + (" " + signed(delta) if delta else "")
     fight = ch["fight"]
-    return "%d %% · %s" % (ch["pct"], ch["basis"]) + (
-        " · драка %d:%d %s" % (fight["won"], fight["lost"], signed(fight["delta"])) if fight else "")
+    return text + (" · драка %d:%d %s" % (fight["won"], fight["lost"], signed(fight["delta"])) if fight else "")
 
 
 def chance_color(ch):
-    return GOOD if ch["pct"] >= 55 else BAD if ch["pct"] <= 45 else TEXT
+    pct = ch["pct"]
+    if pct is None:
+        return MUTED
+    return GOOD if pct >= 55 else BAD if pct <= 45 else TEXT
 
 
 def checkpoint_text(result):
@@ -828,7 +890,9 @@ def frame_lines(f):
     if d:
         lines.append(("Смертей %d — лимит %d" % (d["count"], d["limit"]), d["color"]))
     if f.get("chance"):
-        lines.append(("Шанс победы " + chance_text(f["chance"]), chance_color(f["chance"])))
+        ch = f["chance"]
+        label = ch["basis"] if ch["pct"] is None else "Шанс победы " + chance_text(ch)
+        lines.append((label, chance_color(ch)))
     if f["toast"]:
         lines.append(("» " + f["toast"], WARN))
     n = f["note"]
@@ -1268,8 +1332,9 @@ class OverlayWindow:
         text = chance_text(ch)
         pct, rest = text.split(" · ", 1)
         self._text(W - pad, cy, pct, num_f, COLORS[chance_color(ch)], anchor="e")
-        self._text(pad, y + rh + round(2 * s), rest, self.font(9), COLORS[MUTED], width=W - 2 * pad)
-        return y + rh + round(2 * s) + self.line_h(self.font(9))
+        top = y + rh + round(2 * s)
+        detail = self._text(pad, top, rest, self.font(9), COLORS[MUTED], width=W - 2 * pad)
+        return max(top + self.line_h(self.font(9)), self.canvas.bbox(detail)[3])
 
     def _draw_toast(self, text, y, pad):
         c, s, W = self.canvas, self.scale, self.width
@@ -1567,7 +1632,7 @@ def bench(minutes=40, recognized=True, out=print):
 
     refs = _bench_portraits(sd)
     prepared = sd._prepare(refs)
-    keys = [None] * 5 + ["hero%02d" % k for k in range(5, 10)] if recognized else [None] * 10
+    keys = ["hero%02d" % k for k in range(10)] if recognized else [None] * 10
     strip = _bench_strip(sd, refs, keys)
 
     def fake_capture(region=None):  # то же, что вернул бы capture_topbar: только нужная часть полосы
@@ -1714,7 +1779,19 @@ def main():
             with model.lock:
                 return model.idle()
 
-        Panel(win.root, client, idle)
+        def gsi_status():
+            with model.lock:
+                if model.seen_at is None:
+                    return "Ожидаем первый сигнал. Dota передаёт данные при входе в матч."
+                if model.clock() - model.seen_at > STALE_SEC:
+                    return "Свежего сигнала пока нет."
+                if model._game_state in DRAFT_STATES:
+                    return "Dota подключена · драфт"
+                if model._game_state == IN_GAME:
+                    return "Dota подключена · в матче"
+                return "Dota подключена"
+
+        Panel(win.root, client, idle, gsi_status=gsi_status)
     try:
         win.run()
     finally:
