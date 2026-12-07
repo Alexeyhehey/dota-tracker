@@ -1,0 +1,9 @@
+{
+  "server": "https://dotaimprove.alwaysdata.net",
+  "manifest": "https://github.com/Alexeyhehey/dota-tracker/releases/download/stable/manifest.json",
+  "payload_url": "https://github.com/Alexeyhehey/dota-tracker/releases/download/stable/dota-tracker-{version}.zip",
+  "release_keys": {
+    "stable-1": "0ae99731f2f96e79a7196e2bf7ea2b41804b7a6919f5e0417570bb9b5add41ee",
+    "backup-1": "f0fb741a0a7f83052837305343d6e1eb3b70b26dec73b2bde3c85b421268137c"
+  }
+}

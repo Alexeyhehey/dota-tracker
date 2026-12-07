@@ -7,6 +7,7 @@ import mimetypes
 import os
 import re
 import secrets
+import socket
 import time
 import urllib.parse
 from http import cookies
@@ -25,10 +26,11 @@ TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
          ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8"}
 JSON = "application/json; charset=utf-8"
 DATA_FILES = ("index", "const", "bench", "ai", "ai_inputs", "draft", "votes")  # и p<account_id> самого игрока
-CLIENT_PATHS = ("/api/v1/device/start", "/api/v1/device/poll", "/api/v1/device/revoke", "/api/v1/client/match_end")
+CLIENT_PATHS = ("/api/v1/device/start", "/api/v1/device/poll", "/api/v1/device/revoke", "/api/v1/client/match_end",
+                "/api/v1/client/me")
 USER_PATH = re.compile(r"^/u/(\d{1,10})(/.*)?$")
 STATUS_PATH = re.compile(r"^/api/u/(\d{1,10})/status$")
-PAGE = ('<!doctype html><html lang="ru"><head><meta charset="utf-8">%s<title>Dota 2: трекер прогресса</title>'
+PAGE = ('<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">%s<title>Dota 2: трекер прогресса</title>'
         '<link rel="stylesheet" href="/style.css"></head><body><main><h1>Dota 2: трекер прогресса</h1>%s</main>'
         '</body></html>')
 LANDING = PAGE % ("", '<p><a href="/auth/steam">Войти через Steam</a></p><p class="muted">В настройках Dota 2 должен '
@@ -42,11 +44,17 @@ LINK_ASK = PAGE % ("", '<form method="get" action="/link"><p>Код из при�
 WAITING = PAGE % ('<meta http-equiv="refresh" content="10">', "<p>Собираем ваши матчи, страница обновится сама.</p>%s")
 
 
+def device_code(raw):
+    code = devices.normalize(raw)
+    return code if len(code) == 8 and all(ch in devices.ALPHABET for ch in code) else ""
+
+
 def config(env=os.environ):
     cache = ROOT / ".cache" / "server"
     return SimpleNamespace(
         base_url=env.get("DT_BASE_URL", "http://127.0.0.1:8080").rstrip("/"),
-        port=int(env.get("DT_PORT", 8080)), db=env.get("DT_DB", str(cache / "dota.db")),
+        host=env.get("DT_HOST", "127.0.0.1"),  # площадка с собственным HTTPS-прокси задаёт свой адрес, например ::
+        port=int(env.get("DT_PORT") or env.get("PORT") or 8080), db=env.get("DT_DB", str(cache / "dota.db")),
         data=env.get("DT_DATA", str(cache / "data")), site=ROOT / "docs",
         admins={int(s) for s in env.get("DT_ADMIN_STEAM_IDS", "").replace(" ", "").split(",") if s})
 
@@ -132,8 +140,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path == "/auth/steam":
                 state = secrets.token_urlsafe(16)
+                code = device_code(urllib.parse.parse_qs(url.query).get("device", [""])[0])
                 self.redirect(steam.login_url(self.server.cfg.base_url, state),
-                              [self.cookie("login_state", state, 600)])
+                              [self.cookie("login_state", state, 600), self.cookie("login_device", code, 600)])
             elif url.path == "/auth/steam/callback":
                 self.callback(db, urllib.parse.parse_qs(url.query))
             elif url.path == "/api/me":
@@ -166,21 +175,26 @@ class Handler(BaseHTTPRequestHandler):
         state, mine = query.get("state", [""])[0], self.token("login_state")
         params = {k: v[0] for k, v in query.items() if k.startswith("openid.")}
         try:
-            if not mine or not hmac.compare_digest(state.encode(), mine.encode()):
+            if len(query.get("state", ())) != 1 or not mine or not hmac.compare_digest(state.encode(), mine.encode()):
                 raise steam.LoginError("state")
             if any(len(v) != 1 for k, v in query.items() if k.startswith("openid.")):
                 raise steam.LoginError("повтор параметра")
-            sid = steam.verify(params, self.server.cfg.base_url, db, self.server.opener)
+            sid = steam.verify(params, self.server.cfg.base_url, db, self.server.opener, state=state)
         except steam.LoginError:
             return self.send(403, "Вход не удался. Попробуйте ещё раз.\n".encode())
         token = login(db, sid, int(time.time()))
-        self.redirect("/", [self.cookie("sid", token, SESSION_TTL), self.cookie("login_state", "", 0)])
+        code = device_code(self.token("login_device"))
+        self.redirect("/link?code=" + code if code else "/", [self.cookie("sid", token, SESSION_TTL),
+                      self.cookie("login_state", "", 0), self.cookie("login_device", "", 0)])
 
     def link(self, db, code):
         """Страница подтверждения кода устройства; без входа — сначала вход."""
         now = int(time.time())
         if user_of(db, self.token("sid"), now) is None:
-            return self.send(200, LANDING.encode(), TYPES[".html"])
+            code = device_code(code)
+            url = "/auth/steam" + ("?device=" + code if code else "")
+            page = PAGE % ("", f'<p><a href="{url}">Войти через Steam и привязать приложение</a></p>')
+            return self.send(200, page.encode(), TYPES[".html"], [("Cache-Control", "no-store")])
         row = devices.pending(db, code, now) if code else None
         if row is None:
             note = '<p class="muted">Код не найден или устарел. Запросите новый в приложении.</p>' if code else ""
@@ -223,6 +237,8 @@ class Handler(BaseHTTPRequestHandler):
         u = devices.user_of(db, self.bearer())
         if u is None:
             return self.send(401, b"device token required\n")
+        if path == "/api/v1/client/me":
+            return self.json({"account_id": u["account_id"], "name": u["name"]})
         if path == "/api/v1/device/revoke":
             devices.revoke(db, self.bearer())
             return self.json({"ok": True})
@@ -315,13 +331,20 @@ class Handler(BaseHTTPRequestHandler):
     do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = other
 
 
+class Server(ThreadingHTTPServer):
+    def __init__(self, address, handler):
+        if ":" in address[0]:  # IPv6: так слушают за прокси площадки (alwaysdata выдаёт $IP вида ::)
+            self.address_family = socket.AF_INET6
+        super().__init__(address, handler)
+
+
 def make_server(cfg, opener=None, log=print):
-    """Сервер на 127.0.0.1:cfg.port (0 — случайный); база уже мигрирована."""
+    """Сервер на cfg.host:cfg.port (по умолчанию 127.0.0.1; порт 0 — случайный); база уже мигрирована."""
     os.makedirs(os.path.dirname(os.path.abspath(cfg.db)), exist_ok=True)
     db = dbm.connect(cfg.db)
     dbm.migrate(db)
     db.close()
-    srv = ThreadingHTTPServer(("127.0.0.1", cfg.port), Handler)
+    srv = Server((getattr(cfg, "host", "127.0.0.1"), cfg.port), Handler)
     srv.daemon_threads = True
     srv.cfg, srv.opener, srv.log = cfg, opener, log
     return srv

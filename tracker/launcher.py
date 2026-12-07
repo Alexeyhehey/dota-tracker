@@ -57,6 +57,16 @@ def mark_healthy(root, version):
     open(os.path.join(root, "versions", version, ".healthy"), "w").close()
 
 
+def accept_healthy(root, version):
+    """Закрепляет успешно запущенный кандидат, пока сторож ждёт завершения процесса."""
+    mark_healthy(root, version)
+    state = load_state(root)
+    if state.get("pending") == version:
+        state.update(previous=state["current"], current=version, pending=None, crashes=[])
+        save_state(root, state)
+        _cleanup(root, state)
+
+
 def command(root, version, python=None):
     return [python or os.path.join(root, "runtime", "pythonw.exe"),
             os.path.join(root, "versions", version, "tracker", "overlay.py"), "--installed"]
@@ -136,6 +146,16 @@ def _cleanup(root, state):
             shutil.rmtree(os.path.join(root, "versions", name), ignore_errors=True)
 
 
+def logged_spawn(root, log, env):
+    """Запуск версии с выводом в журнал сторожа. Журнал открывается заново на каждый запуск: дочерний процесс
+    пишет с позиции, унаследованной при открытии, и общий на все запуски файл затирал бы строки сторожа."""
+    def spawn(cmd):
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        with open(os.devnull, "rb") as no_input, open(log, "ab") as output:
+            return subprocess.run(cmd, env=env, cwd=root, stdin=no_input, stdout=output, stderr=output).returncode
+    return spawn
+
+
 def acquire_mutex():
     """True — мы единственный экземпляр. Вне Windows проверка пропускается."""
     global _mutex
@@ -153,10 +173,21 @@ def main(argv=None, mutex=None):
     root = os.path.dirname(os.path.abspath(sys.argv[0]))
     if "--root" in argv:
         root = argv[argv.index("--root") + 1]
+    profile = os.path.join(root, "profile")
+    log = os.path.join(profile, "logs", "launcher.log")
+    env = dict(os.environ)
+    for name in ("TRACKER_CONFIG", "TRACKER_DATA_DIR", "TRACKER_CACHE_DIR", "TRACKER_LOG_DIR", "DOTA_DATA"):
+        env.pop(name, None)
+    env.update(TRACKER_CACHE_DIR=os.path.join(profile, "cache"), TRACKER_LOG_DIR=os.path.dirname(log))
+    if "--self-test" in argv:
+        installed = load_state(root).get("current")
+        if not installed:
+            return 1
+        cmd = command(root, installed, os.path.join(root, "runtime", "python.exe"))
+        return subprocess.run([*cmd, "--test"], env=env, cwd=root).returncode
     if not (mutex or acquire_mutex)():
         return 0
-    log = os.path.join(os.environ.get("LOCALAPPDATA", root), "DotaTracker", "logs", "launcher.log")
-    result = run(root, log=log)
+    result = run(root, log=log, spawn=logged_spawn(root, log, env))
     if result != "exit" and sys.platform == "win32":
         import ctypes
         text = f"Не удалось запустить приложение. Подробности: {log}"

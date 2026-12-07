@@ -3,6 +3,7 @@ import http.client
 import io
 import json
 import os
+import socket
 import sqlite3
 import tempfile
 import threading
@@ -81,6 +82,40 @@ class ServerCase(unittest.TestCase):
         self.assertEqual(status, 302)
         cookie = [v for k, v in r.getheaders() if k == "Set-Cookie" and v.startswith("sid=")][0]
         return cookie.split(";")[0].split("=", 1)[1]
+
+
+class TestBind(unittest.TestCase):
+    """Адрес и порт, на которых слушает сервер: свой компьютер по умолчанию, площадка задаёт свои."""
+
+    def test_defaults_to_loopback(self):
+        cfg = app.config({})
+        self.assertEqual((cfg.host, cfg.port), ("127.0.0.1", 8080))
+
+    def test_platform_port_and_explicit_port(self):
+        self.assertEqual(app.config({"PORT": "8123"}).port, 8123)
+        self.assertEqual(app.config({"PORT": "8123", "DT_PORT": "9000"}).port, 9000)
+        self.assertEqual(app.config({"DT_HOST": "::"}).host, "::")
+
+    @unittest.skipUnless(socket.has_ipv6, "нет IPv6")
+    def test_serves_on_ipv6(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = app.config({"DT_HOST": "::1", "DT_PORT": "0", "DT_DB": os.path.join(tmp, "t.db")})
+            try:
+                srv = app.make_server(cfg, log=lambda _line: None)
+            except OSError:
+                self.skipTest("IPv6 выключен на этой машине")
+            t = threading.Thread(target=srv.serve_forever, args=(0.05,))
+            t.start()
+            try:
+                c = http.client.HTTPConnection("::1", srv.server_address[1], timeout=5)
+                c.request("GET", "/healthz")
+                r = c.getresponse()
+                self.assertEqual((r.status, r.read()), (200, b"ok queued=0\n"))
+                c.close()
+            finally:
+                srv.shutdown()
+                t.join()
+                srv.server_close()
 
 
 class TestDb(unittest.TestCase):
@@ -178,6 +213,12 @@ class TestLogin(ServerCase):
     def test_denied_identity_differs(self):
         other = "https://steamcommunity.com/openid/id/%d" % (STEAM_ID + 1)
         self.assertDenied(openid_params(self.base, **{"openid.identity": other}))
+
+    def test_steam_callback_must_match_login_state_in_signed_return_url(self):
+        valid_callback = openid_params(self.base)
+        self.assertDenied(valid_callback, state="other", cookie_state="other")
+        self.assertEqual(self.opener.requests, [])
+        self.assertEqual(self.callback(valid_callback)[0], 302)
 
     def test_denied_return_to(self):
         for back in ("https://evil.example/auth/steam/callback?state=s1", self.base + "/auth/steam/callbackx",

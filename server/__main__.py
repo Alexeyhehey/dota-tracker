@@ -25,7 +25,7 @@ def main():
                threading.Thread(target=scheduler, args=(cfg, stop), name="scheduler")]
     for t in threads:
         t.start()
-    print(f"dota-tracker server: {cfg.base_url} (127.0.0.1:{cfg.port}), база {cfg.db}")
+    print(f"dota-tracker server: {cfg.base_url} ({cfg.host} порт {cfg.port}), база {cfg.db}", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
