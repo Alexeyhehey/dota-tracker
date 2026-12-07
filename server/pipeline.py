@@ -106,8 +106,10 @@ def sync(cfg, db, account_id, run=run, *, refetch=None):
 
 
 def analyze(cfg, db, account_id, run=run):
-    """Разбор ключом сервиса; без ключей ai.py сам готовит факты для разбора в браузере ключом игрока."""
-    run(cfg, account_id, "ai.py", ["--limit", "5"], keys=True)
+    """Разбор ключом сервиса; без ключей ai.py сам готовит факты для разбора в браузере ключом игрока.
+
+    Сбой провайдера ai.py возвращает ошибкой: сделанное уже сохранено, остальное повторит очередь."""
+    run(cfg, account_id, "ai.py", ["--limit", "5", "--fail-on-provider-error"], keys=True)
     event(db, account_id, "analyzed")
 
 

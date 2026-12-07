@@ -896,6 +896,8 @@ function viewMatch(id) {
     const g = h("div", "grid wide");
     g.append(aiArm("A", rec.A), aiArm("B", rec.B));
     as.append(g);
+    // Пара не готова: катку можно разобрать своим ключом, не дожидаясь повтора на сервере.
+    if (!pairId(rec) && (S.aiIn?.matches?.[id] || Object.keys(localAi(id)).length)) matchAi(as, m, id);
   } else matchAi(as, m, id);
   const pair = pairId(rec);
   if (!quiet && pair && !S.server) {

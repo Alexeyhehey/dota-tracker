@@ -298,8 +298,7 @@ def write_inputs(cfg, exp, prompts, const, bench, ai):
                 continue
             if not any(f["sev"] in ("bad", "warn") for f in m.get("flags") or []):
                 continue
-            rec = ai["matches"].get(str(m["id"])) or {}
-            if any((rec.get(k) or {}).get("ok") for k in exp["arms"]):
+            if pair_id(ai["matches"].get(str(m["id"])) or {}):  # одному готовому варианту пару доделает браузер
                 continue
             try:
                 out[str(m["id"])] = facts_for(m, cfg["heroes"][hid], bench.get(hid), pdata["heroes"][hid]["series"],
@@ -319,6 +318,7 @@ def main():
     limit = int(args[args.index("--limit") + 1]) if "--limit" in args else 8
     only = int(args[args.index("--match") + 1]) if "--match" in args else None
     force = "--force" in args
+    strict = "--fail-on-provider-error" in args  # очередь сервера повторит разбор; публикация трекера не падает
     cfg = load(os.environ.get("DOTA_CONFIG") or os.path.join(ROOT, "config.json"), None)
     exp = load(os.path.join(ROOT, "prompts", "experiment.json"), None)
     prompts = {a["prompt"]: open(os.path.join(ROOT, "prompts", a["prompt"] + ".md"), encoding="utf-8").read()
@@ -374,6 +374,8 @@ def main():
     save(path, finish(ai, exp))
     write_inputs(cfg, exp, prompts, const, bench, ai)
     print("ai: разобрано %d" % done)
+    if strict and provider_errors:
+        sys.exit("ai: ошибок провайдера: %d, разбор нужно повторить" % provider_errors)
 
 
 def finish(ai, exp):
