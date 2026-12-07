@@ -33,21 +33,28 @@ STATUS_PATH = re.compile(r"^/api/u/(\d{1,10})/status$")
 VOTE_VALUES = ("A", "B", "=")
 WHO = '<!--who-->'  # место строки «Вы вошли как …» в шапке
 PAGE = ('<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">%s<title>DotaImprove</title>'
-        '<link rel="stylesheet" href="/style.css"></head><body><header class="top"><a class="brand" href="/">DotaImprove</a>'
+        '<link rel="stylesheet" href="/style.css?v=12"></head><body><header class="top"><a class="brand" href="/">DotaImprove</a>'
         + WHO + '</header><main><h1>DotaImprove</h1>%s</main></body></html>')
 SETUP_URL = "https://github.com/Alexeyhehey/dota-tracker/releases/download/stable/DotaImprove-Setup.cmd"
-LANDING = PAGE % ("", '<p>Трекер прогресса в Dota 2: разбор каток, цели по героям, подсказки драфта.</p>'
-                      '<p><a class="btn" href="/auth/steam">Войти через Steam</a></p><p class="muted">В настройках Dota 2 должен '
-                      'быть включён общий доступ к истории матчей, иначе сервису нечего показать.</p>'
-                      '<p class="muted">Оверлей с подсказками во время игры — приложение для Windows: '
-                      '<a href="' + SETUP_URL + '">скачать установщик</a>.</p>')
+LANDING = PAGE % ("", '<p>История матчей, бесплатный разбор каждой игры и подсказки в оверлее Dota 2.</p>'
+                      '<div class="links landing-actions"><a class="btn" href="/auth/steam">Войти через Steam</a>'
+                      f'<a href="{SETUP_URL}">Скачать установщик для Windows</a></div>'
+                      '<section class="panel"><h2>Первый запуск</h2><ol>'
+                      '<li>Включите общедоступную историю матчей в настройках Dota 2.</li>'
+                      '<li>Войдите через Steam и дождитесь импорта. Первый разбор появится в карточке матча.</li>'
+                      '<li>Для оверлея установите клиент, привяжите Steam и нажмите «Настроить Dota». Перезапустите игру.</li>'
+                      '</ol></section>')
 LINK = PAGE % ("", '<p>Привязать приложение «%s» к вашему аккаунту?</p><p class="muted">Подтверждайте, только если '
                    'сами только что запустили приложение и видите в нём этот же код: %s.</p>'
                    '<form method="post" action="/api/device/approve"><input type="hidden" name="code" value="%s">'
                    '<button>Привязать</button></form>')
 LINK_ASK = PAGE % ("", '<form method="get" action="/link"><p>Код из приложения: <input name="code" '
                        'autocomplete="off" maxlength="12"> <button>Дальше</button></p></form>%s')
-WAITING = PAGE % ('<meta http-equiv="refresh" content="10">', "<p>Собираем ваши матчи, страница обновится сама.</p>%s")
+WAITING = PAGE % ('<meta http-equiv="refresh" content="10">',
+                  "<h2>Импортируем матчи из OpenDota</h2><p>Страница обновится автоматически.</p>%s")
+IMPORT_FAILED = PAGE % ("", "<h2>Импорт матчей пока не завершён</h2>%s"
+                       "<p>Проверьте, что в Dota 2 включена общедоступная история матчей.</p>"
+                       '<p><a class="btn" href="/auth/steam">Повторить импорт через Steam</a></p>')
 
 
 def who(u):
@@ -105,11 +112,14 @@ def status(db, account_id):
     synced = db.execute("SELECT MAX(t) FROM events WHERE account_id=? AND kind='synced'", (account_id,)).fetchone()[0]
     job = db.execute("SELECT state, error FROM jobs WHERE kind='sync' AND key=? ORDER BY id DESC LIMIT 1",
                      (str(account_id),)).fetchone()
+    followup = db.execute("SELECT 1 FROM jobs WHERE kind='followup' AND key GLOB ? "
+                          "AND state IN ('queued', 'running') LIMIT 1", (f"{account_id}:*",)).fetchone()
     error = None
     if job and job["state"] != "done" and job["error"]:
         error = ("Источник данных OpenDota сейчас не отвечает." if "OpenDota" in job["error"]
                  else "Не получилось собрать матчи.") + (" Повторим сами." if job["state"] == "queued" else "")
-    return {"synced": synced, "queued": bool(job and job["state"] in ("queued", "running")), "error": error}
+    return {"synced": synced, "queued": bool(job and job["state"] in ("queued", "running")),
+            "followup": followup is not None, "error": error}
 
 
 def votes(db, user_id):
@@ -300,8 +310,14 @@ class Handler(BaseHTTPRequestHandler):
                     body = f.read()
             return self.send(200, body, JSON, [("Cache-Control", "no-cache")])
         if rest in ("/", "/index.html") and not os.path.isfile(os.path.join(folder, own + ".json")):
-            error = status(db, account_id)["error"]
-            return self.send(200, (WAITING % ("<p>%s</p>" % error if error else "")).encode(), TYPES[".html"])
+            activity = status(db, account_id)
+            error = activity["error"]
+            page = WAITING if activity["queued"] or activity["followup"] else IMPORT_FAILED
+            message = page % ("<p>%s</p>" % html.escape(error) if error else "")
+            viewer = user_of(db, self.token("sid"), int(time.time()))
+            if viewer and viewer["account_id"] == account_id:
+                message = message.replace(WHO, who(viewer))
+            return self.send(200, message.encode(), TYPES[".html"], [("Cache-Control", "no-store")])
         self.static(rest)
 
     def static(self, path):

@@ -255,14 +255,15 @@ class TestRoutes(ServerCase):
         self.assertEqual(self.req("/u/%d" % AID)[1].getheader("Location"), "/u/%d/" % AID)
         status, _, body = self.req("/u/%d/" % AID)
         self.assertEqual(status, 200)
-        self.assertIn("Собираем ваши матчи", body.decode())
+        self.assertIn("Импортируем матчи из OpenDota", body.decode())
         self.assertIn('http-equiv="refresh"', body.decode())
         self.db.execute("UPDATE jobs SET error='RuntimeError: collect.py: C:\\\\secret OpenDota не отвечает', attempts=1")
         body = self.req("/u/%d/" % AID)[2].decode()
         self.assertIn("OpenDota сейчас не отвечает. Повторим сами.", body)
         self.assertNotIn("secret", body)
         self.assertEqual(json.loads(self.req("/api/u/%d/status" % AID)[2]),
-                         {"synced": None, "queued": True, "error": "Источник данных OpenDota сейчас не отвечает. Повторим сами."})
+                         {"synced": None, "queued": True, "followup": False,
+                          "error": "Источник данных OpenDota сейчас не отвечает. Повторим сами."})
         self.put("p%d.json" % AID, '{"matches": []}')
         with open(os.path.join(app.ROOT, "docs", "index.html"), "rb") as f:
             self.assertEqual(self.req("/u/%d/" % AID)[2], f.read())
@@ -272,7 +273,7 @@ class TestRoutes(ServerCase):
         self.login()
         pipeline.event(self.db, AID, "synced", now=1234)
         self.db.execute("UPDATE jobs SET state='done', error='старая ошибка'")
-        self.assertEqual(json.loads(self.req("/api/u/%d/status" % AID)[2]), {"synced": 1234, "queued": False, "error": None})
+        self.assertEqual(json.loads(self.req("/api/u/%d/status" % AID)[2]), {"synced": 1234, "queued": False, "followup": False, "error": None})
 
     def test_player_data_whitelist(self):
         self.login()

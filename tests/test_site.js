@@ -72,7 +72,7 @@ function setup(responses = [], api = {}) {
     return { ok: true, json: async () => ({ model: "фактическая", choices: [{ message: { content: next } }] }) };
   };
   const load = new Function("document", "localStorage", "fetch", "location",
-    app + "\nreturn { S, viewMatch, viewAb, viewHome, viewHero, viewAccount, setNav, render, loadMe, checkReply, footer, " +
+    app + "\nreturn { S, viewMatch, viewMatches, viewAb, viewHome, viewHero, viewAccount, setNav, render, loadMe, checkReply, footer, " +
     "setSleep: (f) => { sleep = f; } };");
   const ui = load(document, localStorage, fetch, location);
   const delays = [];
@@ -451,7 +451,7 @@ test("Кабинет — профиль, устройства, приложен�
   assert.match(text, /Steam ID: 7656119800000007/);
   assert.match(text, /ПК/);
   assert.match(text, /Ноут/);
-  assert.match(text, /идёт сбор/);
+  assert.match(text, /Идёт сбор/);
   assert.ok(links(root).some(([, u]) => u.endsWith("/stable/DotaImprove-Setup.cmd")));
   assert.ok(links(root).some(([, u]) => u === "https://www.dotabuff.com/players/7"));
   assert.ok(password(root));
@@ -496,6 +496,29 @@ test("Кабинет — «Обновить матчи»: 200 и 429 дают с
   root = t2.viewAccount();
   await click(root, "Обновить матчи");
   assert.match(root.textContent, /не чаще раза в минуту/);
+});
+
+test("Матчи отдельно показывают свежесть снимка, дату последней игры и ожидание реплея", async () => {
+  const t = await server(me, { "GET /api/u/7/status": { json: { synced: 1700000000, followup: true } } });
+  t.S.p.updated = 1700000000;
+  t.S.p.matches[0].t = 1699000000;
+  t.S.p.matches.push({ id: 2, hero: 67, t: 1698000000, lite: true });
+  const root = t.viewMatches(new URLSearchParams());
+  await tick();
+  assert.match(root.textContent, /Данные на странице от/);
+  assert.match(root.textContent, /Последний матч начался/);
+  assert.match(root.textContent, /Ждём свежий матч или его реплей/);
+  assert.match(root.textContent, /Реплей разобран/);
+  assert.match(root.textContent, /Базовые данные/);
+  assert.ok(links(root).some(([, url]) => url === "#/match/1"));
+});
+
+test("Пустая история подсказывает включить доступ к матчам", () => {
+  const { S, viewMatches } = setup();
+  S.p.matches = [];
+  const root = viewMatches(new URLSearchParams());
+  assert.match(root.textContent, /общедоступная история матчей/);
+  assert.doesNotMatch(root.textContent, /Под фильтр ничего не подошло/);
 });
 
 test("Обзор — имя игрока из снимка", () => {

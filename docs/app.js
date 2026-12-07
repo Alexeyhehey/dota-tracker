@@ -449,6 +449,10 @@ function flagCount(m) {
 function viewMatches(q) {
   const root = h("div");
   root.append(h("h1", null, "Матчи"));
+  if (S.server && own()) root.append(matchImportPanel());
+  if (!S.p.matches.length) {
+    return add(root, state("Матчей пока нет. Проверьте, что общедоступная история матчей включена в Dota 2."));
+  }
   const hid = q.get("h") || "", rk = q.get("r") === "1";
   const fl = h("div", "filters");
   fl.style.margin = "12px 0";
@@ -474,7 +478,7 @@ function viewMatches(q) {
   list.forEach((m) => {
     const tr = h("tr", "click");
     tr.addEventListener("click", () => { location.hash = "#/match/" + m.id; });
-    add(tr, add(h("td"), link("#/match/" + m.id, dt(m.t))), add(h("td"), heroCell(m.hero)),
+    add(tr, add(h("td"), link("#/match/" + m.id, dt(m.t)), h("div", "muted replay-label", replayLabel(m))), add(h("td"), heroCell(m.hero)),
       h("td", m.win == null ? "muted" : m.win ? "win" : "loss", outcomeText(m.win)),
       h("td", "r", [m.k, m.d, m.a].map((n) => fmt(n)).join("/")), h("td", "r hide-s", dur(m.dur)),
       h("td", "r", [m.lh, m.dn].map((n) => fmt(n)).join(" / ")), h("td", "r hide-s", m.gpm),
@@ -713,6 +717,7 @@ function localArms(as, res) {
 const quietText = (m) => m.parsed === false
   ? "Предупреждений нет. Для проверки крипов по минутам и таймингов предметов нужен разобранный реплей."
   : "Предупреждений по доступным данным нет.";
+const replayLabel = (m) => m.parsed === true ? "Реплей разобран" : "Базовые данные";
 // Разбор матча без опубликованного: свой (из этого браузера), «тихий» матч, кнопка «Разобрать» или объяснение, почему нельзя.
 function matchAi(as, m, id) {
   const mine = localAi(id), result = h("div");
@@ -818,7 +823,8 @@ function viewMatch(id) {
   const root = h("div");
   const hd = h("section", "panel mhead");
   add(hd, heroCell(m.hero), h("span", "res " + (m.win == null ? "muted" : m.win ? "win" : "loss"), outcomeText(m.win)),
-    h("span", "muted num", dt(m.t, true)), m.ranked ? h("span", "badge rk", "рейтинг") : h("span", "badge", "обычная"));
+    h("span", "muted num", dt(m.t, true)), m.ranked ? h("span", "badge rk", "рейтинг") : h("span", "badge", "обычная"),
+    h("span", "muted replay-label", replayLabel(m)));
   const f = h("div", "facts");
   add(f, fact([m.k, m.d, m.a].map((n) => fmt(n)).join("/"), "убийства / смерти / помощь"), fact(dur(m.dur), "длительность"),
     fact([m.lh, m.dn].map((n) => fmt(n)).join(" / "), "крипы / дены"), fact([m.gpm, m.xpm].map((n) => fmt(n)).join(" / "), "GPM / XPM"),
@@ -848,7 +854,7 @@ function viewMatch(id) {
       const cs = sec("Крипы по минутам");
       cs.append(lineChart({ points: pts, marks, xTicks: ticks, ma: false, label: "Крипы по минутам", yMin: 0 }),
         h("p", "note", "Кольца — турнирные игры профи на этом герое: серое — медиана (половина профи добивает больше), синее — лучшая четверть (больше добивают только 25 % профи)."));
-    } else root.append(add(h("p", "muted"), "Реплей не разобран: графика крипов и покупок нет."));
+    }
     const buys = Object.entries(m.buys || {}).sort((a, b) => a[1] - b[1]);
     if (buys.length) {
       const ps = sec("Покупки по минутам");
@@ -1125,6 +1131,44 @@ function viewDraft(q) {
 }
 
 /* ---------- Кабинет ---------- */
+function matchImportPanel() {
+  const panel = add(h("section", "panel match-import"), h("h2", null, "Импорт матчей"));
+  if (Number.isFinite(S.p.updated)) panel.append(h("p", "muted", "Данные на странице от " + dt(S.p.updated, true) + "."));
+  const latest = S.p.matches[0];
+  if (Number.isFinite(latest?.t)) {
+    panel.append(add(h("p"), "Последний матч начался ",
+      link("#/match/" + latest.id, dt(latest.t, true)), "."));
+  }
+  const state = h("p", "muted", "Проверяем состояние импорта…");
+  state.setAttribute("role", "status");
+  const sync = h("button", "btn", "Обновить матчи");
+  const refresh = h("button", "ghost", "Перезагрузить страницу");
+  refresh.addEventListener("click", () => location.reload());
+  const message = h("p", "muted");
+  message.setAttribute("role", "status");
+  add(panel, state, add(h("div", "links"), sync, refresh), message);
+  sync.addEventListener("click", async () => {
+    sync.disabled = true;
+    try {
+      const r = await post("/api/sync");
+      message.textContent = r.ok ? "Сбор запущен, обновите страницу через минуту."
+        : r.status === 429 ? "Обновлять можно не чаще раза в минуту." : "Не получилось запустить сбор (" + r.status + ").";
+    } catch { message.textContent = "Нет связи с сервером."; }
+    sync.disabled = false;
+  });
+  const accountId = S.me.account_id;
+  fetch("/api/u/" + accountId + "/status").then((r) => (r.ok ? r.json() : null)).then((j) => {
+    if (!j) state.textContent = "Состояние импорта неизвестно.";
+    else if (j.error) state.textContent = j.error;
+    else if (j.queued) state.textContent = "Идёт сбор матчей из OpenDota.";
+    else if (j.followup) state.textContent = "Ждём свежий матч или его реплей из OpenDota.";
+    else if (!j.synced) state.textContent = "Первый импорт ещё не завершён.";
+    else if (!S.p.matches.length) state.textContent = "OpenDota пока не вернул матчи.";
+    else state.textContent = "Последний импорт завершён.";
+  }).catch(() => { state.textContent = "Состояние импорта неизвестно."; });
+  return panel;
+}
+
 function viewAccount() {
   const root = h("div");
   root.append(h("h1", null, "Кабинет"));
@@ -1145,28 +1189,11 @@ function viewAccount() {
     add(h("div", "links"), link("https://steamcommunity.com/profiles/" + me.steam_id, "Профиль Steam", null, true),
       link("https://www.opendota.com/players/" + aid, "OpenDota", null, true),
       link("https://www.dotabuff.com/players/" + aid, "Dotabuff", null, true)));
-  const mt = panel("Матчи");
-  const st = h("p", "muted", "Состояние сбора: проверяю…");
-  const sync = h("button", "btn", "Обновить матчи");
-  add(mt, h("p", "muted", "Матчи обновлены: " + dt(S.p.updated, true)), st, sync);
-  const syncMsg = say(mt);
-  sync.addEventListener("click", async () => {
-    sync.disabled = true;
-    try {
-      const r = await post("/api/sync");
-      syncMsg(r.ok ? "Сбор запущен, обновите страницу через минуту."
-        : r.status === 429 ? "Обновлять можно не чаще раза в минуту." : "Не получилось запустить сбор (" + r.status + ").");
-    } catch { syncMsg("Нет связи с сервером."); }
-    sync.disabled = false;
-  });
-  fetch("/api/u/" + aid + "/status").then((r) => (r.ok ? r.json() : null)).then((j) => {
-    st.textContent = !j ? "Состояние сбора неизвестно."
-      : "Состояние сбора: " + (j.queued ? "идёт сбор." : "сбор не идёт.") + (j.error ? " Ошибка: " + j.error : "");
-  }).catch(() => { st.textContent = "Состояние сбора неизвестно."; });
+  root.append(matchImportPanel());
   const ap = panel("Приложение для Windows");
   add(ap, add(h("div", "links"), link(DL + "DotaImprove-Setup.cmd", "Скачать установщик", "btn", true),
-    link(DL + "Dota-Tracker-Beta-Windows.zip", "Переносимый ZIP", null, true), link("/link", "Привязать по коду")),
-    h("p", "muted", "Запустите скачанный файл: он поставит приложение и сделает ярлык"));
+    link("/link", "Привязать по коду")),
+    h("p", "muted", "Запустите установщик, привяжите Steam и нажмите «Настроить Dota». Затем перезапустите игру."));
   ap.append(h("h3", null, "Привязанные устройства"));
   const list = h("div");
   ap.append(list);

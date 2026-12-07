@@ -593,6 +593,8 @@ class TestAccount(ServerCase):
         landing = self.req("/", headers={})[2].decode()
         self.assertIn('<header class="top"><a class="brand" href="/">DotaImprove</a>', landing)
         self.assertIn('class="btn" href="/auth/steam"', landing)
+        self.assertIn('href="' + app.SETUP_URL + '"', landing)
+        self.assertIn("общедоступную историю матчей", landing)
         self.assertNotIn("Вы вошли как", landing)
         self.db.execute("UPDATE users SET name=?", ("<script>x</script>",))
         page = self.req("/link", headers=self.h)[2].decode()
@@ -601,6 +603,32 @@ class TestAccount(ServerCase):
         self.assertIn('action="/api/logout"', page)
         self.db.execute("UPDATE users SET name=NULL")
         self.assertIn("Вы вошли как %d" % self.aid, self.req("/link", headers=self.h)[2].decode())
+
+    def test_first_import_refreshes_only_while_work_is_pending(self):
+        path = f"/u/{self.aid}/"
+        _, response, data = self.req(path, headers=self.h)
+        waiting = data.decode()
+        self.assertIn('http-equiv="refresh"', waiting)
+        self.assertIn("Импортируем матчи из OpenDota", waiting)
+        self.assertIn("Вы вошли как", waiting)
+        self.assertEqual(response.getheader("Cache-Control"), "no-store")
+        self.db.execute("UPDATE jobs SET state='failed', error='OpenDota unavailable' WHERE kind='sync'")
+        failed = self.req(path, headers=self.h)[2].decode()
+        self.assertNotIn('http-equiv="refresh"', failed)
+        self.assertIn("Источник данных OpenDota сейчас не отвечает.", failed)
+        self.assertIn("Повторить импорт через Steam", failed)
+
+    def test_status_reports_pending_match_followup_for_the_right_account(self):
+        jobs.enqueue(self.db, "followup", f"{self.aid}:55:0")
+        jobs.enqueue(self.db, "followup", f"{self.aid}0:64:0")
+        path = f"/api/u/{self.aid}/status"
+        status = json.loads(self.req(path)[2])
+        self.assertTrue(status["queued"])
+        self.assertTrue(status["followup"])
+        self.db.execute("UPDATE jobs SET state='done' WHERE key IN (?, ?)", (str(self.aid), f"{self.aid}:55:0"))
+        status = json.loads(self.req(path)[2])
+        self.assertFalse(status["queued"])
+        self.assertFalse(status["followup"])
 
     def vote(self, headers=None, **over):
         body = {"match_id": 1, "value": "A", "exp": "e2", "models": "m1,m2", **over}
