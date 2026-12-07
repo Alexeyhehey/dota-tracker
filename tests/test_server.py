@@ -11,7 +11,7 @@ import time
 import unittest
 import urllib.parse
 
-from server import app, db as dbm, jobs, steam
+from server import app, db as dbm, devices, jobs, pipeline, steam
 
 STEAM_ID = 76561198000000042
 OPENID = "http://specs.openid.net/auth/2.0"
@@ -490,3 +490,170 @@ class TestJobs(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAccount(ServerCase):
+    """Кабинет: профиль, устройства, выход формой, шапка страниц, голоса A/B."""
+
+    def setUp(self):
+        super().setUp()
+        self.srv.cfg.data = os.path.join(self.tmp.name, "data")
+        self.sid = self.login()
+        self.h = {"Cookie": "sid=" + self.sid, "Origin": self.base}
+        self.aid = self.db.execute("SELECT account_id FROM users").fetchone()[0]
+
+    def snapshot(self, ids=(1, 2), **extra):
+        folder = pipeline.player_dir(self.srv.cfg, self.aid)
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "p%d.json" % self.aid), "w", encoding="utf-8") as f:
+            json.dump({"matches": [{"id": i} for i in ids], **extra}, f)
+
+    def me(self, headers=None):
+        return json.loads(self.req("/api/me", headers=headers or self.h)[2])["user"]
+
+    def post(self, path, obj, headers=None):
+        h = {"Content-Type": "application/json", **(headers or self.h)}
+        return self.req(path, "POST", h, json.dumps(obj))
+
+    def device(self, user_id, name="ПК", token="t"):
+        self.db.execute("INSERT INTO devices(token_hash, user_id, name, created) VALUES (?, ?, ?, ?)",
+                        (devices._hash(token), user_id, name, 100 + len(token)))
+        return token
+
+    def second_user(self):
+        self.db.execute("INSERT INTO users(steam_id, account_id, created, last_seen) VALUES (2, 3, 1, 1)")
+        return self.db.execute("SELECT id FROM users WHERE steam_id=2").fetchone()[0]
+
+    def test_sync_saves_profile_name_and_avatar(self):
+        self.snapshot(profile={"name": "Игрок" * 20, "avatar": pipeline.AVATAR_PREFIX + "x_medium.jpg"})
+        user = self.db.execute("SELECT * FROM users").fetchone()
+        pipeline.save_profile(self.srv.cfg, self.db, self.aid)
+        me = self.me()
+        self.assertEqual((me["name"], me["avatar"]), ("Игрок" * 12, pipeline.AVATAR_PREFIX + "x_medium.jpg"))
+        self.assertEqual(user["name"], None)
+
+    def test_sync_pipeline_writes_profile_to_users(self):
+        def fake(cfg, account_id, script, args=(), timeout=0, keys=False):
+            if script == "collect.py":
+                self.snapshot(profile={"name": "Из сбора"})
+        pipeline.sync(self.srv.cfg, self.db, self.aid, fake)
+        self.assertEqual(self.me()["name"], "Из сбора")
+
+    def test_foreign_avatar_is_dropped(self):
+        self.snapshot(profile={"name": "Имя", "avatar": "https://evil.example/a.jpg"})
+        pipeline.save_profile(self.srv.cfg, self.db, self.aid)
+        self.assertEqual((self.me()["name"], self.me()["avatar"]), ("Имя", None))
+
+    def test_me_lists_only_own_live_devices_newest_first(self):
+        uid = self.db.execute("SELECT id FROM users").fetchone()[0]
+        self.device(uid, "старый", "a")
+        self.device(uid, "новый", "bbb")
+        self.device(uid, "отозван", "cc")
+        self.db.execute("UPDATE devices SET revoked=1 WHERE name='отозван'")
+        self.device(self.second_user(), "чужой", "dddd")
+        got = self.me()["devices"]
+        self.assertEqual([d["name"] for d in got], ["новый", "старый"])
+        self.assertEqual(sorted(got[0]), ["created", "id", "name"])
+
+    def test_revoke_own_device_stops_its_token(self):
+        uid = self.db.execute("SELECT id FROM users").fetchone()[0]
+        token = self.device(uid)
+        auth = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+        self.assertEqual(self.req("/api/v1/client/me", "POST", auth, "{}")[0], 200)
+        did = self.me()["devices"][0]["id"]
+        self.assertEqual(self.post("/api/device/revoke", {"id": did})[0], 200)
+        self.assertEqual(self.req("/api/v1/client/me", "POST", auth, "{}")[0], 401)
+        self.assertEqual(self.post("/api/device/revoke", {"id": did})[0], 404)  # уже отозвано
+        self.assertEqual(self.me()["devices"], [])
+
+    def test_revoke_foreign_or_missing_device_is_404(self):
+        other = self.device(self.second_user(), "чужой", "zz")
+        rid = self.db.execute("SELECT rowid FROM devices").fetchone()[0]
+        self.assertEqual(self.post("/api/device/revoke", {"id": rid})[0], 404)
+        self.assertEqual(self.post("/api/device/revoke", {"id": 999})[0], 404)
+        self.assertEqual(self.post("/api/device/revoke", {"id": "1"})[0], 404)
+        self.assertIsNotNone(devices.user_of(self.db, other))
+
+    def test_revoke_needs_origin_and_login(self):
+        self.assertEqual(self.post("/api/device/revoke", {"id": 1}, {"Cookie": "sid=" + self.sid})[0], 403)
+        self.assertEqual(self.post("/api/device/revoke", {"id": 1}, {"Origin": self.base})[0], 401)
+
+    def test_logout_form_redirects_and_fetch_keeps_json(self):
+        form = {**self.h, "Content-Type": "application/x-www-form-urlencoded"}
+        status, r, _ = self.req("/api/logout", "POST", form, "")
+        self.assertEqual((status, r.getheader("Location")), (303, "/"))
+        self.assertIn("Max-Age=0", r.getheader("Set-Cookie"))
+        self.assertEqual(self.count("sessions"), 0)
+        sid = app.login(self.db, STEAM_ID, int(time.time()))  # новый вход: nonce Steam повторно не примут
+        status, r, body = self.post("/api/logout", {}, {"Cookie": "sid=" + sid, "Origin": self.base})
+        self.assertEqual((status, body), (200, b'{"ok": true}'))
+        self.assertEqual(self.count("sessions"), 0)
+
+    def test_pages_have_header_and_who(self):
+        landing = self.req("/", headers={})[2].decode()
+        self.assertIn('<header class="top"><a class="brand" href="/">DotaImprove</a>', landing)
+        self.assertIn('class="btn" href="/auth/steam"', landing)
+        self.assertNotIn("Вы вошли как", landing)
+        self.db.execute("UPDATE users SET name=?", ("<script>x</script>",))
+        page = self.req("/link", headers=self.h)[2].decode()
+        self.assertIn("Вы вошли как &lt;script&gt;x&lt;/script&gt;", page)
+        self.assertNotIn("<script>", page)
+        self.assertIn('action="/api/logout"', page)
+        self.db.execute("UPDATE users SET name=NULL")
+        self.assertIn("Вы вошли как %d" % self.aid, self.req("/link", headers=self.h)[2].decode())
+
+    def vote(self, headers=None, **over):
+        body = {"match_id": 1, "value": "A", "exp": "e2", "models": "m1,m2", **over}
+        return self.post("/api/vote", body, headers)
+
+    def votes(self, headers=None):
+        return json.loads(self.req("/api/votes", headers=headers or self.h)[2])
+
+    def test_vote_saved_replaced_and_counted_once(self):
+        self.snapshot()
+        self.assertEqual(self.vote()[0], 200)
+        self.assertEqual(self.votes(), {"votes": {"1": {"value": "A", "exp": "e2"}}, "totals": {"e2": {"A": 1, "B": 0, "=": 0}}})
+        self.assertEqual(self.vote(value="=")[0], 200)
+        self.assertEqual(self.votes(), {"votes": {"1": {"value": "=", "exp": "e2"}}, "totals": {"e2": {"A": 0, "B": 0, "=": 1}}})
+        self.assertEqual(self.count("votes"), 1)
+
+    def test_totals_sum_two_users_but_votes_are_own(self):
+        self.snapshot()
+        self.vote()
+        other = self.second_user()
+        self.db.execute("INSERT INTO votes VALUES (?, 5, 'e2', 'B', '', 1)", (other,))
+        got = self.votes()
+        self.assertEqual(got["totals"], {"e2": {"A": 1, "B": 1, "=": 0}})
+        self.assertEqual(list(got["votes"]), ["1"])
+
+    def test_bad_votes_are_400(self):
+        self.snapshot()
+        for over in ({"match_id": 99}, {"value": "C"}, {"exp": "x" * 41}, {"exp": ""}, {"match_id": "1"},
+                     {"models": "m" * 121}):
+            self.assertEqual(self.vote(**over)[0], 400, over)
+        self.assertEqual(self.post("/api/vote", [1])[0], 400)
+        self.assertEqual(self.count("votes"), 0)
+
+    def test_vote_without_snapshot_is_400(self):
+        self.assertEqual(self.vote()[0], 400)
+
+    def test_vote_needs_login_and_origin(self):
+        self.snapshot()
+        self.assertEqual(self.vote({"Origin": self.base})[0], 401)
+        self.assertEqual(self.vote({"Cookie": "sid=" + self.sid})[0], 403)
+        self.assertEqual(self.req("/api/votes")[0], 401)
+
+
+class TestMigration3(unittest.TestCase):
+    def test_votes_table_added_and_data_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = dbm.connect(os.path.join(d, "a.db"))
+            for n, script in enumerate(dbm.MIGRATIONS[:2], 1):
+                db.executescript("BEGIN;" + script + "COMMIT;")
+                db.execute(f"PRAGMA user_version={n}")
+            db.execute("INSERT INTO users(steam_id, account_id, name, created, last_seen) VALUES (1, 2, 'x', 3, 3)")
+            dbm.migrate(db)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
+            self.assertEqual(db.execute("SELECT name FROM users").fetchone()[0], "x")
+            db.execute("INSERT INTO votes(user_id, match_id, exp, value, t) VALUES (1, 1, 'e', 'A', 1)")
+            db.close()

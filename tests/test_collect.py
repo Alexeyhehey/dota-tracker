@@ -27,7 +27,7 @@ def detail(mid):
 
 
 class CollectTest(unittest.TestCase):
-    def collect(self, rows, details, *, old=None, refetch=None, cfg=CFG):
+    def collect(self, rows, details, *, old=None, refetch=None, cfg=CFG, prof=None):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "p1.json"
             if old is not None:
@@ -38,7 +38,7 @@ class CollectTest(unittest.TestCase):
                     return rows
                 if url.startswith("matches/"):
                     return details[int(url.split("/")[1])]
-                return {"rank_tier": None}
+                return prof if prof is not None else {"rank_tier": None}
 
             with patch.object(collect, "DATA", tmp), patch.object(collect.od, "get", side_effect=get) as requests:
                 out, refetched = collect.collect_player(PLAYER, cfg, {}, {}, {}, {}, refetch)
@@ -50,6 +50,14 @@ class CollectTest(unittest.TestCase):
         out, _, _ = self.collect([row(1)], {1: match}, refetch={1}, cfg={**CFG, "goals": {"deaths_max": 6}})
         goal = out["heroes"]["67"]["goals"][-1]
         self.assertEqual((goal["target"], goal["value"], goal["ok"]), (6, 5, True))
+
+    def test_snapshot_has_profile_only_when_source_gave_strings(self):
+        info = {"personaname": "Remi", "avatarmedium": "https://avatars.steamstatic.com/h_medium.jpg", "avatar": 5}
+        out, _, _ = self.collect([], {}, prof={"rank_tier": None, "profile": info})
+        self.assertEqual(out["profile"], {"name": "Remi", "avatar": "https://avatars.steamstatic.com/h_medium.jpg"})
+        out, _, _ = self.collect([], {}, prof={"rank_tier": None, "profile": {"personaname": None}})
+        self.assertNotIn("profile", out)
+        self.assertNotIn("profile", self.collect([], {})[0])
 
     def test_missing_player_in_match_keeps_lite_with_unknown_outcome(self):
         out, _, _ = self.collect([row(1)], {1: {"players": []}}, refetch={1})

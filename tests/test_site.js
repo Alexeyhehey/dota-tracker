@@ -23,13 +23,16 @@ class Element {
   }
   get lastChild() { return this.childNodes.at(-1); }
   get textContent() { return this.childNodes.map((n) => n.textContent ?? n).join(""); }
-  set textContent(text) { this.childNodes = [String(text)]; }
+  set textContent(text) {
+    Element.log.push(String(text));
+    this.childNodes = [String(text)];
+  }
   append(...nodes) {
     for (const node of nodes) if (node instanceof Element) node.parent = this;
     this.childNodes.push(...nodes);
   }
   remove() { this.parent.childNodes = this.parent.childNodes.filter((n) => n !== this); }
-  setAttribute() {}
+  setAttribute(k, v) { (this.attrs ??= {})[k] = v; }
   addEventListener(event, fn) { this.events[event] = fn; }
   *walk() {
     yield this;
@@ -37,33 +40,51 @@ class Element {
   }
 }
 
-function setup(responses = []) {
+Element.log = [];
+
+// api: ответы сервера по ключу «МЕТОД /путь»: { status, json }; незаданные пути — 404, как на статическом сайте
+function setup(responses = [], api = {}) {
   const stored = new Map();
+  Element.log.length = 0;
   const localStorage = {
     getItem: (k) => stored.get(k),
     setItem: (k, v) => stored.set(k, v),
     removeItem: (k) => stored.delete(k),
   };
   const foot = new Element("footer");
+  const byId = { foot };
   const document = { createElement: (tag) => new Element(tag), createElementNS: (_, tag) => new Element(tag),
-    getElementById: () => foot };
-  const requests = [];
-  const fetch = async (_, req) => {
+    title: "", getElementById: (id) => (byId[id] ??= new Element(id)) };
+  const location = { hash: "", assigned: [], assign(url) { this.assigned.push(url); } };
+  const requests = [], calls = [];
+  const fetch = async (url, req) => {
+    if (url.startsWith("/api/")) {
+      const method = req?.method || "GET";
+      calls.push({ url, method, body: req?.body ? JSON.parse(req.body) : null });
+      const r = api[method + " " + url] || { status: 404 };
+      return { ok: (r.status || 200) < 400, status: r.status || 200, json: async () => r.json };
+    }
     requests.push(req);
     const next = responses.shift();
     if (next instanceof Error) throw next;
+    if (next?.status) return { ok: false, status: next.status, headers: { get: () => next.retryAfter ?? null },
+      text: async () => next.body || "" };
     return { ok: true, json: async () => ({ model: "фактическая", choices: [{ message: { content: next } }] }) };
   };
-  const load = new Function("document", "localStorage", "fetch",
-    app + "\nreturn { S, viewMatch, viewAb, viewHome, viewHero, checkReply, footer };");
-  const ui = load(document, localStorage, fetch);
+  const load = new Function("document", "localStorage", "fetch", "location",
+    app + "\nreturn { S, viewMatch, viewAb, viewHome, viewHero, viewAccount, setNav, render, loadMe, checkReply, footer, " +
+    "setSleep: (f) => { sleep = f; } };");
+  const ui = load(document, localStorage, fetch, location);
+  const delays = [];
+  ui.setSleep(async (sec) => { delays.push(sec); });
   const arm = { model: "groq:configured", prompt: "v1" };
-  ui.S.idx = {};
+  ui.S.idx = { players: [{ account_id: 7 }] };
   ui.S.p = { matches: [{ id: 1, hero: 67, win: false, parsed: true, flags: [{ sev: "warn", text: "GPM 400" }] }],
     heroes: {}, overview: { mmr: {} } };
   ui.S.c = { heroes: { 67: ["Spectre"], 8: ["Juggernaut"] }, items: {}, cfg_heroes: { 67: {}, 8: {} } };
-  ui.S.aiIn = { matches: { 1: facts }, arms: { A: arm, B: arm }, prompts: { v1: "Промпт" } };
-  return { ...ui, stored, requests, foot };
+  ui.S.aiIn = { matches: { 1: facts }, exp: "e1", arms: { A: arm, B: arm }, prompts: { v1: "Промпт" } };
+  ui.S.player = { account_id: 7 };
+  return { ...ui, stored, requests, foot, delays, calls, location, byId, document };
 }
 
 const find = (root, predicate) => [...root.walk()].find(predicate);
@@ -92,9 +113,9 @@ test("В06 — ключ остаётся в памяти и забывается
 });
 
 test("С11 — повтор после сбоя или плохого ответа дополняет готовый A", async () => {
-  for (const failed of [new Error("сбой"), "не JSON"]) {
+  for (const failed of [[new Error("сбой")], ["не JSON", "не JSON", "не JSON"]]) {
     const ok = JSON.stringify(reply);
-    const { viewMatch, stored, requests } = setup([ok, failed, ok]);
+    const { viewMatch, stored, requests } = setup([ok, ...failed, ok]);
     let root = viewMatch("1");
     password(root).value = "test";
     await click(root, "Разобрать");
@@ -103,7 +124,7 @@ test("С11 — повтор после сбоя или плохого ответ
     root = viewMatch("1");
     assert.ok(button(root, "Разобрать"));
     await click(root, "Разобрать");
-    assert.equal(requests.length, 3);
+    assert.equal(requests.length, 2 + failed.length);
     assert.deepEqual(Object.keys(JSON.parse(stored.get("dt_ai_local:1"))), ["A", "B"]);
     assert.equal(button(root, "Разобрать"), undefined);
   }
@@ -271,4 +292,296 @@ test("С07 — браузер проверяет метрику, исход, п�
   for (const g of [{ whyRu: "20 смертей." }, { whyRu: "я".repeat(201) }, { ruleId: "R-GPM" }, { ruleId: "R-OTHER" }]) {
     assert.equal(valid({ ...reply, goals: [{ ...goal, ...g }] }), false);
   }
+});
+
+const limit = (text, extra = {}) => ({ status: 429, body: text, ...extra });
+const wait15 = '{"error":{"message":"Rate limit reached for model on tokens per minute (TPM): Limit 8000, Used 7397, '
+  + 'Requested 2642. Please try again in 15.2925s. Need more tokens?","type":"tokens","code":"rate_limit_exceeded"}}';
+const run = async (responses) => {
+  const t = setup(responses);
+  const root = t.viewMatch("1");
+  password(root).value = "test";
+  await click(root, "Разобрать");
+  return { ...t, root };
+};
+
+test("Повтор — 429 ждёт срок из текста ответа и повторяет запрос, обе версии готовы за одно нажатие", async () => {
+  const ok = JSON.stringify(reply);
+  const { stored, delays, requests, root } = await run([ok, limit(wait15), ok]);
+  assert.equal(requests.length, 3);
+  assert.equal(delays.length, 1);
+  assert.ok(delays[0] >= 16 && delays[0] <= 17);
+  assert.deepEqual(Object.keys(JSON.parse(stored.get("dt_ai_local:1"))), ["A", "B"]);
+  assert.match(Element.log.join(" | "), /Лимит запросов Google Gemini, жду 16 с/);
+  assert.doesNotMatch(root.textContent, /Не получилось/);
+});
+
+test("Повтор — 429 без срока ждёт 21 с, срок больше минуты — сразу ошибка с числом", async () => {
+  const ok = JSON.stringify(reply);
+  let t = await run([limit("нет числа"), ok, ok]);
+  assert.deepEqual(t.delays, [21]);
+  t = await run([limit("Please try again in 300s")]);
+  assert.equal(t.requests.length, 1);
+  assert.deepEqual(t.delays, []);
+  assert.match(t.root.textContent, /Не получилось.*300/);
+});
+
+test("Повтор — заголовок retry-after важнее текста, 5xx ждёт 3 с и конечное число попыток", async () => {
+  const ok = JSON.stringify(reply);
+  let t = await run([limit(wait15, { retryAfter: "16" }), { status: 503 }, ok, ok]);
+  assert.deepEqual(t.delays, [17, 3]);
+  t = await run(Array(5).fill({ status: 503, body: "упал" }));
+  assert.equal(t.requests.length, 4);
+  assert.match(t.root.textContent, /Не получилось: .*503/);
+});
+
+test("Повтор — ответ A не прошёл проверку: ровно два запроса по A, готов A", async () => {
+  const bad = JSON.stringify({ ...reply, summaryRu: "Поражение, 77 смертей." });
+  const ok = JSON.stringify(reply);
+  const { stored, requests, root } = await run([bad, ok, ok]);
+  assert.equal(requests.length, 3);
+  assert.deepEqual(Object.keys(JSON.parse(stored.get("dt_ai_local:1"))), ["A", "B"]);
+  assert.match(Element.log.join(" | "), /Вариант A: ответ не прошёл проверку, пробую ещё раз \(2 из 3\)/);
+});
+
+test("Повтор — B трижды не прошёл проверку: ошибка с названием проверки, A остался", async () => {
+  const bad = JSON.stringify({ ...reply, summaryRu: "Поражение, 77 смертей." });
+  const { stored, requests, root } = await run([JSON.stringify(reply), bad, bad, bad]);
+  assert.equal(requests.length, 4);
+  assert.deepEqual(Object.keys(JSON.parse(stored.get("dt_ai_local:1"))), ["A"]);
+  assert.match(root.textContent, /Не получилось: вариант B.*числа не из фактов/);
+});
+
+test("Повтор — 400 «модель выдала не JSON» повторяется как негодный ответ, прочие 400 — ошибка", async () => {
+  // Тело снято с живого ответа Groq 07.12.2026.
+  const notJson = { status: 400, body: '{"error":{"message":"Failed to generate JSON. Please adjust your prompt. '
+    + 'See \'failed_generation\' for more details.","type":"invalid_request_error","code":"json_validate_failed"}}' };
+  const ok = JSON.stringify(reply);
+  let t = await run([ok, notJson, ok]);
+  assert.equal(t.requests.length, 3);
+  assert.deepEqual(Object.keys(JSON.parse(t.stored.get("dt_ai_local:1"))), ["A", "B"]);
+  assert.doesNotMatch(t.root.textContent, /Не получилось/);
+  t = await run([{ status: 400, body: '{"error":{"message":"model not found"}}' }, ok]);
+  assert.equal(t.requests.length, 1);
+  assert.match(t.root.textContent, /Не получилось: .*400.*model not found/);
+});
+
+/* ---------- режим сервера: кабинет, вход и выход, голосование ---------- */
+const me = { account_id: 7, steam_id: "7656119800000007", name: "Реми", avatar: "https://avatars.steamstatic.com/x.jpg",
+  admin: false, devices: [{ id: 5, name: "ПК", created: 1700000000 }, { id: 6, name: "Ноут", created: 1700000100 }] };
+const apiMe = (user) => ({ "GET /api/me": { json: { user } } });
+const tick = () => new Promise((done) => setImmediate(done));
+const links = (root) => [...root.walk()].filter((n) => n.tag === "a").map((n) => [n.textContent, n.href]);
+
+async function server(user, api = {}, responses = []) {
+  const t = setup(responses, { ...apiMe(user), "GET /api/votes": { json: { votes: {}, totals: {} } }, ...api });
+  await t.loadMe();
+  return t;
+}
+const nav = (t) => { t.setNav("home"); return t.byId.acct; };
+
+test("Шапка — статический режим: ни входа, ни кабинета, #/account не падает", async () => {
+  const t = setup();
+  await t.loadMe();
+  assert.equal(t.S.server, false);
+  assert.equal(nav(t).textContent, "");
+  assert.doesNotMatch(t.viewAccount().textContent, /Выйти|Обновить матчи/);
+  assert.equal(t.calls.length, 1);
+});
+
+test("Шапка — режим сервера без входа: ссылка «Войти через Steam»", async () => {
+  const t = await server(null);
+  assert.deepEqual(links(nav(t)), [["Войти через Steam", "/auth/steam"]]);
+  assert.match(t.viewAccount().textContent, /войдите через Steam/);
+});
+
+test("Шапка — со входом: имя ведёт на #/account, на чужой странице — на кабинет по своему id", async () => {
+  const t = await server(me);
+  assert.deepEqual(links(nav(t)), [["Реми", "#/account"]]);
+  assert.ok(find(nav(t), (n) => n.tag === "img" && n.src === me.avatar));
+  t.S.player = { account_id: 8 };
+  assert.deepEqual(links(nav(t)), [["Реми", "/u/7/#/account"]]);
+  assert.match(t.viewAccount().textContent, /чужая страница/);
+  assert.deepEqual(links(t.viewAccount()).at(-1), ["Перейти в свой кабинет", "/u/7/#/account"]);
+});
+
+test("Шапка — аватар только с адреса Steam", async () => {
+  const t = await server({ ...me, avatar: "https://evil.example/a.jpg" });
+  assert.equal(find(nav(t), (n) => n.tag === "img"), undefined);
+});
+
+test("Кабинет — профиль, устройства, приложение; «Выйти» шлёт POST /api/logout и уходит на /", async () => {
+  const t = await server(me, { "POST /api/logout": { json: { ok: true } },
+    "GET /api/u/7/status": { json: { synced: 1, queued: true, error: null } } });
+  const root = t.viewAccount();
+  await tick();
+  const text = root.textContent;
+  assert.match(text, /Steam ID: 7656119800000007/);
+  assert.match(text, /ПК/);
+  assert.match(text, /Ноут/);
+  assert.match(text, /идёт сбор/);
+  assert.ok(links(root).some(([, u]) => u.endsWith("/stable/DotaImprove-Setup.cmd")));
+  assert.ok(links(root).some(([, u]) => u === "https://www.dotabuff.com/players/7"));
+  assert.ok(password(root));
+  await click(root, "Выйти");
+  assert.deepEqual(t.calls.at(-1), { url: "/api/logout", method: "POST", body: null });
+  assert.deepEqual(t.location.assigned, ["/"]);
+});
+
+test("Кабинет — сбой выхода не уводит со страницы", async () => {
+  const t = await server(me, { "POST /api/logout": { status: 500 } });
+  const root = t.viewAccount();
+  await click(root, "Выйти");
+  assert.deepEqual(t.location.assigned, []);
+  assert.match(root.textContent, /Не удалось выйти/);
+});
+
+test("Кабинет — «Отвязать» шлёт id и убирает строку; последнее устройство — «Устройств нет»", async () => {
+  const t = await server(me, { "POST /api/device/revoke": { json: { ok: true } } });
+  const root = t.viewAccount();
+  await button(root, "Отвязать").events.click();
+  assert.deepEqual(t.calls.at(-1), { url: "/api/device/revoke", method: "POST", body: { id: 5 } });
+  assert.doesNotMatch(root.textContent, /ПК/);
+  assert.match(root.textContent, /Ноут/);
+  await button(root, "Отвязать").events.click();
+  assert.match(root.textContent, /Устройств нет/);
+});
+
+test("Кабинет — отказ сервера оставляет строку устройства", async () => {
+  const t = await server(me, { "POST /api/device/revoke": { status: 404 } });
+  const root = t.viewAccount();
+  await click(root, "Отвязать");
+  assert.match(root.textContent, /ПК/);
+  assert.match(root.textContent, /Не получилось отвязать/);
+});
+
+test("Кабинет — «Обновить матчи»: 200 и 429 дают свои сообщения", async () => {
+  const t = await server(me, { "POST /api/sync": { json: { ok: true } } });
+  let root = t.viewAccount();
+  await click(root, "Обновить матчи");
+  assert.match(root.textContent, /Сбор запущен, обновите страницу через минуту/);
+  const t2 = await server(me, { "POST /api/sync": { status: 429 } });
+  root = t2.viewAccount();
+  await click(root, "Обновить матчи");
+  assert.match(root.textContent, /не чаще раза в минуту/);
+});
+
+test("Обзор — имя игрока из снимка", () => {
+  const { S, viewHome } = setup();
+  S.p.profile = { name: "Реми", avatar: "https://avatars.steamstatic.com/x.jpg" };
+  assert.match(viewHome().textContent, /^Реми/);
+});
+
+test("Заголовок вкладки — «DotaImprove» и имя игрока; бренд и CSP аватаров в index.html", () => {
+  const t = setup();
+  global.window = { addEventListener() {}, scrollTo() {} };
+  try {
+    t.location.hash = "#/ab";
+    t.render();
+    assert.equal(t.document.title, "DotaImprove — A/B");
+    t.S.p.profile = { name: "Реми" };
+    t.location.hash = "#/account";
+    t.render();
+    assert.equal(t.document.title, "DotaImprove — Реми — кабинет");
+  } finally { delete global.window; }
+  const html = readFileSync(__dirname + "/../docs/index.html", "utf8");
+  assert.match(html, /<title>DotaImprove/);
+  assert.match(html, /class="brand"[^>]*>DotaImprove</);
+  assert.match(html, /img-src[^;]*https:\/\/avatars\.steamstatic\.com/);
+});
+
+const twoArms = (t) => {
+  t.stored.set("dt_ai_local:1", JSON.stringify({ A: armA, B: { ...armA, model: "модель B" } }));
+  return t.viewMatch("1");
+};
+
+test("Голосование — три кнопки, POST /api/vote с match_id, value, exp; «Ваш голос» и смена выбора", async () => {
+  const t = await server(me, { "POST /api/vote": { json: { ok: true } } });
+  const root = twoArms(t);
+  assert.match(root.textContent, /Какой разбор лучше/);
+  for (const name of ["Вариант A", "Вариант B", "Равны"]) assert.ok(button(root, name));
+  await click(root, "Вариант B");
+  const call = t.calls.at(-1);
+  assert.equal(call.url, "/api/vote");
+  assert.equal(call.body.match_id, 1);
+  assert.equal(call.body.value, "B");
+  assert.equal(call.body.exp, "e1");
+  assert.equal(call.body.models, "фактическая A, модель B");
+  assert.match(root.textContent, /Ваш голос: вариант B/);
+  assert.equal(button(root, "Вариант B").attrs["aria-pressed"], "true");
+  await click(root, "Равны");
+  assert.match(root.textContent, /Ваш голос: равны/);
+  assert.equal(button(root, "Вариант B").attrs["aria-pressed"], "false");
+  assert.deepEqual(t.S.sv.totals.e1, { A: 0, B: 0, "=": 1 });
+});
+
+test("Голосование — сбой запроса: сообщение, выбор не меняется", async () => {
+  const t = await server(me, { "POST /api/vote": { status: 500 } });
+  const root = twoArms(t);
+  await click(root, "Вариант A");
+  assert.match(root.textContent, /Не удалось отправить голос/);
+  assert.match(root.textContent, /Какой разбор лучше/);
+  assert.equal(t.S.sv.votes[1], undefined);
+});
+
+test("Голосование — уже сохранённый голос показан сразу", async () => {
+  const t = await server(me, { "GET /api/votes": { json: { votes: { 1: { value: "A", exp: "e1" } }, totals: {} } } });
+  assert.match(twoArms(t).textContent, /Ваш голос: вариант A/);
+});
+
+test("Голосование — без входа ссылка на вход, чужая страница тоже, кнопок нет", async () => {
+  for (const [user, player] of [[null, 7], [me, 8]]) {
+    const t = await server(user);
+    t.S.player = { account_id: player };
+    const root = twoArms(t);
+    assert.deepEqual(links(root).filter(([x]) => /Войдите/.test(x)), [["Войдите через Steam, чтобы проголосовать", "/auth/steam"]]);
+    assert.equal(button(root, "Вариант A"), undefined);
+  }
+});
+
+test("Голосование — в статическом режиме блока нет", async () => {
+  const t = setup();
+  await t.loadMe();
+  assert.doesNotMatch(twoArms(t).textContent, /Какой разбор лучше|Войдите/);
+});
+
+test("Голосование — блок появляется сразу после второго варианта", async () => {
+  const ok = JSON.stringify(reply);
+  const t = await server(me, {}, [ok, ok]);
+  const root = t.viewMatch("1");
+  assert.doesNotMatch(root.textContent, /Какой разбор лучше/);
+  password(root).value = "test";
+  await click(root, "Разобрать");
+  assert.ok(button(root, "Вариант A"));
+});
+
+test("#/ab в режиме сервера — что сравнивается, счёт и таблица своих голосов", async () => {
+  const t = await server(me, { "GET /api/votes": { json: {
+    votes: { 1: { value: "B", exp: "e1" }, 9: { value: "A", exp: "old" } },
+    totals: { e1: { A: 3, B: 4, "=": 1 } } } } });
+  t.S.aiIn.arms = { A: { model: "groq:m", prompt: "v1" }, B: { model: "groq:m", prompt: "v2" } };
+  const text = t.viewAb().textContent;
+  assert.match(text, /e1/);
+  assert.match(text, /Промпт: v2/);
+  assert.match(text, /Модель: groq:m/);
+  assert.match(text, /Ваши голоса.*Все игроки/);
+  assert.match(text, /34\s*1|3.*4.*1/);
+  assert.match(text, /Spectre/);
+  assert.match(text, /вариант B/);
+  assert.doesNotMatch(text, /вариант A.*вариант A.*вариант A.*вариант A/);
+  assert.doesNotMatch(text, /ai\.json/);
+});
+
+test("#/ab — без голосов подсказка, как голосовать; без входа — ссылка на вход", async () => {
+  let t = await server(me);
+  assert.match(t.viewAb().textContent, /нажмите «Разобрать»/);
+  t = await server(null);
+  assert.ok(links(t.viewAb()).some(([, u]) => u === "/auth/steam"));
+});
+
+test("#/ab — статический режим без ai.json: сообщение без имени файла", () => {
+  const { viewAb } = setup();
+  const text = viewAb().textContent;
+  assert.match(text, /Данных эксперимента пока нет/);
+  assert.doesNotMatch(text, /ai\.json/);
 });

@@ -22,6 +22,10 @@ Ctrl+C останавливает). Тесты: `python -m unittest tests.test_s
 Маршруты: `/` (вход или переход на свою страницу), `/auth/steam`, `/auth/steam/callback`, `POST /api/logout`,
 `/api/me`, `/u/<account_id>/` (сайт игрока; его `data/*.json` берутся из `DT_DATA/<account_id>/`),
 `/api/u/<account_id>/status`, `POST /api/sync` (собрать свои матчи сейчас), `/healthz`, остальное — файлы `docs/`.
+Кабинет и голоса (cookie-сессия, `Origin`): `GET /api/me` (имя, аватар, `devices` — неотозванные устройства),
+`POST /api/device/revoke` `{"id": N}` (200 или 404), `POST /api/logout` (форма — 303 на `/`, `fetch` — JSON),
+`POST /api/vote` `{"match_id", "value": A|B|=, "exp", "models"}` (200; 401 без входа; 400 неверное тело или чужой матч),
+`GET /api/votes` (`votes` свои, `totals` по всем; 401 без входа). Имя и аватар берутся из `profile` снимка игрока.
 
 Конвейер (`pipeline.py`): для игрока запускаются те же `tracker/collect.py`, `draft.py build` и `ai.py`, но с его
 каталогом данных (`DOTA_DATA`) и конфигом (`DOTA_CONFIG`). Задачи очереди: `sync` (после входа, по расписанию раз

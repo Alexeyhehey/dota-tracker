@@ -252,3 +252,35 @@ tr.click:hover td { background: var(--panel-2); }
 .keyform button:disabled { opacity: .5; cursor: wait; }
 .keyform button.ghost { color: var(--muted, inherit); }
 .keyform label { display: flex; gap: 6px; align-items: center; }
+
+/* страницы сервера: вход и выход */
+.btn { display: inline-block; padding: 8px 16px; border-radius: var(--r); border: 1px solid var(--accent);
+  color: var(--accent); font-weight: 600; }
+header.top .who { color: var(--muted); font-size: 14px; }
+header.top form.who { margin: 0; }
+header.top form.who button { font: inherit; font-size: 14px; padding: 4px 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--accent); cursor: pointer; }
+
+/* кабинет, шапка с аккаунтом, голосование на сервере */
+header.top .acct { margin-left: auto; display: flex; align-items: center; gap: 8px; min-width: 0; }
+header.top .acct a { display: inline-flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 10px;
+  border: 1px solid var(--line); border-radius: var(--r); }
+header.top .acct a span { overflow-wrap: anywhere; }
+.avatar { border-radius: 50%; flex: none; vertical-align: middle; }
+.who-name { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.panel .btn { font: inherit; background: none; cursor: pointer; margin: 6px 8px 6px 0; }
+.panel .btn:disabled { opacity: .5; cursor: wait; }
+.panel .links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.panel h3 { margin-top: 16px; }
+.panel .row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 8px 0; }
+.votes button { font: inherit; padding: 6px 14px; border: 1px solid var(--accent); border-radius: var(--r);
+  background: none; color: var(--accent); cursor: pointer; }
+.votes button:hover { background: var(--panel-2); }
+.votes button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+
+/* кнопки без своего оформления: один вид вместо серых системных */
+button { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg);
+  color: var(--accent); cursor: pointer; }
+button:hover { background: var(--panel-2); }
+button:disabled { opacity: .5; cursor: wait; }
+button.ghost { color: var(--muted); }

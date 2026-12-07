@@ -16,6 +16,7 @@ PASS_ENV = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "HOME", "USERPROFILE", "LANG", 
 FOLLOWUP = (120, 300, 600, 1200, 2700)  # повторы после сигнала о конце матча, секунды
 SYNC_EVERY = 3 * 3600
 ACTIVE = 7 * 86400
+AVATAR_PREFIX = "https://avatars.steamstatic.com/"
 ANCHOR = ("mmr_anchor", "anchor_time", "mmr_per_game", "mmr_target")
 
 
@@ -30,6 +31,23 @@ def matches(cfg, account_id):
             return json.load(f).get("matches", [])
     except FileNotFoundError:
         return None
+
+
+def save_profile(cfg, db, account_id):
+    """Имя и аватар из снимка игрока (ключ profile) в users; аватар — только со Steam CDN, имя до 60 символов."""
+    try:
+        with open(os.path.join(player_dir(cfg, account_id), "p%d.json" % int(account_id)), encoding="utf-8") as f:
+            prof = json.load(f).get("profile")
+    except FileNotFoundError:
+        return
+    if not isinstance(prof, dict):
+        return
+    name, avatar = prof.get("name"), prof.get("avatar")
+    name = name.strip()[:60] if isinstance(name, str) else ""
+    avatar = avatar if isinstance(avatar, str) and avatar.startswith(AVATAR_PREFIX) else ""
+    if name:
+        db.execute("UPDATE users SET name=? WHERE account_id=?", (name, account_id))
+    db.execute("UPDATE users SET avatar=? WHERE account_id=?", (avatar or None, account_id))
 
 
 def write_config(cfg, user):
@@ -75,6 +93,7 @@ def sync(cfg, db, account_id, run=run):
     write_config(cfg, user)
     before = matches(cfg, account_id)
     run(cfg, account_id, "collect.py")
+    save_profile(cfg, db, account_id)
     run(cfg, account_id, "draft.py", ["build"])
     if before is not None:  # первая синхронизация приносит историю, а не новые матчи
         known = {m["id"] for m in before}

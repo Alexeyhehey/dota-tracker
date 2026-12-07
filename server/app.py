@@ -30,11 +30,17 @@ CLIENT_PATHS = ("/api/v1/device/start", "/api/v1/device/poll", "/api/v1/device/r
                 "/api/v1/client/me")
 USER_PATH = re.compile(r"^/u/(\d{1,10})(/.*)?$")
 STATUS_PATH = re.compile(r"^/api/u/(\d{1,10})/status$")
-PAGE = ('<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">%s<title>Dota 2: трекер прогресса</title>'
-        '<link rel="stylesheet" href="/style.css"></head><body><main><h1>Dota 2: трекер прогресса</h1>%s</main>'
-        '</body></html>')
-LANDING = PAGE % ("", '<p><a href="/auth/steam">Войти через Steam</a></p><p class="muted">В настройках Dota 2 должен '
-                      'быть включён общий доступ к истории матчей, иначе сервису нечего показать.</p>')
+VOTE_VALUES = ("A", "B", "=")
+WHO = '<!--who-->'  # место строки «Вы вошли как …» в шапке
+PAGE = ('<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">%s<title>DotaImprove</title>'
+        '<link rel="stylesheet" href="/style.css"></head><body><header class="top"><a class="brand" href="/">DotaImprove</a>'
+        + WHO + '</header><main><h1>DotaImprove</h1>%s</main></body></html>')
+SETUP_URL = "https://github.com/Alexeyhehey/dota-tracker/releases/download/stable/DotaImprove-Setup.cmd"
+LANDING = PAGE % ("", '<p>Трекер прогресса в Dota 2: разбор каток, цели по героям, подсказки драфта.</p>'
+                      '<p><a class="btn" href="/auth/steam">Войти через Steam</a></p><p class="muted">В настройках Dota 2 должен '
+                      'быть включён общий доступ к истории матчей, иначе сервису нечего показать.</p>'
+                      '<p class="muted">Оверлей с подсказками во время игры — приложение для Windows: '
+                      '<a href="' + SETUP_URL + '">скачать установщик</a>.</p>')
 LINK = PAGE % ("", '<p>Привязать приложение «%s» к вашему аккаунту?</p><p class="muted">Подтверждайте, только если '
                    'сами только что запустили приложение и видите в нём этот же код: %s.</p>'
                    '<form method="post" action="/api/device/approve"><input type="hidden" name="code" value="%s">'
@@ -42,6 +48,12 @@ LINK = PAGE % ("", '<p>Привязать приложение «%s» к ваш�
 LINK_ASK = PAGE % ("", '<form method="get" action="/link"><p>Код из приложения: <input name="code" '
                        'autocomplete="off" maxlength="12"> <button>Дальше</button></p></form>%s')
 WAITING = PAGE % ('<meta http-equiv="refresh" content="10">', "<p>Собираем ваши матчи, страница обновится сама.</p>%s")
+
+
+def who(u):
+    """Строка шапки «Вы вошли как …» с кнопкой выхода (обычная форма: работает и без скриптов)."""
+    return ('<span class="who">Вы вошли как %s</span><form class="who" method="post" action="/api/logout">'
+            '<button>Выйти</button></form>' % html.escape(u["name"] or str(u["account_id"])))
 
 
 def device_code(raw):
@@ -100,6 +112,16 @@ def status(db, account_id):
     return {"synced": synced, "queued": bool(job and job["state"] in ("queued", "running")), "error": error}
 
 
+def votes(db, user_id):
+    """Голоса A/B: свои (по матчу — самый свежий) и счёт по всем пользователям сервера."""
+    mine = {str(r["match_id"]): {"value": r["value"], "exp": r["exp"]} for r in db.execute(
+        "SELECT match_id, value, exp FROM votes WHERE user_id=? ORDER BY t, rowid", (user_id,))}
+    totals = {}
+    for r in db.execute("SELECT exp, value, COUNT(*) n FROM votes GROUP BY exp, value"):
+        totals.setdefault(r["exp"], dict.fromkeys(VOTE_VALUES, 0))[r["value"]] = r["n"]
+    return {"votes": mine, "totals": totals}
+
+
 class Handler(BaseHTTPRequestHandler):
     timeout = 10  # чтение сокета
     server_version = "dota-tracker"
@@ -149,7 +171,15 @@ class Handler(BaseHTTPRequestHandler):
                 u = user_of(db, self.token("sid"), int(time.time()))
                 self.json({"user": None if u is None else {
                     "account_id": u["account_id"], "steam_id": str(u["steam_id"]), "name": u["name"],
-                    "admin": u["steam_id"] in self.server.cfg.admins}})
+                    "avatar": u["avatar"], "admin": u["steam_id"] in self.server.cfg.admins,
+                    "devices": [dict(r) for r in db.execute(
+                        "SELECT rowid AS id, name, created FROM devices WHERE user_id=? AND revoked=0 "
+                        "ORDER BY created DESC, rowid DESC", (u["id"],))]}})
+            elif url.path == "/api/votes":
+                u = user_of(db, self.token("sid"), int(time.time()))
+                if u is None:
+                    return self.send(401, b"login required\n")
+                self.json(votes(db, u["id"]))
             elif url.path == "/":
                 u = user_of(db, self.token("sid"), int(time.time()))
                 if u:
@@ -190,7 +220,8 @@ class Handler(BaseHTTPRequestHandler):
     def link(self, db, code):
         """Страница подтверждения кода устройства; без входа — сначала вход."""
         now = int(time.time())
-        if user_of(db, self.token("sid"), now) is None:
+        u = user_of(db, self.token("sid"), now)
+        if u is None:
             code = device_code(code)
             url = "/auth/steam" + ("?device=" + code if code else "")
             page = PAGE % ("", f'<p><a href="{url}">Войти через Steam и привязать приложение</a></p>')
@@ -198,9 +229,10 @@ class Handler(BaseHTTPRequestHandler):
         row = devices.pending(db, code, now) if code else None
         if row is None:
             note = '<p class="muted">Код не найден или устарел. Запросите новый в приложении.</p>' if code else ""
-            return self.send(200, (LINK_ASK % note).encode(), TYPES[".html"])
+            return self.send(200, (LINK_ASK % note).replace(WHO, who(u)).encode(), TYPES[".html"])
         shown = row["user_code"][:4] + "-" + row["user_code"][4:]
-        self.send(200, (LINK % (html.escape(row["name"] or "Dota Tracker"), shown, shown)).encode(), TYPES[".html"])
+        page = LINK % (html.escape(row["name"] or "Dota Tracker"), shown, shown)
+        self.send(200, page.replace(WHO, who(u)).encode(), TYPES[".html"])
 
     def bearer(self):
         kind, _, token = self.headers.get("Authorization", "").partition(" ")
@@ -301,13 +333,15 @@ class Handler(BaseHTTPRequestHandler):
         if not size.isdigit() or int(size) > MAX_BODY:
             return self.send(413, b"too large\n")
         token = self.token("sid")
-        if path not in ("/api/logout", "/api/sync", "/api/device/approve"):
+        if path not in ("/api/logout", "/api/sync", "/api/device/approve", "/api/device/revoke", "/api/vote"):
             return self.send(404, b"not found\n")
         db = dbm.connect(self.server.cfg.db)
         try:
             if path == "/api/logout":
                 if token:
                     db.execute("DELETE FROM sessions WHERE token_hash=?", (_hash(token),))
+                if self.headers.get("Content-Type", "").startswith("application/x-www-form-urlencoded"):
+                    return self.send(303, headers=[("Location", "/"), self.cookie("sid", "", 0)])  # форма из шапки
                 return self.send(200, b'{"ok": true}', JSON, [self.cookie("sid", "", 0)])
             u = user_of(db, token, now)
             if u is None:
@@ -316,7 +350,14 @@ class Handler(BaseHTTPRequestHandler):
                 ok = devices.approve(db, (self.body() or {}).get("code", ""), u["id"], now)
                 text = ("Готово: приложение привязано, окно можно закрыть." if ok
                         else "Код не найден или устарел. Запросите новый в приложении.")
-                return self.send(200 if ok else 410, (PAGE % ("", "<p>%s</p>" % text)).encode(), TYPES[".html"])
+                page = (PAGE % ("", "<p>%s</p>" % text)).replace(WHO, who(u))
+                return self.send(200 if ok else 410, page.encode(), TYPES[".html"])
+            if path == "/api/device/revoke":
+                data = self.body() or {}
+                ok = type(data.get("id")) is int and devices.revoke_own(db, data["id"], u["id"])
+                return self.send(200, b'{"ok": true}', JSON) if ok else self.send(404, b"not found\n")
+            if path == "/api/vote":
+                return self.vote(db, u, self.body(), now)
             key = str(u["account_id"])  # собрать свои матчи вне расписания, не чаще раза в минуту
             if db.execute("SELECT 1 FROM jobs WHERE kind='sync' AND key=? AND created > ?", (key, now - 60)).fetchone():
                 return self.send(429, b"too often\n")
@@ -324,6 +365,20 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, b'{"ok": true}', JSON)
         finally:
             db.close()
+
+    def vote(self, db, u, data, now):
+        """Голос A/B за разбор матча игрока; повторный голос за тот же матч и эксперимент заменяет прежний."""
+        data = data or {}
+        match_id, value, exp, models = (data.get(k) for k in ("match_id", "value", "exp", "models"))
+        models = "" if models is None else models
+        mine = pipeline.matches(self.server.cfg, u["account_id"]) or []
+        if (type(match_id) is not int or value not in VOTE_VALUES or type(exp) is not str or not 0 < len(exp) <= 40
+                or type(models) is not str or len(models) > 120 or not any(m.get("id") == match_id for m in mine)):
+            return self.send(400, b"bad vote\n")
+        db.execute("INSERT INTO votes(user_id, match_id, exp, value, models, t) VALUES (?, ?, ?, ?, ?, ?) "
+                   "ON CONFLICT(user_id, match_id, exp) DO UPDATE SET value=excluded.value, models=excluded.models, "
+                   "t=excluded.t", (u["id"], match_id, exp, value, models, now))
+        self.send(200, b'{"ok": true}', JSON)
 
     def other(self):
         self.send(405, b"method not allowed\n", headers=[("Allow", "GET, POST")])

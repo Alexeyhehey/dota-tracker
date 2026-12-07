@@ -28,6 +28,11 @@ CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE device_codes (
     device_hash TEXT PRIMARY KEY, user_code TEXT NOT NULL UNIQUE, name TEXT,
     user_id INTEGER REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL);
+""", """
+CREATE TABLE votes (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, match_id INTEGER NOT NULL,
+    exp TEXT NOT NULL, value TEXT NOT NULL, models TEXT, t INTEGER NOT NULL,
+    PRIMARY KEY (user_id, match_id, exp));
 """]
 
 
