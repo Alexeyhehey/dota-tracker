@@ -2,6 +2,8 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 from tracker import installed, launcher
 
@@ -22,6 +24,19 @@ class InstalledUpdateTest(unittest.TestCase):
         self.client = installed.Installed(self.root, clock=lambda: self.now)
         self.state = launcher.load_state(self.root)
         self.client.check_updates = lambda: None
+
+    def test_capture_toggle_is_opt_in_and_persists(self):
+        self.assertFalse(self.client.settings["capture"])
+        selected = Mock()
+        selected.get.return_value = True
+        panel = SimpleNamespace(client=self.client, capture=selected, capture_label=Mock())
+        installed.Panel.save_capture(panel)
+        new_client = installed.Installed(self.root)
+        self.assertTrue(new_client.settings["capture"])
+        self.assertEqual(new_client.settings["gsi_port"], 3011)
+        selected.get.return_value = False
+        installed.Panel.save_capture(panel)
+        self.assertFalse(installed.Installed(self.root).settings["capture"])
 
     def test_downloaded_version_waits_until_idle(self):
         self.client.pending = "0.1.1"

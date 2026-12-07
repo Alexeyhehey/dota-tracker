@@ -58,7 +58,10 @@ def deaths_word(n):
 
 def pro_lh_at(lh, minute, col):
     """Темп крипов по доступным точкам 0/10/20/30 (col 0 = p50, 1 = p75, 2 = p90)."""
-    pts = [(0, 0)] + [(t, q[col]) for t in (10, 20, 30) if (q := lh.get(str(t))) and q[col] is not None]
+    pts = [(0, 0)] + [(t, q[col]) for t in (10, 20, 30)
+                     if (q := lh.get(str(t))) and len(q) > col and q[col] is not None]
+    if len(pts) == 1:
+        return None
     for (t0, v0), (t1, v1) in zip(pts, pts[1:]):
         if minute <= t1:
             return v0 + (v1 - v0) * (minute - t0) / (t1 - t0)

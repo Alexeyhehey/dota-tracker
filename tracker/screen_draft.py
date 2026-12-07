@@ -70,7 +70,10 @@ LAYOUTS = {
 # Та же часть горизонтального портрета 256×144 с CDN, что видна во внутренней части слота.
 REF_CROP = (0.1, 0.1, 0.8, 0.65)  # (x, y, ширина, высота) долями, как в crop()
 FEATURES_VERSION += ":%dx%d:%s" % (SAMPLE_W, SAMPLE_H, ",".join(map(str, REF_CROP)))
-EMPTY_DEVIATION = 26.0  # разброс яркости ниже — пустой слот: на снимках 05.12 пустые 2.6–22.8, портреты 30.5–56 (эталоны от 27.6)
+EMPTY_DEVIATION = 20.0
+LOW_CONTRAST_DEVIATION = 26.0  # в зоне пересечения пустых слотов и тёмных портретов требуем более уверенное совпадение
+LOW_CONTRAST_DISTANCE = 800.0
+LOW_CONTRAST_MARGIN = 600.0
 EMPTY_BRIGHTNESS = 18.0  # средняя яркость ниже этого — тёмный пустой слот (демо, тренировка), не портрет
 
 
@@ -316,6 +319,9 @@ def _scan(strip, references, layout, sides=("radiant", "dire"), with_slots=False
         if deviation < EMPTY_DEVIATION:
             continue
         key, distance, margin = _best_by_features(needle, prepared)
+        if deviation < LOW_CONTRAST_DEVIATION and (
+                distance > LOW_CONTRAST_DISTANCE or not LOW_CONTRAST_MARGIN <= margin < math.inf):
+            continue
         if key is not None and distance <= MAX_DISTANCE and margin >= MARGIN:
             picks["radiant" if index < 5 else "dire"].append((index % 5, key, distance))
     slots = {}

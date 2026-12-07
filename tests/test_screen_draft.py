@@ -123,6 +123,25 @@ class RecognitionTest(unittest.TestCase):
         self.assertEqual(result["dire"], list(self.refs)[5:])
         self.assertTrue(result["confident"])
 
+    def test_low_contrast_portrait_requires_a_clear_match(self):
+        # A dim portrait can have as little contrast as a textured empty slot.
+        hero = self.refs["hero09"]
+        darkened = sd.Image(hero.width, hero.height, bytes(round(value * 0.65) for value in hero.rgb))
+        strip = synthetic_strip({**self.refs, "hero09": darkened})
+        slot = sd.crop(strip, sd.LAYOUTS["pick"][9])
+        deviation, _ = sd._signature(slot)
+        self.assertGreaterEqual(deviation, sd.EMPTY_DEVIATION)
+        self.assertLess(deviation, sd.LOW_CONTRAST_DEVIATION)
+        prepared = {key: sd.ref_features(image) for key, image in self.refs.items()}
+        result = sd.recognize(strip, prepared, sides=("dire",))
+        self.assertEqual(result["dire"], list(self.refs)[5:])
+
+        similar = tuple(0.7 * a + 0.3 * b for a, b in zip(prepared["hero09"], prepared["hero08"]))
+        result = sd.recognize(strip, {**prepared, "similar": similar}, sides=("dire",))
+        self.assertEqual(result["dire"], list(self.refs)[5:9])
+        result = sd.recognize(strip, {"hero09": prepared["hero09"]}, sides=("dire",))
+        self.assertEqual(result["dire"], [])
+
     def test_empty_slots_do_not_match(self):
         strip = sd.Image(2048, 81, bytes((12, 14, 18)) * (2048 * 81))
         result = sd.recognize(strip, self.refs)

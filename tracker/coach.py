@@ -203,9 +203,12 @@ class Coach:
                     continue
                 last_hits = int(last_hits)
                 level = goal_level(self.levels.get(hero_id) or {}, minute)
-                target = round(pro_lh_at(lh_bench, minute, level))
+                pace = pro_lh_at(lh_bench, minute, level)
+                target = None if pace is None else round(pace)
                 self.said_checkpoints.add(minute)
                 self.checkpoint_results[minute] = {"last_hits": last_hits, "target": target, "level": level}
+                if target is None:
+                    continue
                 if last_hits >= target:
                     phrase = "%s минут. Крипов %d — %s, так держать." % (
                         MINUTE_NAMES[minute], last_hits, ("не ниже медианы профи", "уровень лучшей четверти профи")[level])
@@ -231,11 +234,13 @@ class Coach:
         if not self.log_path:
             return
         hero = (self.config.get("heroes", {}).get(str(self.hero_id)) or {}).get("name", str(self.hero_id))
-        results = " | ".join(
-            "%d мин: %d/%d" % (minute, self.checkpoint_results[minute]["last_hits"],
-                               self.checkpoint_results[minute]["target"])
-            for minute in CHECKPOINTS if minute in self.checkpoint_results
-        ) or "контрольных точек нет"
+        checkpoints = []
+        for minute, result in sorted(self.checkpoint_results.items()):
+            text = "%d мин: %d" % (minute, result["last_hits"])
+            if result["target"] is not None:
+                text += "/%d" % result["target"]
+            checkpoints.append(text)
+        results = " | ".join(checkpoints) or "контрольных точек нет"
         os.makedirs(os.path.dirname(self.log_path), exist_ok=True)
         trim_log(self.log_path)
         with open(self.log_path, "a", encoding="utf-8") as f:

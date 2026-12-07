@@ -124,6 +124,12 @@ class Panel:
         self.dota_label = ttk.Label(frame, text="Dota → параметры запуска → -gamestateintegration",
                                    wraplength=390)
         self.dota_label.pack(anchor="w", pady=(4, 10))
+        self.capture = tk.BooleanVar(master=self.window, value=client.settings["capture"])
+        ttk.Checkbutton(frame, text="Распознавать пики врагов до горна", variable=self.capture,
+                        command=self.save_capture).pack(anchor="w")
+        self.capture_label = ttk.Label(frame, text="Используется только верхняя полоса игры до горна.",
+                                       wraplength=390)
+        self.capture_label.pack(anchor="w", pady=(4, 10))
         self.check = ttk.Button(frame, text="Проверить обновления", command=self.check_now)
         self.check.pack(anchor="w")
         self.update_label = ttk.Label(frame, text="", wraplength=390)
@@ -193,6 +199,16 @@ class Panel:
             self.dota_label.configure(text="Настройки записаны. Добавь -gamestateintegration и перезапусти Dota.")
         except (OSError, ValueError) as exc:
             self.dota_label.configure(text=f"Не удалось настроить GSI. {exc}")
+
+    def save_capture(self):
+        try:
+            self.client.settings = settings.save(str(self.client.profile / "settings.json"),
+                                                 {**self.client.settings, "capture": self.capture.get()})
+        except OSError:
+            self.capture.set(self.client.settings["capture"])
+            self.capture_label.configure(text="Не удалось сохранить настройку захвата.")
+            return
+        self.capture_label.configure(text="Настройка сохранена. Перезапусти DotaImprove после матча.")
 
     def check_now(self):
         self.update_label.configure(text="Проверяем стабильный канал…")

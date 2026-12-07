@@ -30,12 +30,13 @@ def chance(model, radiant, mine, enemies, minute=None, kill_diff=0):
     """Вероятность победы своей команды. mine, enemies — id известных героев; minute None — до горна (только драфт);
     kill_diff — свой счёт убийств минус чужой."""
     side = 1 if radiant else -1
-    w = model["draft"]["heroes"]
-    z = side * model["draft"]["bias"] + sum(w.get(str(h), 0) for h in mine) - sum(w.get(str(h), 0) for h in enemies)
-    if minute is not None:
+    if minute is None:
+        w = model["draft"]["heroes"]
+        z = side * model["draft"]["bias"] + sum(w.get(str(h), 0) for h in mine) - sum(w.get(str(h), 0) for h in enemies)
+    else:
         live = model["live"]
         t = min(max(minute, 0), live["max_min"]) / live["max_min"]
-        z = side * live["bias"] + live["draft"] * z + kill_diff * (live["kills"] + live["kills_time"] * t)
+        z = side * live["bias"] + kill_diff * (live["kills"] + live["kills_time"] * t)
     return 1 / (1 + math.exp(-max(-30, min(30, z))))
 
 
@@ -49,6 +50,10 @@ class Fights:
 
     def feed(self, clock, own, enemy, before, after):
         """Новый счёт: own/enemy — убийства своей и чужой команды, before/after — шанс до и после этого пакета."""
+        if self.score is not None and (own < self.score[0] or enemy < self.score[1]):
+            self.deaths.clear()
+            self.last = None
+            self.score = None
         if self.score is not None and (own, enemy) != self.score:
             self.deaths = [d for d in self.deaths if clock - d[0] <= FIGHT_SEC]
             won, lost = max(0, own - self.score[0]), max(0, enemy - self.score[1])

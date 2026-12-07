@@ -60,6 +60,14 @@ class OverlayTest(unittest.TestCase):
         self.assertIn(("Крипы 50 / 48 (+2)", overlay.GOOD), lines)
         self.assertFalse(any(t.startswith("К 15:00") for t in self.texts()))
 
+    def test_missing_farm_benchmark_keeps_raw_checkpoints(self):
+        self.m.bench = self.m.coach.bench = {}
+        self.m.handle(state(10, 45))
+        self.assertEqual(self.m.frame()["cs"]["lh"], 45)
+        self.assertIsNone(self.m.frame()["cs"]["pace"])
+        self.m.handle(state(12, 56, game_state=overlay.POST_GAME))
+        self.assertIn("10 мин 45 крипов", self.texts()[-1])
+
     def test_no_toast_during_game(self):
         self.m.handle(state(10, 40))
         self.assertFalse(any(t.startswith("»") for t in self.texts()))
@@ -290,14 +298,14 @@ class DraftPanelTest(unittest.TestCase):
         self.assertEqual([e["name"] for e in d["enemies"]], ["Sven", "Lion", "Riki"])
         self.assertEqual(len(d["tips"]), 3)
         self.assertIsNone(f["note"])  # цель на игру заменена советами
-        self.assertIn(("Враги: Sven, Lion, Riki", overlay.MUTED), f["lines"])
+        self.assertIn(("ВРАГИ 3/5 · Sven, Lion, Riki", overlay.MUTED), f["lines"])
 
     def test_frame_without_enemy_data_shows_goal_and_muted_line(self):
         st = state(0, game_state=overlay.HERO_SELECTION)
         self.m.handle(st)
         f = self.m.frame()
         self.assertEqual(f["header"]["clock"], "выбор героев")
-        self.assertEqual(f["draft"], {"known": False, "source": "screen", "pick": None, "threat": None,
+        self.assertEqual(f["draft"], {"known": False, "source": "screen", "status": overlay.NO_DRAFT_TEXT, "pick": None, "threat": None,
                                       "tips": [], "enemies": []})
         self.assertEqual(f["note"]["text"], "Не умирай")
         self.assertIn((overlay.NO_DRAFT_TEXT, overlay.MUTED), f["lines"])

@@ -170,8 +170,7 @@ def fit():
     wd = fit_logistic([(x, y) for _m, x, y in rows], len(index) + 1, l2)
     base = score(test, [math.log(sum(y for _x, y in train) / (len(train) - sum(y for _x, y in train)))] + [0.0] * len(index))
 
-    # В игре: только счёт и минута. Веса героев из рейтинговых матчей на профессиональных не работают, поэтому
-    # драфт здесь не признак: оверлей прибавляет логит драфта как есть (допущение), и на горне шанс не прыгает.
+    # В игре: только счёт и минута. Оверлей использует эту же формулу без рангового логита драфта.
     live = []
     for mid, g in games.items():
         kd = k = 0
@@ -192,7 +191,7 @@ def fit():
         "source": "OpenDota explorer: рейтинговые матчи (драфт) и профессиональные матчи (счёт по минутам)",
         "draft": {"bias": round(wd[0], 4), "heroes": {str(h): round(wd[index[h]], 4) for h in heroes},
                   "matches": len(rows), "l2": l2, "test": draft_score, "test_base": base},
-        "live": {"bias": 0.0, "draft": 1.0, "kills": round(wl[1], 4), "kills_time": round(wl[2], 4),
+        "live": {"bias": round(wl[0], 4), "kills": round(wl[1], 4), "kills_time": round(wl[2], 4),
                  "max_min": MAX_MIN, "matches": len(games), "test": live_score, "test_base": live_base}})
     print("записан", OUT)
 
