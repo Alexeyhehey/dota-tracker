@@ -94,15 +94,15 @@ class SetupScriptTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_beta.setup_script(self.archive, "https://example.com/a'b.zip", "1.2.3")
 
-    def run_setup(self, url, target):
+    def run_setup(self, url, target, **extra):
         script = self.tmp / "DotaImprove-Setup.cmd"
         script.write_bytes(build_beta.setup_script(self.archive, url, "1.2.3").encode("utf-8"))
         env = dict(os.environ, DOTAIMPROVE_TEST=str(target))
+        env.update({name.upper(): value for name, value in extra.items()})  # os.environ в Windows хранит имена заглавными
         return subprocess.run(["cmd", "/c", str(script)], env=env, stdin=subprocess.DEVNULL, capture_output=True,
                               timeout=120).returncode
 
-    @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
-    def test_setup_installs_makes_shortcut_and_refuses_a_changed_archive(self):
+    def serve(self):
         class Quiet(http.server.SimpleHTTPRequestHandler):
             def log_message(self, *args):
                 pass
@@ -112,7 +112,28 @@ class SetupScriptTest(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        url = "http://127.0.0.1:%d/app.zip" % server.server_address[1]
+        return "http://127.0.0.1:%d/app.zip" % server.server_address[1]
+
+    @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    def test_setup_survives_powershell_7_modules_in_the_environment(self):
+        # Запуск из терминала PowerShell 7 (или Codex) оставляет в PSModulePath его модули;
+        # Windows PowerShell находит там Get-FileHash, загрузить не может, и установка падает на проверке суммы.
+        module = self.tmp / "ps7" / "Microsoft.PowerShell.Utility"
+        module.mkdir(parents=True)
+        (module / "Microsoft.PowerShell.Utility.psd1").write_text(
+            '@{ModuleVersion = "7.0.0.0"; GUID = "1da87e53-152b-403e-98dc-74d7b4d63d59"; '
+            'CompatiblePSEditions = @("Core"); PowerShellVersion = "3.0"; '
+            'CmdletsToExport = @("Invoke-Expression", "Write-Host", "Invoke-WebRequest", "Get-FileHash"); '
+            'NestedModules = @("Microsoft.PowerShell.Commands.Utility.dll")}', encoding="ascii")
+        path = "%s;%s" % (module.parent, os.environ.get("PSModulePath", ""))
+        target = self.tmp / "установка"
+        target.mkdir()
+        self.assertEqual(self.run_setup(self.serve(), target, PSModulePath=path), 0)
+        self.assertTrue((target / "DotaImprove" / "launcher.pyw").is_file())
+
+    @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    def test_setup_installs_makes_shortcut_and_refuses_a_changed_archive(self):
+        url = self.serve()
         target = self.tmp / "папка пользователя"
         target.mkdir()
         self.assertEqual(self.run_setup(url, target), 0)
