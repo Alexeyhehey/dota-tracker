@@ -179,6 +179,12 @@ class TestLogin(ServerCase):
         other = "https://steamcommunity.com/openid/id/%d" % (STEAM_ID + 1)
         self.assertDenied(openid_params(self.base, **{"openid.identity": other}))
 
+    def test_steam_callback_must_match_login_state_in_signed_return_url(self):
+        valid_callback = openid_params(self.base)
+        self.assertDenied(valid_callback, state="other", cookie_state="other")
+        self.assertEqual(self.opener.requests, [])
+        self.assertEqual(self.callback(valid_callback)[0], 302)
+
     def test_denied_return_to(self):
         for back in ("https://evil.example/auth/steam/callback?state=s1", self.base + "/auth/steam/callbackx",
                      self.base + ".evil.example/auth/steam/callback", self.base + "/other"):

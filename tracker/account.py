@@ -2,6 +2,7 @@
 Токен устройства лежит в файле под DPAPI (dpapi.py); в настройки и логи он не попадает."""
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -19,25 +20,35 @@ class Unlinked(Exception):
     """Сервер не признал токен: приложение нужно привязать заново."""
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 def check_base(base_url):
     """Токен уходит только по https; http разрешён лишь для своего компьютера (разработка и тесты)."""
     url = urllib.parse.urlsplit(base_url)
+    if (not url.hostname or url.username is not None or url.password is not None
+            or url.query or url.fragment or url.path not in ("", "/")):
+        raise ValueError("Нужен базовый адрес сервера без пути и параметров")
     if url.scheme == "https" or (url.scheme == "http" and url.hostname in ("127.0.0.1", "localhost")):
         return base_url.rstrip("/")
     raise ValueError("адрес сервера должен быть https")
 
 
-def post(base_url, path, body, token=None, opener=urllib.request.urlopen):
+def post(base_url, path, body, token=None, opener=None):
     """POST с JSON; ответ — (код, dict). Сетевые сбои — OSError."""
     headers = {"Content-Type": "application/json", "User-Agent": "dota-tracker-client"}
     if token:
         headers["Authorization"] = "Bearer " + token
     req = urllib.request.Request(check_base(base_url) + path, json.dumps(body).encode(), headers, method="POST")
+    opener = opener or urllib.request.build_opener(NoRedirect).open
     try:
         with opener(req, timeout=TIMEOUT) as reply:
             code, raw = reply.status, reply.read(MAX_REPLY)
     except urllib.error.HTTPError as e:
-        code, raw = e.code, b""
+        with e:
+            code, raw = e.code, b""
     try:
         data = json.loads(raw or b"{}")
     except ValueError:
@@ -49,9 +60,11 @@ def link(base_url, token_path, name, show, post=post, sleep=time.sleep, clock=ti
     """Поток кода устройства: show(код, адрес страницы) показывает человеку, что ввести.
     True — привязано, токен сохранён; False — код истёк или сервер отказал."""
     code, start = post(base_url, "/api/v1/device/start", {"name": name})
-    if code != 200 or not start.get("device_code"):
+    verify_url = check_base(base_url) + "/link"
+    if (code != 200 or not start.get("device_code") or start.get("verify_url") != verify_url
+            or not re.fullmatch(r"[A-Z2-9]{4}-[A-Z2-9]{4}", str(start.get("user_code", "")))):
         return False
-    show(start["user_code"], start["verify_url"])
+    show(start["user_code"], verify_url)
     deadline = clock() + start.get("expires_in", 600)
     while clock() < deadline:
         sleep(max(1, start.get("interval", 5)))
@@ -87,6 +100,10 @@ def call(base_url, token_path, path, body, post=post):
     if code != 200:
         raise OSError("сервер ответил %d" % code)
     return reply
+
+
+def profile(base_url, token_path):
+    return call(base_url, token_path, "/api/v1/client/me", {})
 
 
 def match_end(base_url, token_path, match_id, version, post=post):

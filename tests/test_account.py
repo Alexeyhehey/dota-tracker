@@ -2,6 +2,7 @@
 import os
 import sys
 import threading
+import urllib.parse
 import unittest
 from unittest.mock import patch
 
@@ -9,9 +10,9 @@ from server import devices
 from tracker import account, dpapi
 
 try:
-    from test_server import STEAM_ID, ServerCase
+    from test_server import STEAM_ID, ServerCase, nonce, openid_params
 except ImportError:  # запуск как tests.test_account
-    from tests.test_server import STEAM_ID, ServerCase
+    from tests.test_server import STEAM_ID, ServerCase, nonce, openid_params
 
 AID = STEAM_ID - 76561197960265728
 
@@ -75,6 +76,27 @@ class LinkTest(AccountCase):
         with patch.object(dpapi, "load_token", lambda path: token):  # украденная копия отозванного токена
             with self.assertRaises(account.Unlinked):
                 account.match_end(self.base, self.token_path, 1, "0.1.0")
+
+    def test_first_login_returns_browser_to_device_confirmation(self):
+        _, device = account.post(self.base, "/api/v1/device/start", {"name": "beta"})
+        code = device["user_code"].replace("-", "")
+        status, _, page = self.req("/link?code=" + device["user_code"])
+        self.assertEqual(status, 200)
+        self.assertIn(("/auth/steam?device=" + code).encode(), page)
+        _, start, _ = self.req("/auth/steam?device=" + code)
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(start.getheader("Location")).query)
+        return_to = query["openid.return_to"][0]
+        cookies = "; ".join(v.split(";", 1)[0] for k, v in start.getheaders() if k == "Set-Cookie")
+        state = urllib.parse.parse_qs(urllib.parse.urlsplit(return_to).query)["state"][0]
+        params = openid_params(self.base, **{"openid.return_to": return_to, "openid.response_nonce": nonce(tail="device")})
+        status, finish, _ = self.req("/auth/steam/callback?" + urllib.parse.urlencode({**params, "state": state}),
+                                     headers={"Cookie": cookies})
+        self.assertEqual(status, 302)
+        self.assertEqual(finish.getheader("Location"), "/link?code=" + code)
+
+    def test_profile_uses_linked_steam_account(self):
+        self.assertTrue(self.link())
+        self.assertEqual(account.profile(self.base, self.token_path), {"account_id": AID, "name": None})
 
     def test_not_approved_code_expires(self):
         with patch.object(devices, "CODE_TTL", 20):

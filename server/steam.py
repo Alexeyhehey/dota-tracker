@@ -24,19 +24,19 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def return_url(base_url):
-    return base_url + "/auth/steam/callback"
+def return_url(base_url, state):
+    return base_url + "/auth/steam/callback?" + urllib.parse.urlencode({"state": state})
 
 
 def login_url(base_url, state):
     """Адрес Steam, куда браузер уходит входить; state вернётся в return_to."""
     return PROVIDER + "?" + urllib.parse.urlencode({
         "openid.ns": "http://specs.openid.net/auth/2.0", "openid.mode": "checkid_setup",
-        "openid.return_to": return_url(base_url) + "?" + urllib.parse.urlencode({"state": state}),
+        "openid.return_to": return_url(base_url, state),
         "openid.realm": base_url, "openid.identity": IDENTIFIER_SELECT, "openid.claimed_id": IDENTIFIER_SELECT})
 
 
-def _check_local(params, base_url, db, now):
+def _check_local(params, expected_return, now):
     """Все проверки до запроса к Steam; возвращает SteamID64 (int)."""
     if params.get("openid.mode") != "id_res":
         raise LoginError("mode")
@@ -46,9 +46,7 @@ def _check_local(params, base_url, db, now):
     m = CLAIMED.match(claimed)
     if not m or params.get("openid.identity") != claimed:
         raise LoginError("claimed_id")
-    ret = return_url(base_url)
-    back = params.get("openid.return_to", "")
-    if back != ret and not back.startswith(ret + "?"):
+    if params.get("openid.return_to") != expected_return:
         raise LoginError("return_to")
     if not SIGNED <= set(params.get("openid.signed", "").split(",")):
         raise LoginError("signed")
@@ -59,17 +57,24 @@ def _check_local(params, base_url, db, now):
         raise LoginError("response_nonce") from None
     if abs(now - issued) > NONCE_MAX_AGE:
         raise LoginError("response_nonce устарел")
+    return int(m.group(1))
+
+
+def consume_nonce(db, nonce, now):
     db.execute("DELETE FROM nonces WHERE seen < ?", (now - 3 * NONCE_MAX_AGE,))
     try:
         db.execute("INSERT INTO nonces(value, seen) VALUES (?, ?)", (nonce, now))
     except sqlite3.IntegrityError:
         raise LoginError("response_nonce повторён") from None
-    return int(m.group(1))
 
 
-def verify(params, base_url, db, opener=None, now=None):
+def verify(params, base_url, db, opener=None, now=None, *, state):
     """Проверяет ответ Steam (params — словарь openid.* -> строка); возвращает SteamID64 или бросает LoginError."""
-    steam_id = _check_local(params, base_url, db, int(now if now is not None else time.time()))
+    now = int(now if now is not None else time.time())
+    steam_id = _check_local(params, return_url(base_url, state), now)
+    nonce = params["openid.response_nonce"]
+    if db.execute("SELECT 1 FROM nonces WHERE value=?", (nonce,)).fetchone():
+        raise LoginError("response_nonce повторён")
     opener = opener or urllib.request.build_opener(_NoRedirect)
     form = {k: v for k, v in params.items() if k.startswith("openid.")}
     form["openid.mode"] = "check_authentication"
@@ -81,6 +86,7 @@ def verify(params, base_url, db, opener=None, now=None):
         raise LoginError(f"Steam недоступен: {e}") from None
     if "is_valid:true" not in text.splitlines():
         raise LoginError("Steam не подтвердил")
+    consume_nonce(db, nonce, now)
     return steam_id
 
 
