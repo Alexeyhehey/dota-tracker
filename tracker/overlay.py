@@ -42,6 +42,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from coach import (CHECKPOINTS, HERO_IDS, PORT, POST_GAME, PRE_GAME, ROOT, Coach, GSIServer,  # noqa: E402
                    goal_level, item_names, load_json, trim_log)
+import overlay_trace  # noqa: E402
 import paths  # noqa: E402
 from icons import Heroes, IconStore, load_const  # noqa: E402
 from rules import pro_lh_at  # noqa: E402
@@ -66,7 +67,8 @@ TOPMOST_CHECK_SEC = 5  # как часто проверять topmost (подн�
 RELOAD_CHECK_SEC = 60  # как часто смотреть, не обновился ли код оверлея
 LOG_PATH = os.path.join(paths.LOG_DIR, "overlay.log")
 LOG_EVERY_SEC = 60    # одна и та же ошибка цикла пишется в лог не чаще раза в минуту
-WATCHED_FILES = ("overlay.py", "coach.py", "rules.py", "draft.py", "draft_core.py", "icons.py", "screen_draft.py", "winprob.py", "paths.py")
+WATCHED_FILES = ("overlay.py", "coach.py", "rules.py", "draft.py", "draft_core.py", "icons.py", "screen_draft.py", "winprob.py", "paths.py",
+                 "overlay_trace.py")
 
 GOOD, BAD, WARN, TEXT, MUTED = "good", "bad", "warn", "text", "muted"
 COLORS = {GOOD: "#6fdc8c", BAD: "#ff6b6b", WARN: "#ffca5c", TEXT: "#eef1f5", MUTED: "#b4bcc8"}
@@ -105,6 +107,7 @@ def log_error(where, exc):
     if now - _last_logged.get(where, -LOG_EVERY_SEC) < LOG_EVERY_SEC:
         return
     _last_logged[where] = now
+    overlay_trace.emit("error", where=where, error="%s: %s" % (type(exc).__name__, exc))
     try:
         os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
         trim_log(LOG_PATH)
@@ -301,11 +304,14 @@ class OverlayModel:
                     self._new_match(match_id)
             if game_state:
                 self._game_state = game_state
+            if overlay_trace.enabled():
+                self._trace_gsi(state, match_id, game_state)
             if (self.screen_draft is not None and not self._capture_closed
                     and game_state in DRAFT_STATES and state.get("draft")):
                 if full_draft(draft_teams(state, self.heroes)):
                     self._capture_closed = True
                     self.screen_draft.finish()
+                    self._trace_capture("закрыта", "полный драфт 5×5 пришёл от игры", match_id)
             self._update_screen_draft(state, self.match_id)
             self.coach.handle(state)
             self.state = state
@@ -319,6 +325,22 @@ class OverlayModel:
             self._key = key if self._save_draft_sample(state, match_id) else None
             if isinstance(stamp, (int, float)):
                 self._provider_time = stamp
+
+    def _trace_gsi(self, state, match_id, game_state):
+        """В журнал: фаза, матч, герой, команда и какие разделы игра прислала. Пишется только при изменении."""
+        hero = str((state.get("hero") or {}).get("name") or "").removeprefix("npc_dota_hero_")
+        team = (state.get("player") or {}).get("team_name")
+        sections = sorted(k for k in state if isinstance(k, str))
+        draft = state.get("draft")
+        enemies = len(enemy_picks(state, self.heroes, hero)[1])
+        overlay_trace.changed("gsi", (game_state, match_id, hero, team, tuple(sections), bool(draft), enemies),
+                              game_state=game_state, match=match_id, hero=hero, team=team,
+                              clock=(state.get("map") or {}).get("clock_time"), sections=sections,
+                              draft_section=bool(draft), enemies_gsi=enemies)
+
+    def _trace_capture(self, decision, why, match_id):
+        overlay_trace.changed("capture", (decision, why, str(match_id or "")), decision=decision, why=why,
+                              match=str(match_id or ""))
 
     def _publish(self, map_data, match_id):
         """Катка закончилась: один раз на матч запустить публикацию на сайт. Демо, свои игры и пустой matchid — нет."""
@@ -449,6 +471,8 @@ class OverlayModel:
         if is_demo_map(map_data) or game_state in (IN_GAME, POST_GAME) or (pregame and clock_known and not before_horn):
             self._capture_closed = True
             self.screen_draft.finish()
+            self._trace_capture("закрыта", "демо-карта" if is_demo_map(map_data) else "фаза %s, горн прозвучал" % game_state,
+                                match_id)
         elif game_state in (HERO_SELECTION, STRATEGY_TIME) or before_horn:
             now = self.clock()
             deadline = now + STALE_SEC
@@ -458,8 +482,10 @@ class OverlayModel:
                 deadline = min(deadline, self._horn_deadline)
             self.screen_draft.start(match_id=str(match_id or ""), own_team=(state.get("player") or {}).get("team_name"),
                                     pregame=pregame, deadline=deadline)
+            self._trace_capture("разрешена", "фаза %s%s" % (game_state, ", до горна" if before_horn else ""), match_id)
         else:
             self.screen_draft.stop()
+            self._trace_capture("остановлена", "фаза %s" % (game_state or "неизвестна"), match_id)
 
     def _save_draft_sample(self, state, match_id):
         """Первый пакет выбора героев / стратегии каждого матча — как есть в .cache/gsi_draft_sample.json (перезапись,
@@ -1111,6 +1137,9 @@ class OverlayWindow:
         self.y = y if y is not None else int(self.root.winfo_screenheight() * 0.30)
         self.last = None        # последний нарисованный кадр
         self.want = False       # показано ли окно
+        self._traced = None     # последний кадр, записанный в журнал (overlay_trace)
+        self._traced_key = None
+        self._traced_at = -1.0
         self._live = {}         # имя из live_texts -> id текста на Canvas
         self._pace_at = None    # (x0, y, шрифт) для сдвига « / темп» за числом крипов
         self._toast_bottom = None
@@ -1464,6 +1493,7 @@ class OverlayWindow:
         if visible == self.want:
             return
         self.want = visible
+        overlay_trace.emit("window", state="показано" if visible else "спрятано")
         if visible:
             self.root.deiconify()
             make_click_through(self.root)
@@ -1500,6 +1530,25 @@ class OverlayWindow:
         if plan != "hide":
             self.last = f
         self.show(f["visible"])
+        if f is not self._traced and overlay_trace.enabled():
+            self._trace_frame(f)
+
+    def _trace_frame(self, f):
+        """В журнал: текст кадра, если он изменился; не чаще раза в секунду (следующий такт допишет последний)."""
+        lines = [text for text, _color in f.get("lines") or []]
+        key = (bool(f["visible"]), tuple(lines))
+        if key == self._traced_key:
+            self._traced = f
+            return
+        now = time.monotonic()
+        if now - self._traced_at < 1.0:
+            return
+        self._traced, self._traced_key, self._traced_at = f, key, now
+        try:
+            geometry = self.root.winfo_geometry()
+        except Exception:  # noqa: BLE001
+            geometry = None
+        overlay_trace.emit("frame", visible=bool(f["visible"]), lines=lines, geometry=geometry)
 
     def render(self):
         try:
@@ -1744,6 +1793,21 @@ def main():
         return
 
     lower_process_priority()
+    if not args.demo and cfg.get("trace", True) is not False:  # журнал оверлея; "trace": false в настройках выключает
+        overlay_trace.configure(os.path.join(paths.LOG_DIR, overlay_trace.NAME))
+        try:
+            import ctypes
+            metrics = ctypes.windll.user32.GetSystemMetrics
+            screen = [metrics(0), metrics(1)]
+        except Exception:  # noqa: BLE001
+            screen = None
+        try:
+            from version import VERSION
+        except ImportError:
+            VERSION = None
+        overlay_trace.emit("start", version=VERSION, installed=bool(client), pid=os.getpid(), screen=screen,
+                           settings={k: cfg.get(k) for k in ("x", "y", "font", "alpha", "capture", "winprob",
+                                                             "live_events", "gsi_port") if k in cfg})
     screen_draft = None
     if not args.demo and os.name == "nt" and capture:
         from screen_draft import ScreenDraft
