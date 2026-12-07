@@ -1,5 +1,6 @@
 """Сборка переносимого Windows ZIP из установленного CPython x64 и payload клиента."""
 import argparse
+import hashlib
 import json
 import shutil
 import sys
@@ -14,6 +15,7 @@ sys.path.insert(0, str(ROOT / "tracker"))
 import installed  # noqa: E402
 
 CONFIG = ROOT / "tools" / "beta.json"  # публичный адрес беты и канал обновлений
+SETUP = ROOT / "tools" / "setup.cmd"  # заготовка установщика одним файлом
 START = '@echo off\r\nstart "" "%~dp0runtime\\pythonw.exe" "%~dp0launcher.pyw"\r\n'
 
 
@@ -41,9 +43,9 @@ def build(out, runtime, config):
         installed.read_config(root)
         copy_runtime(runtime, root / "runtime")
         shutil.copy2(ROOT / "tracker" / "launcher.py", root / "launcher.pyw")
-        (root / "Dota Tracker.cmd").write_bytes(START.encode("ascii"))
+        (root / "DotaImprove.cmd").write_bytes(START.encode("ascii"))
         (root / "BETA.txt").write_text(
-            "Распакуй весь ZIP в отдельную папку. Запусти Dota Tracker.cmd.\n"
+            "Распакуй весь ZIP в отдельную папку. Запусти DotaImprove.cmd.\n"
             "В окне войди через Steam. Нажми «Настроить Dota» и добавь параметр запуска -gamestateintegration.\n"
             "Стабильные обновления загружаются в фоне и применяются между матчами.\n",
             encoding="utf-8")
@@ -58,6 +60,17 @@ def build(out, runtime, config):
                 if path.is_file():
                     archive.write(path, path.relative_to(root))
     return out
+
+
+def setup_script(archive, url, version):
+    """Текст установщика: адрес ZIP и его SHA-256 вшиты, чтобы ставилась именно проверенная сборка."""
+    digest = hashlib.sha256(Path(archive).read_bytes()).hexdigest().upper()
+    text = SETUP.read_text(encoding="utf-8")
+    for mark, value in (("@ZIP_URL@", url), ("@SHA256@", digest), ("@VERSION@", version)):
+        if "'" in value or mark not in text:
+            raise ValueError("не удалось подставить %s в установщик" % mark)
+        text = text.replace(mark, value)
+    return "\r\n".join(text.splitlines()) + "\r\n"
 
 
 def client_config(path, server=None, manifest=None, public_keys=None):
@@ -76,7 +89,15 @@ def main():
     ap.add_argument("--runtime", type=Path, default=Path(sys.executable).parent)
     ap.add_argument("--out", type=Path, default=ROOT / "dist" / "Dota-Tracker-Beta-Windows.zip")
     args = ap.parse_args()
-    print(build(args.out, args.runtime, client_config(args.config, args.server, args.manifest, args.public_key)))
+    out = build(args.out, args.runtime, client_config(args.config, args.server, args.manifest, args.public_key))
+    # Установщик качает ZIP по адресу с номером версии: прежние установщики работают и после новых выпусков.
+    version = build_client.version(ROOT)
+    url = json.loads(args.config.read_text(encoding="utf-8"))["zip_url"].format(version=version)
+    versioned = out.with_name(url.rsplit("/", 1)[1])
+    shutil.copy2(out, versioned)
+    setup = out.with_name("DotaImprove-Setup.cmd")
+    setup.write_bytes(setup_script(versioned, url, version).encode("utf-8"))
+    print(out, versioned, setup, sep="\n")
 
 
 if __name__ == "__main__":

@@ -191,7 +191,7 @@ def main(argv=None, mutex=None):
     if result != "exit" and sys.platform == "win32":
         import ctypes
         text = f"Не удалось запустить приложение. Подробности: {log}"
-        ctypes.windll.user32.MessageBoxW(0, text, "Dota Tracker", 0x10)
+        ctypes.windll.user32.MessageBoxW(0, text, "DotaImprove", 0x10)
     return 0
 
 
