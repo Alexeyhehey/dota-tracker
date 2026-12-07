@@ -21,10 +21,11 @@
 ### Развёртывание
 
 1. Владелец регистрирует на https://www.alwaysdata.com/en/register/ бесплатный аккаунт с именем dotaimprove. Имя аккаунта задаёт адрес.
-2. По SSH на площадке: `git clone https://github.com/Alexeyhehey/dota-tracker.git ~/dota-tracker`, затем `git -C ~/dota-tracker checkout <ветка или тег выпуска>`.
-3. В панели Web → Sites оставить один сайт с адресом dotaimprove.alwaysdata.net, тип User program, команда `./deploy/alwaysdata-start.sh`, рабочий каталог `/home/dotaimprove/dota-tracker`. Скрипт берёт DT_BASE_URL из tools/beta.json, базу кладёт в ~/dota-data/dota.db, снимки игроков в ~/dota-data/players. Эти каталоги лежат на постоянном диске аккаунта.
-4. Проверка: https://dotaimprove.alwaysdata.net/healthz отвечает `ok queued=N`. Журнал сайта — ~/admin/logs/sites/.
-5. Обновление сервера: `git -C ~/dota-tracker pull` и перезапуск сайта в панели.
+2. В домашний каталог аккаунта положить два файла: deploy/alwaysdata-bootstrap.sh под именем dotaimprove-start.sh и dotaimprove-ref с полным хэшем коммита для сервера. Файлы кладутся по WebDAV на https://webdav-dotaimprove.alwaysdata.net/, он работает по HTTPS. SSH площадки доступен на порту 22 и через веб-терминал https://ssh-dotaimprove.alwaysdata.net.
+3. В панели Web → Sites у сайта dotaimprove.alwaysdata.net выбрать тип User program, команду `sh /home/dotaimprove/dotaimprove-start.sh` и включить перенаправление на HTTPS. Площадка передаёт программе адрес и порт в IP и PORT.
+4. При первом запросе стартовый скрипт клонирует репозиторий в ~/dota-tracker, переключает его на ревизию из dotaimprove-ref и запускает deploy/alwaysdata-start.sh. Тот берёт DT_BASE_URL из tools/beta.json, базу кладёт в ~/dota-data/dota.db, снимки игроков в ~/dota-data/players. Эти каталоги лежат на постоянном диске аккаунта.
+5. Проверка: https://dotaimprove.alwaysdata.net/healthz отвечает `ok queued=N`. Журнал сайта — ~/admin/logs/sites/.
+6. Обновление сервера: записать новый хэш в dotaimprove-ref и перезапустить сайт в панели. Без перезапуска новая ревизия подхватится при следующем старте после простоя.
 
 ### Смена адреса
 
