@@ -382,6 +382,7 @@ class DraftPanelTest(unittest.TestCase):
 class FakeScreenDraft:
     def __init__(self, radiant=None, dire=None):
         self.data = {"slots": {"radiant": dict(enumerate(radiant or [])), "dire": dict(enumerate(dire or []))}}
+        self.data["confirmed_slots"] = self.data["slots"]  # по умолчанию всё прочитанное уже подтверждено
         self.started = []
         self.stopped = 0
         self.finished = 0
@@ -467,6 +468,19 @@ class ScreenDraftPanelTest(unittest.TestCase):
         m.handle(final)
         self.assertEqual(len(m.frame()["draft"]["enemies"]), 5)
         self.assertEqual((len(self.screen.started), self.screen.finished), (2, 1))
+
+    def test_hero_read_from_a_single_shot_is_not_shown(self):
+        # lesha-pc, 08.12: кадр сразу после разворачивания Dota прочитался как Ogre Magi и Venomancer.
+        self.screen.data["confirmed_slots"] = {"radiant": {}, "dire": {}}
+        self.screen.data["slots"]["dire"] = {1: "ogre_magi", 3: "venomancer"}
+        m = self.model()
+        m.handle(draft_state(overlay.STRATEGY_TIME, []))
+        frame = m.frame()
+        self.assertEqual(frame["draft"]["enemies"], [])
+        self.assertIn("Пики врагов 0/5", " ".join(text for text, _ in frame["lines"]))
+        self.screen.data["confirmed_slots"] = {"radiant": {}, "dire": {1: "lion"}}  # второй снимок подтвердил героя
+        m.handle(draft_state(overlay.STRATEGY_TIME, []))
+        self.assertEqual([e["icon"] for e in m.frame()["draft"]["enemies"]], ["heroes/lion"])
 
     def test_screen_does_not_duplicate_hero_known_from_gsi(self):
         self.screen.data["slots"]["dire"] = {0: "lion"}  # снимок увидел того же героя в другом слоте

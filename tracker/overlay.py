@@ -200,11 +200,12 @@ def enemy_picks(state, heroes, own_key=None):
 
 
 def screen_enemy_picks(enemy, screen_draft):
-    """Слоты вражеской команды из снимка."""
+    """Слоты вражеской команды из снимков — только герои, прочитанные в одном слоте два снимка подряд. Один кадр
+    не показываем: кадр перехода (Dota разворачивается после Alt+Tab) давал ложных врагов и советы против них."""
     if screen_draft is None or enemy is None:
         return {}
     try:
-        return screen_draft.picks()["slots"][enemy]
+        return screen_draft.picks()["confirmed_slots"][enemy]
     except Exception:  # noqa: BLE001 — сбой захвата не должен ломать оверлей
         return {}
 
