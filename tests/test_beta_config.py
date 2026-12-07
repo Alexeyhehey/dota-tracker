@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -130,6 +131,38 @@ class SetupScriptTest(unittest.TestCase):
         target.mkdir()
         self.assertEqual(self.run_setup(self.serve(), target, PSModulePath=path), 0)
         self.assertTrue((target / "DotaImprove" / "launcher.pyw").is_file())
+
+    @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    def test_setup_waits_while_fresh_files_are_being_scanned(self):
+        # Антивирус проверяет только что распакованные файлы и секунду-другую не даёт переименовать папку:
+        # на настоящем ZIP так падала каждая четвёртая установка («Отказано в доступе … DotaImprove.new»).
+        with zipfile.ZipFile(self.archive, "a") as archive:  # долгая распаковка: файл успеваем занять до переименования
+            archive.writestr("runtime/big.bin", bytes(30 << 20), compress_type=zipfile.ZIP_DEFLATED)
+        target = self.tmp / "занято"
+        target.mkdir()
+        held = []
+
+        def hold():
+            deadline = time.time() + 60
+            while time.time() < deadline:
+                try:
+                    handle = open(target / "DotaImprove.new" / "launcher.pyw", "rb")
+                except OSError:
+                    time.sleep(0.002)
+                    continue
+                held.append(True)
+                time.sleep(2)
+                handle.close()
+                return
+
+        thread = threading.Thread(target=hold, daemon=True)
+        thread.start()
+        code = self.run_setup(self.serve(), target)
+        thread.join(5)
+        self.assertTrue(held)
+        self.assertEqual(code, 0)
+        self.assertTrue((target / "DotaImprove" / "launcher.pyw").is_file())
+        self.assertFalse((target / "DotaImprove.new").exists())
 
     @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
     def test_setup_installs_makes_shortcut_and_refuses_a_changed_archive(self):

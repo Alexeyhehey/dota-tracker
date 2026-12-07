@@ -45,7 +45,11 @@ try {
         Remove-Item $zip -Force
         # Папка без лаунчера — след прерванной установки: откладываем её, ничего не удаляя.
         if (Test-Path $dir) { Rename-Item $dir ('DotaImprove.old-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
-        Rename-Item $new 'DotaImprove'
+        # Антивирус проверяет свежие файлы и на секунды запрещает переименование: ждём до 30 с.
+        for ($n = 1; ; $n++) {
+            try { Rename-Item $new 'DotaImprove'; break }
+            catch { if ($n -ge 60) { throw }; Start-Sleep -Milliseconds 500 }
+        }
     }
     $places = if ($test) { @($test) } else { 'Desktop', 'Programs' | ForEach-Object { [Environment]::GetFolderPath($_) } }
     $shell = New-Object -ComObject WScript.Shell
