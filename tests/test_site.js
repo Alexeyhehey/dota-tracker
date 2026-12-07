@@ -246,6 +246,20 @@ test("Ключ из подвала: в памяти, в localStorage тольк�
   assert.ok(password(viewMatch("1")));
 });
 
+test("Готов один вариант A/B: катку можно доразобрать своим ключом, готовой паре форма не нужна", () => {
+  const { S, viewMatch } = setup();
+  const ready = { ok: true, score: 1, out: { summaryRu: "Готовый вариант" }, model: "m", spec: "groq:m" };
+  S.ai = { matches: { 1: { A: ready } } };
+  assert.match(viewMatch("1").textContent, /Готовый вариант/);
+  assert.ok(password(viewMatch("1")));
+  delete S.aiIn.matches[1];
+  assert.equal(password(viewMatch("1")), undefined);
+  assert.doesNotMatch(viewMatch("1").textContent, /Разбор ещё не сделан/);
+  S.aiIn.matches[1] = {};
+  S.ai.matches[1] = { A: ready, B: ready, _pair: "p1" };
+  assert.equal(password(viewMatch("1")), undefined);
+});
+
 test("Разбор матча: последняя катка без bad и warn и без записи разбора — «тихий» текст", () => {
   const { S, viewMatch } = setup();
   S.p.matches[0].flags = [{ sev: "good", text: "всё хорошо" }];

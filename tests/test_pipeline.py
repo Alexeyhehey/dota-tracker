@@ -160,8 +160,21 @@ class TestHandlers(PipelineCase):
 
     def test_analyze_passes_keys(self):
         pipeline.analyze(self.cfg, self.db, AID, self.run_fake)
-        self.assertEqual(self.calls, [("ai.py", ["--limit", "5"], True)])
+        self.assertEqual(self.calls, [("ai.py", ["--limit", "5", "--fail-on-provider-error"], True)])
         self.assertEqual(len(self.events("analyzed")), 1)
+
+    def test_analyze_with_provider_error_is_retried_by_the_queue(self):
+        def failing(cfg, account_id, script, args=(), **kw):
+            raise RuntimeError("ai.py: ai: ошибок провайдера: 1")
+        job_id = jobs.enqueue(self.db, "analyze", str(AID), now=1000)
+        handler = pipeline.handlers(self.cfg, failing)["analyze"]
+        job = jobs.claim(self.db, now=1000)
+        with self.assertRaises(RuntimeError):
+            handler(job)
+        jobs.finish(self.db, job, error="RuntimeError", now=1000)
+        row = self.db.execute("SELECT state, attempts, run_at FROM jobs WHERE id=?", (job_id,)).fetchone()
+        self.assertEqual(tuple(row), ("queued", 1, 1000 + jobs.RETRY[0]))
+        self.assertEqual(self.events("analyzed"), [])
 
     def test_followup_repeats_until_parsed_then_stops(self):
         self.assertIsNotNone(pipeline.match_ended(self.db, AID, 9))

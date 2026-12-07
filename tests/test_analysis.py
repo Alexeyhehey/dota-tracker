@@ -55,14 +55,14 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(visible["A"]["invalid_attempts"], ai.MAX_INVALID_ATTEMPTS)
         self.assertTrue(visible["B"]["ok"])
 
-    def run_ai(self, responses, saved, limit):
+    def run_ai(self, responses, saved, limit, extra=()):
         cfg = {"players": [{"account_id": 1}], "heroes": {"67": {"core": "radiance", "lane_role": 1}}}
         matches = [{**MATCH, "id": mid, "hero": 67, "t": mid, "win": False,
                     "k": 2, "d": 10, "a": 3, "gpm": 400, "lh": 200,
                     "flags": [{"id": "R-DEATHS", "sev": "bad", "text": "10 смертей"}]} for mid in range(1, 5)]
         with TemporaryDirectory() as tmp, patch.object(ai, "ROOT", tmp), patch.object(ai, "DATA", tmp), \
                 patch.object(ai, "call", side_effect=responses) as call, patch.object(ai.time, "sleep"), \
-                patch("sys.argv", ["ai.py", "--limit", str(limit)]), \
+                patch("sys.argv", ["ai.py", "--limit", str(limit), *extra]), \
                 patch.dict("os.environ", {"GROQ_API_KEY": "test"}), redirect_stdout(io.StringIO()) as stdout:
             path = Path(tmp)
             (path / "prompts").mkdir()
@@ -71,7 +71,12 @@ class AnalysisTest(unittest.TestCase):
             ai.save(path / "prompts" / "experiment.json", EXP)
             ai.save(path / "p1.json", {"matches": matches, "heroes": {"67": {"series": []}}})
             ai.save(path / "ai.json", saved)
-            ai.main()
+            self.exit = None
+            try:
+                ai.main()
+            except SystemExit as stop:
+                self.exit = stop.code
+            self.inputs = ai.load(path / "ai_inputs.json", {}).get("matches", {})
             return ai.load(path / "ai.json", {}), call.call_count, stdout.getvalue()
 
     def test_three_provider_errors_stop_run_and_keep_saved_attempts(self):
@@ -90,6 +95,32 @@ class AnalysisTest(unittest.TestCase):
         result, _, _ = self.run_ai([OSError("временно"), reply, reply], {"matches": {}}, limit=1)
         self.assertEqual(set(result["matches"]), {"2"})
         self.assertTrue(ai.pair_id(result["matches"]["2"]))
+
+    REPLY = (json.dumps({"summaryRu": "Поражение.", "abstain": False, "goals": [
+        {"ruleId": "R-DEATHS", "actionRu": "Заходи после контроля.", "whyRu": "10 смертей."}]}), "test")
+
+    def test_provider_error_fails_the_run_only_when_the_queue_asks(self):
+        # Сервер ставит разбор в очередь с повтором: сбой провайдера должен дойти до неё кодом выхода.
+        responses = [self.REPLY, OSError("временно"), self.REPLY, self.REPLY]
+        result, _, _ = self.run_ai(list(responses), {"matches": {}}, limit=1, extra=["--fail-on-provider-error"])
+        self.assertTrue(self.exit)
+        self.assertTrue(result["matches"]["1"]["A"]["ok"])  # сделанное до сбоя сохранено
+        self.assertTrue(ai.pair_id(result["matches"]["2"]))
+        # Публикация личного трекера (GitHub Actions) из-за одного сбоя провайдера падать не должна.
+        self.run_ai(list(responses), {"matches": {}}, limit=1)
+        self.assertIsNone(self.exit)
+        self.run_ai([self.REPLY, self.REPLY], {"matches": {}}, limit=1, extra=["--fail-on-provider-error"])
+        self.assertIsNone(self.exit)
+
+    def test_half_ready_pair_keeps_facts_for_the_browser(self):
+        # Готов только вариант A: игрок должен иметь возможность доделать разбор своим ключом.
+        result, _, _ = self.run_ai([self.REPLY] + [OSError("временно")] * 3, {"matches": {}}, limit=4)
+        self.assertTrue(result["matches"]["1"]["A"]["ok"])
+        self.assertIsNone(ai.pair_id(result["matches"]["1"]))
+        self.assertIn("1", self.inputs)
+        self.run_ai([self.REPLY, self.REPLY] + [OSError("временно")] * 3, {"matches": {}}, limit=4)
+        self.assertNotIn("1", self.inputs)  # готовой паре факты для браузера не нужны
+        self.assertIn("2", self.inputs)
 
     @patch.object(ai.time, "sleep")
     @patch.object(ai, "run_arm")
