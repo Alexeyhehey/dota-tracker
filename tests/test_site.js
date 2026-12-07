@@ -37,7 +37,7 @@ class Element {
   }
 }
 
-function setup(responses = []) {
+function setup(responses = [], onWait = () => {}) {
   const stored = new Map();
   const localStorage = {
     getItem: (k) => stored.get(k),
@@ -47,23 +47,26 @@ function setup(responses = []) {
   const foot = new Element("footer");
   const document = { createElement: (tag) => new Element(tag), createElementNS: (_, tag) => new Element(tag),
     getElementById: () => foot };
-  const requests = [];
+  const requests = [], waits = [];
+  const setTimeout = (done, ms) => { waits.push(ms); onWait(); done(); };
   const fetch = async (_, req) => {
     requests.push(req);
-    const next = responses.shift();
+    const response = responses.shift();
+    const next = typeof response === "function" ? response() : response;
     if (next instanceof Error) throw next;
+    if (next?.ok === false) return next;
     return { ok: true, json: async () => ({ model: "фактическая", choices: [{ message: { content: next } }] }) };
   };
-  const load = new Function("document", "localStorage", "fetch",
+  const load = new Function("document", "localStorage", "fetch", "setTimeout",
     app + "\nreturn { S, viewMatch, viewAb, viewHome, viewHero, checkReply, footer };");
-  const ui = load(document, localStorage, fetch);
+  const ui = load(document, localStorage, fetch, setTimeout);
   const arm = { model: "groq:configured", prompt: "v1" };
   ui.S.idx = {};
   ui.S.p = { matches: [{ id: 1, hero: 67, win: false, parsed: true, flags: [{ sev: "warn", text: "GPM 400" }] }],
     heroes: {}, overview: { mmr: {} } };
   ui.S.c = { heroes: { 67: ["Spectre"], 8: ["Juggernaut"] }, items: {}, cfg_heroes: { 67: {}, 8: {} } };
   ui.S.aiIn = { matches: { 1: facts }, arms: { A: arm, B: arm }, prompts: { v1: "Промпт" } };
-  return { ...ui, stored, requests, foot };
+  return { ...ui, stored, requests, waits, foot };
 }
 
 const find = (root, predicate) => [...root.walk()].find(predicate);
@@ -94,7 +97,8 @@ test("В06 — ключ остаётся в памяти и забывается
 test("С11 — повтор после сбоя или плохого ответа дополняет готовый A", async () => {
   for (const failed of [new Error("сбой"), "не JSON"]) {
     const ok = JSON.stringify(reply);
-    const { viewMatch, stored, requests } = setup([ok, failed, ok]);
+    const failures = failed instanceof Error ? [failed] : [failed, failed, failed];
+    const { viewMatch, stored, requests } = setup([ok, ...failures, ok]);
     let root = viewMatch("1");
     password(root).value = "test";
     await click(root, "Разобрать");
@@ -103,7 +107,7 @@ test("С11 — повтор после сбоя или плохого ответ
     root = viewMatch("1");
     assert.ok(button(root, "Разобрать"));
     await click(root, "Разобрать");
-    assert.equal(requests.length, 3);
+    assert.equal(requests.length, 2 + failures.length);
     assert.deepEqual(Object.keys(JSON.parse(stored.get("dt_ai_local:1"))), ["A", "B"]);
     assert.equal(button(root, "Разобрать"), undefined);
   }
