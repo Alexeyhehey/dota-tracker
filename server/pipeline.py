@@ -85,14 +85,15 @@ def event(db, account_id, kind, match_id=None, payload=None, now=None):
                (account_id, match_id, int(now or time.time()), kind, json.dumps(payload)))
 
 
-def sync(cfg, db, account_id, run=run):
+def sync(cfg, db, account_id, run=run, *, refetch=None):
     """Сбор матчей игрока и таблиц драфта; новые матчи отмечаются в events, разбор ставится в очередь."""
     user = db.execute("SELECT * FROM users WHERE account_id=?", (account_id,)).fetchone()
     if user is None:
         return
     write_config(cfg, user)
     before = matches(cfg, account_id)
-    run(cfg, account_id, "collect.py")
+    args = ["--refetch", str(refetch)] if refetch is not None else ()
+    run(cfg, account_id, "collect.py", args)
     save_profile(cfg, db, account_id)
     run(cfg, account_id, "draft.py", ["build"])
     if before is not None:  # первая синхронизация приносит историю, а не новые матчи
@@ -113,15 +114,30 @@ def analyze(cfg, db, account_id, run=run):
 def followup(cfg, db, key, run=run):
     """После сигнала о конце матча: сбор сейчас и повторы, пока матча с разобранным реплеем нет в снимке."""
     account_id, match_id, step = (int(x) for x in key.split(":"))
-    sync(cfg, db, account_id, run)
+    sync(cfg, db, account_id, run, refetch=match_id)
     m = next((m for m in matches(cfg, account_id) or [] if m["id"] == match_id), None)
     if (m is None or not m.get("parsed")) and step + 1 < len(FOLLOWUP):
         jobs.enqueue(db, "followup", "%d:%d:%d" % (account_id, match_id, step + 1), delay=FOLLOWUP[step + 1])
 
 
 def match_ended(db, account_id, match_id):
-    """Сигнал клиента «матч закончился»: первая проверка через две минуты."""
-    return jobs.enqueue(db, "followup", "%d:%d:0" % (account_id, match_id), delay=FOLLOWUP[0])
+    """Планирует первую проверку через две минуты. Повтор сигнала сохраняет текущую цепочку."""
+    prefix = "%d:%d:" % (account_id, match_id)
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        latest = db.execute(
+            "SELECT id, state FROM jobs WHERE kind='followup' AND key GLOB ? ORDER BY id DESC LIMIT 1",
+            (prefix + "*",),
+        ).fetchone()
+        if latest is None or latest["state"] == "failed":
+            task_id = jobs.enqueue(db, "followup", prefix + "0", delay=FOLLOWUP[0])
+        else:
+            task_id = latest["id"]
+        db.execute("COMMIT")
+    except BaseException:
+        db.execute("ROLLBACK")
+        raise
+    return task_id
 
 
 def handlers(cfg, run=run):

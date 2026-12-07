@@ -72,7 +72,7 @@ function setup(responses = [], api = {}) {
     return { ok: true, json: async () => ({ model: "фактическая", choices: [{ message: { content: next } }] }) };
   };
   const load = new Function("document", "localStorage", "fetch", "location",
-    app + "\nreturn { S, viewMatch, viewAb, viewHome, viewHero, viewAccount, setNav, render, loadMe, checkReply, footer, " +
+    app + "\nreturn { S, viewMatch, viewMatches, viewAb, viewHome, viewHero, viewAccount, setNav, render, loadMe, checkReply, footer, " +
     "setSleep: (f) => { sleep = f; } };");
   const ui = load(document, localStorage, fetch, location);
   const delays = [];
@@ -91,6 +91,38 @@ const find = (root, predicate) => [...root.walk()].find(predicate);
 const button = (root, text) => find(root, (n) => n.tag === "button" && n.textContent === text);
 const click = (root, text) => button(root, text).events.click();
 const password = (root) => find(root, (n) => n.type === "password");
+
+test("Разбор без ключа выводит три наблюдения и одну измеримую цель до остальных разделов", () => {
+  const { S, viewMatch, requests } = setup();
+  S.p.heroes[67] = { goals: [{ key: "d", target: 4 }] };
+  Object.assign(S.p.matches[0], { k: 2, d: 9, a: 5, gpm: 380, lh: 175, lh5: [10, 21, 45, 101],
+    flags: [{ id: "R-CS10", sev: "warn", text: "Крипы к 10-й — 21.", ev: { pro_p50: 51 } },
+      { id: "R-DEATHS", sev: "bad", text: "Девять смертей." },
+      { id: "R-GPM", sev: "warn", text: "GPM — 380.", ev: { baseline: 500 } },
+      { id: "R-CS20", sev: "good", text: "Четвёртое наблюдение." }] });
+  const root = viewMatch("1");
+  const review = root.childNodes[1];
+  assert.equal(review.childNodes[0].textContent, "Разбор матча");
+  assert.equal(review.childNodes[1].childNodes.length, 3);
+  assert.match(review.textContent, /Смертей за матч — 9/);
+  assert.match(review.textContent, /числом смертей не больше 4/);
+  assert.doesNotMatch(review.textContent, /Четвёртое наблюдение/);
+  assert.equal(requests.length, 0);
+  assert.ok(find(root, (n) => n.tag === "details" && !n.open && /разбор ИИ/.test(n.textContent)));
+});
+
+test("Разбор без реплея использует доступные итоги и пропускает неподтверждённые тайминги", () => {
+  const { S, viewMatch } = setup();
+  Object.assign(S.p.matches[0], { lite: true, parsed: false, k: 0, d: 2, a: 0, gpm: 345, lh: 48,
+    flags: [{ id: "R-CS10", sev: "warn", text: "Крипы к 10-й — 3.", ev: { pro_p50: 51 } }] });
+  const review = viewMatch("1").childNodes[1];
+  assert.match(review.textContent, /0\/2\/0/);
+  assert.match(review.textContent, /345 GPM/);
+  assert.match(review.textContent, /матч — 48/);
+  assert.match(review.textContent, /тайминги покупок пока недоступны/);
+  assert.match(review.textContent, /с этой игрой \(2\)/);
+  assert.doesNotMatch(review.textContent, /Крипы к 10-й|51/);
+});
 
 test("В06 — ключ остаётся в памяти и забывается даже до перерисовки", async () => {
   const { viewMatch, stored, requests, footer, foot } = setup([new Error("сбой"), new Error("сбой")]);
@@ -419,7 +451,7 @@ test("Кабинет — профиль, устройства, приложен�
   assert.match(text, /Steam ID: 7656119800000007/);
   assert.match(text, /ПК/);
   assert.match(text, /Ноут/);
-  assert.match(text, /идёт сбор/);
+  assert.match(text, /Идёт сбор/);
   assert.ok(links(root).some(([, u]) => u.endsWith("/stable/DotaImprove-Setup.cmd")));
   assert.ok(links(root).some(([, u]) => u === "https://www.dotabuff.com/players/7"));
   assert.ok(password(root));
@@ -464,6 +496,29 @@ test("Кабинет — «Обновить матчи»: 200 и 429 дают с
   root = t2.viewAccount();
   await click(root, "Обновить матчи");
   assert.match(root.textContent, /не чаще раза в минуту/);
+});
+
+test("Матчи отдельно показывают свежесть снимка, дату последней игры и ожидание реплея", async () => {
+  const t = await server(me, { "GET /api/u/7/status": { json: { synced: 1700000000, followup: true } } });
+  t.S.p.updated = 1700000000;
+  t.S.p.matches[0].t = 1699000000;
+  t.S.p.matches.push({ id: 2, hero: 67, t: 1698000000, lite: true });
+  const root = t.viewMatches(new URLSearchParams());
+  await tick();
+  assert.match(root.textContent, /Данные на странице от/);
+  assert.match(root.textContent, /Последний матч начался/);
+  assert.match(root.textContent, /Ждём свежий матч или его реплей/);
+  assert.match(root.textContent, /Реплей разобран/);
+  assert.match(root.textContent, /Базовые данные/);
+  assert.ok(links(root).some(([, url]) => url === "#/match/1"));
+});
+
+test("Пустая история подсказывает включить доступ к матчам", () => {
+  const { S, viewMatches } = setup();
+  S.p.matches = [];
+  const root = viewMatches(new URLSearchParams());
+  assert.match(root.textContent, /общедоступная история матчей/);
+  assert.doesNotMatch(root.textContent, /Под фильтр ничего не подошло/);
 });
 
 test("Обзор — имя игрока из снимка", () => {

@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import re
 
 try:
     import paths
@@ -26,17 +27,93 @@ def load(path=PATH):
         return None
 
 
-def chance(model, radiant, mine, enemies, minute=None, kill_diff=0):
+def chance(model, radiant, mine, enemies, minute=None, kill_diff=0, objective_logit=0):
     """Вероятность победы своей команды. mine, enemies — id известных героев; minute None — до горна (только драфт);
     kill_diff — свой счёт убийств минус чужой."""
     side = 1 if radiant else -1
-    w = model["draft"]["heroes"]
-    z = side * model["draft"]["bias"] + sum(w.get(str(h), 0) for h in mine) - sum(w.get(str(h), 0) for h in enemies)
-    if minute is not None:
+    if minute is None:
+        w = model["draft"]["heroes"]
+        z = side * model["draft"]["bias"] + sum(w.get(str(h), 0) for h in mine) - sum(w.get(str(h), 0) for h in enemies)
+    else:
         live = model["live"]
         t = min(max(minute, 0), live["max_min"]) / live["max_min"]
-        z = side * live["bias"] + live["draft"] * z + kill_diff * (live["kills"] + live["kills_time"] * t)
+        z = side * live["bias"] + kill_diff * (live["kills"] + live["kills_time"] * t) + objective_logit
     return 1 / (1 + math.exp(-max(-30, min(30, z))))
+
+
+# Small, capped heuristic adjustment of the score model from confirmed, public map objectives.
+TOWER_LOGIT = 0.14
+BARRACKS_LOGIT = 0.24
+ROSHAN_LOGIT = 0.20
+ROSHAN_EFFECT_SEC = 300
+OBJECTIVE_LOGIT_CAP = 0.9
+EVENT_SHOW_SEC = 12
+TOWER = re.compile(r"dota_(goodguys|badguys)_tower[1-4]_(top|mid|bot)")
+BARRACKS = re.compile(r"(good|bad)_rax_(range|melee)_(top|mid|bot)")
+
+
+def opponent(side):
+    return "dire" if side == "radiant" else "radiant"
+
+
+class Objectives:
+    """Map events from GSI. An omitted entity is never treated as destroyed."""
+
+    def __init__(self):
+        self.alive = set()
+        self.destroyed = {}
+        self.roshan = None
+        self.last_roshan_time = None
+
+    def feed(self, state, clock, side):
+        events = []
+        buildings = state.get("buildings")
+        if isinstance(buildings, dict):
+            for owner in ("radiant", "dire"):
+                team = buildings.get(owner)
+                if not isinstance(team, dict):
+                    continue
+                for name, detail in team.items():
+                    kind = "tower" if TOWER.fullmatch(name) else "barracks" if BARRACKS.fullmatch(name) else None
+                    if kind is None or not isinstance(detail, dict) or type(detail.get("health")) is not int:
+                        continue
+                    key = owner, name
+                    if key in self.destroyed:
+                        continue
+                    if detail["health"] > 0:
+                        self.alive.add(key)
+                    elif detail["health"] == 0 and key in self.alive:
+                        self.alive.remove(key)
+                        self.destroyed[key] = kind
+                        subject = "башня" if kind == "tower" else "казармы"
+                        events.append(subject + (" врага" if owner != side else " команды"))
+
+        game_time = (state.get("map") or {}).get("game_time")
+        seen = state.get("events")
+        if isinstance(seen, list) and type(game_time) is int:
+            for event in seen:
+                if not isinstance(event, dict) or event.get("event_type") != "roshan_killed":
+                    continue
+                when = event.get("game_time")
+                if (type(when) is not int or not 0 <= game_time - when <= 15
+                        or self.last_roshan_time is not None and when <= self.last_roshan_time):
+                    continue
+                self.last_roshan_time = when
+                team = {"2": "radiant", "3": "dire"}.get(str(event.get("killed_by_team")))
+                team = team or str(event.get("killed_by_team") or "").casefold()
+                self.roshan = (team, clock - (game_time - when))
+                events.append("Рошан")
+        return tuple(dict.fromkeys(events))
+
+    def logit(self, clock, side):
+        value = sum((1 if owner != side else -1) * (TOWER_LOGIT if kind == "tower" else BARRACKS_LOGIT)
+                    for (owner, _), kind in self.destroyed.items())
+        if self.roshan is not None:
+            team, at = self.roshan
+            age = clock - at
+            if team in ("radiant", "dire") and 0 <= age < ROSHAN_EFFECT_SEC:
+                value += (1 if team == side else -1) * ROSHAN_LOGIT * (1 - age / ROSHAN_EFFECT_SEC)
+        return max(-OBJECTIVE_LOGIT_CAP, min(OBJECTIVE_LOGIT_CAP, value))
 
 
 class Fights:
@@ -49,6 +126,10 @@ class Fights:
 
     def feed(self, clock, own, enemy, before, after):
         """Новый счёт: own/enemy — убийства своей и чужой команды, before/after — шанс до и после этого пакета."""
+        if self.score is not None and (own < self.score[0] or enemy < self.score[1]):
+            self.deaths.clear()
+            self.last = None
+            self.score = None
         if self.score is not None and (own, enemy) != self.score:
             self.deaths = [d for d in self.deaths if clock - d[0] <= FIGHT_SEC]
             won, lost = max(0, own - self.score[0]), max(0, enemy - self.score[1])

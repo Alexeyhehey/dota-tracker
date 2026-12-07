@@ -20,6 +20,7 @@ import threading
 import time
 import urllib.request
 import zlib
+from collections import Counter
 from dataclasses import dataclass
 
 try:
@@ -42,8 +43,8 @@ MARGIN = 80.0          # минимальный отрыв верного гер
 CAPTURE_SEC = 2.0       # не чаще одного снимка в 2 с
 CAPTURE_MIN_GAP = 1.0   # даже если распознавание затянулось, между снимками не меньше секунды
 MAX_CAPTURES = 150      # жёсткий потолок снимков за матч (~5 минут драфта при 2 с)
-PREGAME_CAPTURES = 3    # до горна, если враги не подтверждены на драфте: 3 снимка, каждый — короткий фриз
-CONFIRM = 2             # столько снимков подряд с 5 врагами — и съёмка для матча закончена
+PREGAME_CAPTURES = 3    # до горна, если составы не подтверждены на драфте: максимум 3 снимка
+CONFIRM = 2             # столько снимков подряд с полными составами — и съёмка для матча закончена
 REGION_MARGIN = 0.01    # запас вокруг слотов при съёмке части полосы, доля ширины
 MAX_PORTRAIT_BYTES = 512 * 1024
 MAX_PORTRAIT_SIDE = 1024
@@ -70,7 +71,10 @@ LAYOUTS = {
 # Та же часть горизонтального портрета 256×144 с CDN, что видна во внутренней части слота.
 REF_CROP = (0.1, 0.1, 0.8, 0.65)  # (x, y, ширина, высота) долями, как в crop()
 FEATURES_VERSION += ":%dx%d:%s" % (SAMPLE_W, SAMPLE_H, ",".join(map(str, REF_CROP)))
-EMPTY_DEVIATION = 26.0  # разброс яркости ниже — пустой слот: на снимках 05.12 пустые 2.6–22.8, портреты 30.5–56 (эталоны от 27.6)
+EMPTY_DEVIATION = 20.0
+LOW_CONTRAST_DEVIATION = 26.0  # в зоне пересечения пустых слотов и тёмных портретов требуем более уверенное совпадение
+LOW_CONTRAST_DISTANCE = 800.0
+LOW_CONTRAST_MARGIN = 600.0
 EMPTY_BRIGHTNESS = 18.0  # средняя яркость ниже этого — тёмный пустой слот (демо, тренировка), не портрет
 
 
@@ -308,7 +312,7 @@ def _scan(strip, references, layout, sides=("radiant", "dire"), with_slots=False
     count, total = 0, 0.0
     for index, slot in enumerate(layout):
         if ("radiant" if index < 5 else "dire") not in sides:
-            continue  # свою сторону не распознаём: вдвое меньше работы
+            continue
         candidate = crop(strip, slot)
         if candidate is None:
             continue
@@ -316,6 +320,9 @@ def _scan(strip, references, layout, sides=("radiant", "dire"), with_slots=False
         if deviation < EMPTY_DEVIATION:
             continue
         key, distance, margin = _best_by_features(needle, prepared)
+        if deviation < LOW_CONTRAST_DEVIATION and (
+                distance > LOW_CONTRAST_DISTANCE or not LOW_CONTRAST_MARGIN <= margin < math.inf):
+            continue
         if key is not None and distance <= MAX_DISTANCE and margin >= MARGIN:
             picks["radiant" if index < 5 else "dire"].append((index % 5, key, distance))
     slots = {}
@@ -743,7 +750,8 @@ def save_debug(image, match_id, cache_dir=CACHE_DIR):
 
 
 def _empty():
-    return {"radiant": [], "dire": [], "confident": False, "slots": {"radiant": {}, "dire": {}}}
+    return {"radiant": [], "dire": [], "confident": False, "slots": {"radiant": {}, "dire": {}},
+            "confirmed_slots": {"radiant": {}, "dire": {}}}
 
 
 class ScreenDraft:
@@ -769,7 +777,6 @@ class ScreenDraft:
     def _new_match(self, match_id):
         self._stop()
         self.match_id = str(match_id or "")
-        self.own_team = None
         self.result = _empty()
         self.version += 1
         self.debug_first = False
@@ -779,6 +786,7 @@ class ScreenDraft:
         self.limit = MAX_CAPTURES
         self.pregame = False
         self.memory = {"radiant": {}, "dire": {}}
+        self.last_slots = {"radiant": {}, "dire": {}}
         self.last_image = None
         self.deadline = None
         self.done = self.closed = False
@@ -798,13 +806,6 @@ class ScreenDraft:
                     self._new_match(match_id)
             if self.closed or (self.pregame and not pregame):
                 return
-            if own_team:
-                team = str(own_team).casefold()
-                if team != self.own_team:
-                    self.generation += 1
-                    self.own_team = team
-                    self.complete_count = 0
-                    self.last_complete = None
             if pregame and not self.pregame:
                 self.generation += 1
                 self.pregame = True
@@ -850,7 +851,8 @@ class ScreenDraft:
         with self.lock:
             return {"radiant": list(self.result["radiant"]), "dire": list(self.result["dire"]),
                     "confident": self.result["confident"],
-                    "slots": {side: dict(slots) for side, slots in self.result["slots"].items()}}
+                    **{field: {side: dict(slots) for side, slots in self.result[field].items()}
+                       for field in ("slots", "confirmed_slots")}}
 
     def _debug(self, image, match_id):
         try:
@@ -868,11 +870,11 @@ class ScreenDraft:
             self._prepared = (len(references), _prepare(references))
         return self._prepared[1]
 
-    def _process(self, image, sides):
+    def _process(self, image):
         references = self._references()
         if not references:
             return _empty()
-        return recognize(image, references, sides, with_slots=True)
+        return recognize(image, references, with_slots=True)
 
     def _allowed(self):
         return (self.running and not self.done
@@ -885,14 +887,12 @@ class ScreenDraft:
                 self.done = self.done or self.captures >= self.limit
                 return False
             self.captures += 1
-            generation, team = self.generation, self.own_team
-        enemy = {"radiant": "dire", "dire": "radiant"}.get(team)
-        sides = (enemy,) if enemy else ("radiant", "dire")
+            generation = self.generation
         image, result = None, _empty()
         try:
             image = self.capture(region=self.region)
             if image is not None:
-                result = self._process(image, sides)
+                result = self._process(image)
         except Exception as exc:  # noqa: BLE001 — сбой захвата не должен останавливать поток
             if self.on_error is not None:
                 self.on_error("capture", exc)
@@ -904,11 +904,13 @@ class ScreenDraft:
                 if not self.debug_first:
                     self._debug(image, self.match_id)
                     self.debug_first = True
-            full = all(len(result[side]) == 5 for side in sides)
-            complete = tuple(frozenset(result[side]) for side in sides) if full else None
+            observed = result["slots"]
+            counts = Counter(key for slots in observed.values() for key in slots.values())
+            full = all(len(slots) == 5 for slots in observed.values()) and len(counts) == 10
+            complete = tuple(tuple(sorted(slots.items())) for slots in observed.values()) if full else None
             self.complete_count = (self.complete_count + 1 if complete == self.last_complete else 1) if full else 0
             self.last_complete = complete
-            merged = self._merge(result)
+            merged = self._merge(observed, counts)
             if merged != self.result:
                 self.result = merged
                 self.version += 1
@@ -916,21 +918,32 @@ class ScreenDraft:
                 self.done = True
             return self._allowed()
 
-    def _merge(self, result):
+    def _merge(self, slots, counts):
         """Копим пики по слотам между снимками: верный герой, распознанный раньше, не теряется, если в следующем
         снимке слот не прочитался (переход экранов, анимация). Новый уверенный герой в слоте заменяет старого;
         если герой переехал в другой слот, старая запись удаляется. Под self.lock."""
-        slots = result.get("slots", {})
+        confirmed = {}
         for side in ("radiant", "dire"):
             memory = self.memory[side]
-            for pos, key in slots.get(side, {}).items():
+            current = slots[side]
+            for pos, key in current.items():
                 for old_pos in [p for p, k in memory.items() if k == key and p != pos]:
                     del memory[old_pos]
                 memory[pos] = key
+            previous = self.last_slots[side]
+            known = self.result["confirmed_slots"][side]
+            self.last_slots[side] = {pos: key for pos, key in current.items() if counts[key] == 1}
+            confirmed[side] = {pos: key for pos, key in memory.items() if counts[key] <= 1
+                               and (known.get(pos) == key
+                                    or previous.get(pos) == self.last_slots[side].get(pos) == key)}
+        # Кадры разных фаз могут оставить одного героя в памяти на обеих сторонах.
+        confirmed_counts = Counter(key for team in confirmed.values() for key in team.values())
         merged = {side: [self.memory[side][p] for p in sorted(self.memory[side])] for side in ("radiant", "dire")}
         return {"radiant": merged["radiant"], "dire": merged["dire"],
                 "confident": bool(merged["radiant"] or merged["dire"]),
-                "slots": {side: dict(slots) for side, slots in self.memory.items()}}
+                "slots": {side: dict(slots) for side, slots in self.memory.items()},
+                "confirmed_slots": {side: {pos: key for pos, key in team.items() if confirmed_counts[key] == 1}
+                                    for side, team in confirmed.items()}}
 
     def _run(self, stop_event):
         try:

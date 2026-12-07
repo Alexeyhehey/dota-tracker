@@ -94,11 +94,12 @@ class Installed:
 
 
 class Panel:
-    def __init__(self, root, client, idle):
+    def __init__(self, root, client, idle, *, gsi_status=None):
         import tkinter as tk
         from tkinter import ttk
 
         self.root, self.client, self.idle = root, client, idle
+        self.gsi_status = gsi_status
         self.profile = None
         self.busy = False
         self.close_requested = False
@@ -110,20 +111,47 @@ class Panel:
         frame.pack(fill="both", expand=True)
         ttk.Label(frame, text="DotaImprove", font=("Segoe UI", 16, "bold")).pack(anchor="w")
         ttk.Label(frame, text=f"Версия {VERSION} · стабильный канал").pack(anchor="w", pady=(0, 12))
-        self.steam_label = ttk.Label(frame, text="Проверяем привязку Steam…", wraplength=390)
+        steam = ttk.LabelFrame(frame, text="Steam", padding=(12, 8))
+        steam.pack(fill="x", pady=(0, 8))
+        self.steam_label = ttk.Label(steam, text="Проверяем привязку Steam…", wraplength=390)
         self.steam_label.pack(anchor="w")
-        row = ttk.Frame(frame)
-        row.pack(anchor="w", pady=(4, 12))
+        row = ttk.Frame(steam)
+        row.pack(anchor="w", pady=(6, 0))
         self.link = ttk.Button(row, text="Войти через Steam", command=self.sign_in)
         self.link.pack(side="left")
         self.dashboard = ttk.Button(row, text="Мои матчи", command=self.open_dashboard, state="disabled")
         self.dashboard.pack(side="left", padx=(6, 0))
         self.unlink = ttk.Button(row, text="Отвязать", command=self.sign_out, state="disabled")
         self.unlink.pack(side="left", padx=(6, 0))
-        ttk.Button(frame, text="Настроить Dota", command=self.setup_dota).pack(anchor="w")
-        self.dota_label = ttk.Label(frame, text="Dota → параметры запуска → -gamestateintegration",
-                                   wraplength=390)
-        self.dota_label.pack(anchor="w", pady=(4, 10))
+        dota = ttk.LabelFrame(frame, text="Связь с Dota 2", padding=(12, 8))
+        dota.pack(fill="x", pady=(0, 8))
+        self.gsi_label = ttk.Label(dota, text="Ждём данные игры", wraplength=390)
+        self.gsi_label.pack(anchor="w")
+        ttk.Button(dota, text="Настроить Dota", command=self.setup_dota).pack(anchor="w", pady=(6, 0))
+        self.dota_label = ttk.Label(dota, text="В параметрах запуска Dota нужен -gamestateintegration.",
+                                    wraplength=390)
+        self.dota_label.pack(anchor="w", pady=(4, 0))
+
+        overlay = ttk.LabelFrame(frame, text="Оверлей", padding=(12, 8))
+        overlay.pack(fill="x", pady=(0, 8))
+        self.capture = tk.BooleanVar(master=self.window, value=client.settings["capture"])
+        ttk.Checkbutton(overlay, text="Распознавать пики врагов до горна", variable=self.capture).pack(anchor="w")
+        ttk.Label(overlay, text="Считывается верхняя полоса экрана до горна.", wraplength=390).pack(anchor="w")
+        self.winprob = tk.BooleanVar(master=self.window, value=client.settings["winprob"])
+        ttk.Checkbutton(overlay, text="Показывать шанс победы", variable=self.winprob).pack(anchor="w", pady=(4, 0))
+
+        options = ttk.Frame(overlay)
+        options.pack(anchor="w", pady=(6, 6))
+        self.font = tk.StringVar(master=self.window, value=str(client.settings["font"]))
+        self.opacity = tk.StringVar(master=self.window, value=f'{client.settings["alpha"] * 100:g}')
+        ttk.Label(options, text="Размер текста").grid(row=0, column=0, sticky="w")
+        ttk.Spinbox(options, from_=8, to=40, textvariable=self.font, width=4).grid(row=0, column=1, padx=(4, 12))
+        ttk.Label(options, text="Непрозрачность, %").grid(row=0, column=2, sticky="w")
+        ttk.Spinbox(options, from_=20, to=100, textvariable=self.opacity, width=5).grid(row=0, column=3, padx=(4, 0))
+        ttk.Button(overlay, text="Сохранить настройки", command=self.save_overlay).pack(anchor="w")
+        self.overlay_label = ttk.Label(overlay, text="Вступят в силу после перезапуска DotaImprove.", wraplength=390)
+        self.overlay_label.pack(anchor="w", pady=(4, 0))
+
         self.check = ttk.Button(frame, text="Проверить обновления", command=self.check_now)
         self.check.pack(anchor="w")
         self.update_label = ttk.Label(frame, text="", wraplength=390)
@@ -194,6 +222,23 @@ class Panel:
         except (OSError, ValueError) as exc:
             self.dota_label.configure(text=f"Не удалось настроить GSI. {exc}")
 
+    def save_overlay(self):
+        try:
+            changed = {"capture": self.capture.get(), "winprob": self.winprob.get(),
+                       "font": int(self.font.get()), "alpha": float(self.opacity.get().replace(",", ".")) / 100}
+            if any(not settings.SPEC[k][1](v) for k, v in changed.items()):
+                raise ValueError("settings")
+        except ValueError:
+            self.overlay_label.configure(text="Размер текста от 8 до 40, непрозрачность от 20 до 100 %.")
+            return
+        try:
+            self.client.settings = settings.save(str(self.client.profile / "settings.json"),
+                                                 {**self.client.settings, **changed})
+        except OSError:
+            self.overlay_label.configure(text="Не удалось сохранить настройки. Попробуй ещё раз.")
+            return
+        self.overlay_label.configure(text="Сохранено. Перезапусти DotaImprove между матчами.")
+
     def check_now(self):
         self.update_label.configure(text="Проверяем стабильный канал…")
         self.client.check_updates(manual=True)
@@ -227,7 +272,9 @@ class Panel:
         if self.close_requested and not self.client.checking:
             self.root.destroy()
             return
-        self.client.tick(self.idle())
+        if self.gsi_status is not None:
+            self.gsi_label.configure(text=self.gsi_status() or "Ждём данные игры")
+        self.client.tick(self.idle() and not self.busy)
         if self.client.exit_code:
             self.root.destroy()
             return

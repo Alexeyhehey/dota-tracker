@@ -107,6 +107,8 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(cfg["auth"], {"token": "tok-en_1"})
         self.assertEqual((cfg["throttle"], cfg["heartbeat"]), ("0.25", "30.0"))
         self.assertEqual(cfg["data"]["draft"], "1")
+        self.assertEqual(cfg["data"]["buildings"], "1")
+        self.assertEqual(cfg["data"]["events"], "1")
         self.assertFalse(os.path.exists(self.cfg + ".tmp"))
 
     def test_reinstall_updates_own_file(self):

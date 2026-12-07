@@ -74,6 +74,11 @@ footer p { margin: 2px 0; }
 .facts b { display: block; font-size: 18px; font-weight: 600; }
 .facts span { color: var(--muted); font-size: 13px; }
 .note { margin-top: 10px; color: var(--muted); }
+.landing-actions { align-items: center; }
+.match-import { margin-top: 12px; }
+.match-import p { margin: 6px 0; }
+.match-import p:empty { display: none; }
+.replay-label { font-size: 12px; }
 
 .hcard { display: block; color: var(--text); }
 .hcard:hover { text-decoration: none; border-color: var(--accent); }
@@ -174,6 +179,10 @@ tr.click:hover td { background: var(--panel-2); }
 .votes a:hover { background: var(--panel-2); text-decoration: none; }
 .links { display: flex; gap: 16px; flex-wrap: wrap; }
 .words { overflow-wrap: anywhere; }
+.review-observations { margin: 0; padding-left: 1.25em; }
+.review-observations li + li { margin-top: 4px; }
+.match-ai > summary { cursor: pointer; font-weight: 600; }
+.match-ai-content { margin-top: 12px; }
 
 @media (max-width: 600px) {
   body { font-size: 14px; }

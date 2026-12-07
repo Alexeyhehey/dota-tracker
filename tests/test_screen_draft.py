@@ -123,6 +123,25 @@ class RecognitionTest(unittest.TestCase):
         self.assertEqual(result["dire"], list(self.refs)[5:])
         self.assertTrue(result["confident"])
 
+    def test_low_contrast_portrait_requires_a_clear_match(self):
+        # A dim portrait can have as little contrast as a textured empty slot.
+        hero = self.refs["hero09"]
+        darkened = sd.Image(hero.width, hero.height, bytes(round(value * 0.65) for value in hero.rgb))
+        strip = synthetic_strip({**self.refs, "hero09": darkened})
+        slot = sd.crop(strip, sd.LAYOUTS["pick"][9])
+        deviation, _ = sd._signature(slot)
+        self.assertGreaterEqual(deviation, sd.EMPTY_DEVIATION)
+        self.assertLess(deviation, sd.LOW_CONTRAST_DEVIATION)
+        prepared = {key: sd.ref_features(image) for key, image in self.refs.items()}
+        result = sd.recognize(strip, prepared, sides=("dire",))
+        self.assertEqual(result["dire"], list(self.refs)[5:])
+
+        similar = tuple(0.7 * a + 0.3 * b for a, b in zip(prepared["hero09"], prepared["hero08"]))
+        result = sd.recognize(strip, {**prepared, "similar": similar}, sides=("dire",))
+        self.assertEqual(result["dire"], list(self.refs)[5:9])
+        result = sd.recognize(strip, {"hero09": prepared["hero09"]}, sides=("dire",))
+        self.assertEqual(result["dire"], [])
+
     def test_empty_slots_do_not_match(self):
         strip = sd.Image(2048, 81, bytes((12, 14, 18)) * (2048 * 81))
         result = sd.recognize(strip, self.refs)
@@ -156,6 +175,45 @@ class RecognitionTest(unittest.TestCase):
         for layout in sd.LAYOUTS:
             result = sd.recognize(synthetic_strip(self.refs, layout), self.refs)
             self.assertEqual(result["radiant"] + result["dire"], list(self.refs))
+
+    def test_capture_waits_for_both_confirmed_lineups(self):
+        dark = sd.Image(256, 144, bytes((12, 14, 18)) * (256 * 144))
+        enemies_only = synthetic_strip({key: dark if i < 5 else image
+                                        for i, (key, image) in enumerate(self.refs.items())})
+        full = synthetic_strip(self.refs)
+        store = mock.Mock(spec=("prefetch", "features"))
+        store.features.return_value = {key: sd.ref_features(image) for key, image in self.refs.items()}
+        capture = mock.Mock(side_effect=[enemies_only, enemies_only, full, full])
+        screen = sd.ScreenDraft(store=store, capture=capture, threaded=False)
+        screen.start("1", "radiant")
+
+        self.assertTrue(screen.step())
+        self.assertEqual(screen.picks()["dire"], list(self.refs)[5:])
+        self.assertEqual(screen.picks()["confirmed_slots"]["dire"], {})
+        self.assertTrue(screen.step())
+        self.assertEqual(list(screen.picks()["confirmed_slots"]["dire"].values()), list(self.refs)[5:])
+        self.assertTrue(screen.step())
+        self.assertEqual(screen.picks()["confirmed_slots"]["radiant"], {})
+        self.assertFalse(screen.step())
+        confirmed = screen.picks()["confirmed_slots"]
+        self.assertEqual(list(confirmed["radiant"].values()) + list(confirmed["dire"].values()), list(self.refs))
+
+    def test_cross_team_duplicate_does_not_confirm_or_finish_capture(self):
+        duplicate = synthetic_strip({**self.refs, "hero00": self.refs["hero05"]})
+        store = mock.Mock(spec=("prefetch", "features"))
+        store.features.return_value = {key: sd.ref_features(image) for key, image in self.refs.items()}
+        screen = sd.ScreenDraft(store=store, capture=lambda **options: duplicate, threaded=False)
+        screen.start("1", "radiant")
+
+        self.assertTrue(screen.step())
+        self.assertTrue(screen.step())
+        picks = screen.picks()
+        self.assertEqual(len(picks["slots"]["radiant"]), 5)
+        self.assertEqual(len(picks["slots"]["dire"]), 5)
+        self.assertEqual(len(picks["confirmed_slots"]["radiant"]), 4)
+        self.assertEqual(len(picks["confirmed_slots"]["dire"]), 4)
+        self.assertNotIn("hero05", picks["confirmed_slots"]["radiant"].values())
+        self.assertNotIn("hero05", picks["confirmed_slots"]["dire"].values())
 
 
 class BmpTest(unittest.TestCase):

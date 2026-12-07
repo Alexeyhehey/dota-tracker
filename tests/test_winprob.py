@@ -13,7 +13,19 @@ MODEL = {"draft": {"bias": 0.1, "heroes": {"67": 0.2, "18": -0.3, "26": 0.1}},
          "live": {"bias": 0.05, "draft": 1.0, "kills": 0.1, "kills_time": -0.06, "max_min": 60}}
 CONST = {"heroes": {"67": ["Spectre", "/x/spectre.png"], "18": ["Sven", "/x/sven.png"], "26": ["Lion", "/x/lion.png"]},
          "items": {}}
+ALLIES = ("spectre", "ally_a", "ally_b", "ally_c", "ally_d")
+FOES = ("sven", "lion", "enemy_a", "enemy_b", "enemy_c")
+for ident, name in enumerate(ALLIES[1:] + FOES[2:], 200):
+    CONST["heroes"][str(ident)] = [name, "/x/" + name + ".png"]
+    MODEL["draft"]["heroes"][str(ident)] = 0.0
 CONFIG = {"heroes": {}, "goals": {"deaths_max": 9}}
+
+
+def complete_draft(game_state):
+    packet = state(game_state)
+    packet["draft"] = {team: {"pick%d_class" % i: hero for i, hero in enumerate(heroes)}
+                       for team, heroes in (("team2", ALLIES), ("team3", FOES))}
+    return packet
 
 
 def sig(z):
@@ -38,8 +50,8 @@ class ChanceTest(unittest.TestCase):
         self.assertAlmostEqual(winprob.chance(MODEL, True, [67, 999], []), sig(0.1 + 0.2))  # незнакомый герой — ноль
 
     def test_in_game(self):
-        self.assertAlmostEqual(winprob.chance(MODEL, True, [67], [18], 30, 5), sig(0.05 + 0.6 + 5 * (0.1 - 0.03)))
-        self.assertAlmostEqual(winprob.chance(MODEL, False, [67], [18], 0, -4), sig(-0.05 + 0.4 - 4 * 0.1))
+        self.assertAlmostEqual(winprob.chance(MODEL, True, [67], [18], 30, 5), sig(0.05 + 5 * (0.1 - 0.03)))
+        self.assertAlmostEqual(winprob.chance(MODEL, False, [67], [18], 0, -4), sig(-0.05 - 4 * 0.1))
         self.assertEqual(winprob.chance(MODEL, True, [], [], 90, 3), winprob.chance(MODEL, True, [], [], 60, 3))
         self.assertGreater(winprob.chance(MODEL, True, [], [], 10, 3), winprob.chance(MODEL, True, [], [], 10, 2))
 
@@ -97,14 +109,14 @@ class OverlayChanceTest(unittest.TestCase):
         return next((t for t, _ in model.frame()["lines"] if t.startswith("Шанс победы")), None)
 
     def test_draft_then_game_then_fight(self):
-        self.assertEqual(self.line(state(overlay.HERO_SELECTION)), "Шанс победы %d %% · по драфту" % round(100 * sig(0.6)))
-        self.assertEqual(self.line(state(overlay.IN_GAME, 600)),  # враги из драфта учитываются и в игре
-                         "Шанс победы %d %% · счёт 0:0" % round(100 * sig(0.05 + 0.6)))
+        self.assertEqual(self.line(complete_draft(overlay.HERO_SELECTION)), "Шанс победы %d %% · по драфту 5×5" % round(100 * sig(0.5)))
+        self.assertEqual(self.line(state(overlay.IN_GAME, 600)),  # в игре модель использует счёт
+                         "Шанс победы %d %% · счёт 0:0" % round(100 * sig(0.05)))
         self.line(state(overlay.IN_GAME, 610, own=1))
         self.line(state(overlay.IN_GAME, 620, own=2))
         text = self.line(state(overlay.IN_GAME, 625, own=3))
-        z = 0.05 + 0.6 + 3 * (0.1 - 0.06 * 625 / 3600)
-        delta = round(100 * (sig(z) - sig(0.05 + 0.6)))
+        z = 0.05 + 3 * (0.1 - 0.06 * 625 / 3600)
+        delta = round(100 * (sig(z) - sig(0.05)))
         self.assertEqual(text, "Шанс победы %d %% · счёт 3:0 · драка 3:0 +%d" % (round(100 * sig(z)), delta))
         self.assertGreater(delta, 0)
         self.assertNotIn("драка", self.line(state(overlay.IN_GAME, 625 + winprob.FIGHT_SHOW + 1, own=3)))
@@ -128,12 +140,81 @@ class OverlayChanceTest(unittest.TestCase):
         st["player"] = {}
         self.assertIsNone(self.line(st))
 
+    def test_draft_with_all_enemies_but_missing_allies_hides_percentage(self):
+        packet = state(overlay.STRATEGY_TIME, enemies=FOES)
+        self.assertIsNone(self.line(packet))
+        self.assertTrue(self.m.frame()["draft"]["known"])
+        self.assertIn("5/5", self.m.frame()["draft"]["status"])
+
+    def test_confirmed_screen_and_gsi_together_make_full_draft(self):
+        class Screen:
+            def picks(self):
+                return {"slots": {}, "confirmed_slots": {
+                    "radiant": dict(enumerate(ALLIES)),
+                    "dire": {**dict(enumerate(FOES)), 0: "spectre"},
+                }}
+            def reset(self, *_): pass
+            def start(self, **_): pass
+
+        self.m.screen_draft = Screen()
+        packet = state(overlay.STRATEGY_TIME, enemies=())
+        self.assertIsNone(self.line(packet))  # cross-team duplicate leaves the Dire slot empty
+        packet["draft"]["team3"]["pick0_class"] = "sven"
+        self.assertIn("по драфту 5×5", self.line(packet))
+
+    def test_single_kill_waits_until_the_next_minute(self):
+        first = self.line(state(overlay.IN_GAME, 600, own=1))
+        self.assertEqual(self.line(state(overlay.IN_GAME, 617, own=2)), first)
+        self.assertIn("счёт 2:0", self.line(state(overlay.IN_GAME, 660, own=2)))
+
+    def test_visible_objectives_update_between_minutes(self):
+        name = "dota_badguys_tower1_mid"
+        started = state(overlay.IN_GAME, 600, own=12, enemy=9)
+        started["buildings"] = {"dire": {name: {"health": 80}}}
+        before = self.line(started)
+        self.assertEqual(before, self.line(state(overlay.IN_GAME, 610, own=12, enemy=9)))
+        death = state(overlay.IN_GAME, 613, own=12, enemy=9)
+        death["buildings"] = {"dire": {name: {"health": 0}}}
+        self.assertIn("башня врага", self.line(death))
+        self.assertIsNotNone(self.m.frame()["chance"]["event"])
+        repeat = state(overlay.IN_GAME, 626, own=12, enemy=9)
+        repeat["buildings"] = death["buildings"]
+        self.assertNotIn("башня врага", self.line(repeat))
+        self.assertIn("карта", self.line(repeat))
+
+    def test_roshan_packet_is_deduplicated_and_old_events_do_not_trigger(self):
+        self.line(state(overlay.IN_GAME, 600))
+        then = state(overlay.IN_GAME, 608)
+        then["map"]["game_time"] = 1750
+        then["events"] = [{"event_type": "roshan_killed", "game_time": 1748, "killed_by_team": 2}]
+        self.assertIn("Рошан", self.line(then))
+        later = state(overlay.IN_GAME, 623)
+        later["map"]["game_time"] = 1765
+        later["events"] = then["events"]
+        self.assertNotIn("Рошан", self.line(later))
+
+    def test_missing_score_hides_percentage_and_resets_fight(self):
+        self.assertIn("счёт 12:9", self.line(state(overlay.IN_GAME, 600, own=12, enemy=9)))
+        packet = state(overlay.IN_GAME, 603, own=12)
+        del packet["map"]["dire_score"]
+        self.assertIsNone(self.line(packet))
+        recovered = self.line(state(overlay.IN_GAME, 606, own=12, enemy=13))
+        self.assertIn("счёт 12:13", recovered)
+        self.assertNotIn("драка", recovered)
+
+    def test_score_correction_clears_fight(self):
+        self.line(state(overlay.IN_GAME, 600, own=12, enemy=9))
+        self.assertIn("драка", self.line(state(overlay.IN_GAME, 603, own=15, enemy=9)))
+        corrected = self.line(state(overlay.IN_GAME, 606, own=12, enemy=9))
+        self.assertNotIn("драка", corrected)
+        self.assertNotIn("драка", self.line(state(overlay.IN_GAME, 609, own=13, enemy=9)))
+
     def test_new_match_forgets_enemies_and_fight(self):
         self.line(state(overlay.HERO_SELECTION))
         self.line(state(overlay.IN_GAME, 600))
         self.line(state(overlay.IN_GAME, 601, own=3))
         text = self.line(state(overlay.HERO_SELECTION, match="8", enemies=("lion",)))
-        self.assertEqual(text, "Шанс победы %d %% · по драфту" % round(100 * sig(0.1 + 0.2 - 0.1)))
+        self.assertIsNone(text)
         self.assertNotIn("драка", self.line(state(overlay.IN_GAME, 602, match="8")))
 
 
@@ -161,10 +242,10 @@ class WindowChanceTest(unittest.TestCase):
             win.update(m.frame())
             return [win.canvas.itemcget(i, "text") for i in win.canvas.find_all() if win.canvas.type(i) == "text"]
 
-        shown = texts(state(overlay.HERO_SELECTION))
+        shown = texts(complete_draft(overlay.HERO_SELECTION))
         self.assertIn("ШАНС ПОБЕДЫ", shown)
-        self.assertIn("%d %%" % round(100 * sig(0.6)), shown)
-        self.assertIn("по драфту", shown)
+        self.assertIn("%d %%" % round(100 * sig(0.5)), shown)
+        self.assertIn("по драфту 5×5", shown)
         texts(state(overlay.IN_GAME, 600))
         height = win._geom[1]
         shown = texts(state(overlay.IN_GAME, 601, own=3))

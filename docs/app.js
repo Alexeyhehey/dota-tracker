@@ -449,6 +449,10 @@ function flagCount(m) {
 function viewMatches(q) {
   const root = h("div");
   root.append(h("h1", null, "Матчи"));
+  if (S.server && own()) root.append(matchImportPanel());
+  if (!S.p.matches.length) {
+    return add(root, state("Матчей пока нет. Проверьте, что общедоступная история матчей включена в Dota 2."));
+  }
   const hid = q.get("h") || "", rk = q.get("r") === "1";
   const fl = h("div", "filters");
   fl.style.margin = "12px 0";
@@ -474,7 +478,7 @@ function viewMatches(q) {
   list.forEach((m) => {
     const tr = h("tr", "click");
     tr.addEventListener("click", () => { location.hash = "#/match/" + m.id; });
-    add(tr, add(h("td"), link("#/match/" + m.id, dt(m.t))), add(h("td"), heroCell(m.hero)),
+    add(tr, add(h("td"), link("#/match/" + m.id, dt(m.t)), h("div", "muted replay-label", replayLabel(m))), add(h("td"), heroCell(m.hero)),
       h("td", m.win == null ? "muted" : m.win ? "win" : "loss", outcomeText(m.win)),
       h("td", "r", [m.k, m.d, m.a].map((n) => fmt(n)).join("/")), h("td", "r hide-s", dur(m.dur)),
       h("td", "r", [m.lh, m.dn].map((n) => fmt(n)).join(" / ")), h("td", "r hide-s", m.gpm),
@@ -713,6 +717,7 @@ function localArms(as, res) {
 const quietText = (m) => m.parsed === false
   ? "Предупреждений нет. Для проверки крипов по минутам и таймингов предметов нужен разобранный реплей."
   : "Предупреждений по доступным данным нет.";
+const replayLabel = (m) => m.parsed === true ? "Реплей разобран" : "Базовые данные";
 // Разбор матча без опубликованного: свой (из этого браузера), «тихий» матч, кнопка «Разобрать» или объяснение, почему нельзя.
 function matchAi(as, m, id) {
   const mine = localAi(id), result = h("div");
@@ -752,13 +757,74 @@ function matchAi(as, m, id) {
   show();
 }
 
+const FARM_CHECKPOINT = /^R-CS(10|20|30)$/;
+
+function nextMatchGoal(m, concerns) {
+  for (const { id, ev } of concerns) {
+    if (id === "R-DEATHS" && Number.isFinite(m.d) && m.d > 0) {
+      const personal = S.p.heroes?.[m.hero]?.goals?.find((g) => g.key === "d")?.target;
+      const target = Number.isInteger(personal) && personal >= 0 && personal < m.d ? personal : m.d - 1;
+      return `Перед входом в драку проверь, какие станы враг уже потратил. Закончи следующую игру с числом смертей не больше ${target}.`;
+    }
+    const minute = FARM_CHECKPOINT.exec(id)?.[1];
+    if (minute && Number.isFinite(ev?.pro_p50)) {
+      return `Добей хотя бы ${Math.ceil(ev.pro_p50)} крипов к ${minute}-й минуте.`;
+    }
+    if ((id === "R-CORE" || id === "R-BOOTS") && ev?.item && Number.isFinite(ev.pro_median)) {
+      return `Попробуй собрать ${itemName(ev.item)} не позднее ${fmt(ev.pro_median)} мин.`;
+    }
+    if (id === "R-GPM" && Number.isFinite(ev?.baseline)) {
+      return `В следующей игре на этом герое попробуй вернуться к своей норме — ${Math.ceil(ev.baseline)} GPM.`;
+    }
+  }
+  if (Number.isFinite(m.d)) {
+    return `После следующей игры на этом герое сравни число смертей с этой игрой (${fmt(m.d)}).`;
+  }
+  return "Отметь в следующей игре число добитых крипов к 10-й минуте.";
+}
+
+function matchReview(section, m) {
+  const farm = m.parsed === true && (m.lh5 || []).some(Number.isFinite);
+  const purchases = m.parsed === true && Object.values(m.buys || {}).some(Number.isFinite);
+  const flags = (m.flags || []).filter(({ id, text, sev, ev }) => {
+    if (!text || !["bad", "warn", "good"].includes(sev)) return false;
+    if (id === "R-DEATHS") return Number.isFinite(m.d);
+    if (id === "R-GPM") return Number.isFinite(m.gpm);
+    const minute = FARM_CHECKPOINT.exec(id)?.[1];
+    if (minute) return farm && Number.isFinite(m.lh5[minute / 5 - 1]);
+    return purchases && (id === "R-CORE" || id === "R-BOOTS") && Number.isFinite(m.buys[ev?.item]);
+  });
+  const concerns = [...flags.filter((f) => f.sev === "bad"), ...flags.filter((f) => f.sev === "warn")];
+  const findings = [...concerns, ...flags.filter((f) => f.sev === "good")];
+  const observed = findings.map((f) => f.id === "R-DEATHS" && Number.isFinite(m.d)
+    ? `Смертей за матч — ${fmt(m.d)}.` : f.text);
+  if (["k", "d", "a"].some((key) => Number.isFinite(m[key])) && !findings.some((f) => f.id === "R-DEATHS")) {
+    const kda = [m.k, m.d, m.a].map((value) => fmt(value)).join("/");
+    observed.push(`Убийства / смерти / помощь — ${kda}.`);
+  }
+  if (Number.isFinite(m.gpm) && !findings.some((f) => f.id === "R-GPM")) {
+    observed.push(`Золото в минуту — ${fmt(m.gpm)} GPM.`);
+  }
+  if (Number.isFinite(m.lh)) observed.push(`Добито крипов за матч — ${fmt(m.lh)}.`);
+  if (observed.length) {
+    section.append(add(h("ul", "review-observations"), ...observed.slice(0, 3).map((item) => h("li", null, item))));
+    if (!farm || !purchases) {
+      const missing = !farm && !purchases ? "Крипы по минутам и тайминги покупок пока недоступны."
+        : farm ? "Тайминги покупок пока недоступны." : "Крипы по минутам пока недоступны.";
+      section.append(h("p", "note", missing));
+    }
+  } else section.append(h("p", "muted", "Статистика матча пока недоступна."));
+  section.append(h("h3", null, "Цель на следующую игру"), h("p", null, nextMatchGoal(m, concerns)));
+}
+
 function viewMatch(id) {
   const m = S.p.matches.find((x) => String(x.id) === id);
   if (!m) return add(h("div"), state("Матч не найден. Вернитесь к списку матчей."), add(h("p", "state"), link("#/matches", "К списку матчей")));
   const root = h("div");
   const hd = h("section", "panel mhead");
   add(hd, heroCell(m.hero), h("span", "res " + (m.win == null ? "muted" : m.win ? "win" : "loss"), outcomeText(m.win)),
-    h("span", "muted num", dt(m.t, true)), m.ranked ? h("span", "badge rk", "рейтинг") : h("span", "badge", "обычная"));
+    h("span", "muted num", dt(m.t, true)), m.ranked ? h("span", "badge rk", "рейтинг") : h("span", "badge", "обычная"),
+    h("span", "muted replay-label", replayLabel(m)));
   const f = h("div", "facts");
   add(f, fact([m.k, m.d, m.a].map((n) => fmt(n)).join("/"), "убийства / смерти / помощь"), fact(dur(m.dur), "длительность"),
     fact([m.lh, m.dn].map((n) => fmt(n)).join(" / "), "крипы / дены"), fact([m.gpm, m.xpm].map((n) => fmt(n)).join(" / "), "GPM / XPM"),
@@ -768,6 +834,7 @@ function viewMatch(id) {
   hd.append(f);
   root.append(hd);
   const sec = (t) => { const s = h("section", "panel"); s.style.marginTop = "16px"; s.append(h("h2", null, t)); root.append(s); return s; };
+  matchReview(sec("Разбор матча"), m);
   if (m.lite) {
     root.append(add(h("section", "panel"), h("p", "muted", "Для этого матча сохранены только базовые данные.")));
   } else {
@@ -787,7 +854,7 @@ function viewMatch(id) {
       const cs = sec("Крипы по минутам");
       cs.append(lineChart({ points: pts, marks, xTicks: ticks, ma: false, label: "Крипы по минутам", yMin: 0 }),
         h("p", "note", "Кольца — турнирные игры профи на этом герое: серое — медиана (половина профи добивает больше), синее — лучшая четверть (больше добивают только 25 % профи)."));
-    } else root.append(add(h("p", "muted"), "Реплей не разобран: графика крипов и покупок нет."));
+    }
     const buys = Object.entries(m.buys || {}).sort((a, b) => a[1] - b[1]);
     if (buys.length) {
       const ps = sec("Покупки по минутам");
@@ -815,9 +882,13 @@ function viewMatch(id) {
       es.append(r);
     });
   }
-  // разбор ИИ
+  // Необязательное сравнение вариантов ИИ.
   const ai = S.ai, rec = ai && ai.matches && ai.matches[id];
-  const as = sec("Разбор ИИ");
+  const extra = add(h("details", "panel match-ai"), h("summary", null, "Дополнительный разбор ИИ (A/B)"));
+  extra.style.marginTop = "16px";
+  const as = h("div", "match-ai-content");
+  extra.append(as);
+  root.append(extra);
   const quiet = rec && (rec._skip || ["A", "B"].every((k) => rec[k] && rec[k].ok && rec[k].out && rec[k].out.abstain));
   const hasArm = rec && ["A", "B"].some((k) => rec[k] && rec[k].ok);
   if (quiet) as.append(h("p", "words", quietText(m)));
@@ -1060,6 +1131,44 @@ function viewDraft(q) {
 }
 
 /* ---------- Кабинет ---------- */
+function matchImportPanel() {
+  const panel = add(h("section", "panel match-import"), h("h2", null, "Импорт матчей"));
+  if (Number.isFinite(S.p.updated)) panel.append(h("p", "muted", "Данные на странице от " + dt(S.p.updated, true) + "."));
+  const latest = S.p.matches[0];
+  if (Number.isFinite(latest?.t)) {
+    panel.append(add(h("p"), "Последний матч начался ",
+      link("#/match/" + latest.id, dt(latest.t, true)), "."));
+  }
+  const state = h("p", "muted", "Проверяем состояние импорта…");
+  state.setAttribute("role", "status");
+  const sync = h("button", "btn", "Обновить матчи");
+  const refresh = h("button", "ghost", "Перезагрузить страницу");
+  refresh.addEventListener("click", () => location.reload());
+  const message = h("p", "muted");
+  message.setAttribute("role", "status");
+  add(panel, state, add(h("div", "links"), sync, refresh), message);
+  sync.addEventListener("click", async () => {
+    sync.disabled = true;
+    try {
+      const r = await post("/api/sync");
+      message.textContent = r.ok ? "Сбор запущен, обновите страницу через минуту."
+        : r.status === 429 ? "Обновлять можно не чаще раза в минуту." : "Не получилось запустить сбор (" + r.status + ").";
+    } catch { message.textContent = "Нет связи с сервером."; }
+    sync.disabled = false;
+  });
+  const accountId = S.me.account_id;
+  fetch("/api/u/" + accountId + "/status").then((r) => (r.ok ? r.json() : null)).then((j) => {
+    if (!j) state.textContent = "Состояние импорта неизвестно.";
+    else if (j.error) state.textContent = j.error;
+    else if (j.queued) state.textContent = "Идёт сбор матчей из OpenDota.";
+    else if (j.followup) state.textContent = "Ждём свежий матч или его реплей из OpenDota.";
+    else if (!j.synced) state.textContent = "Первый импорт ещё не завершён.";
+    else if (!S.p.matches.length) state.textContent = "OpenDota пока не вернул матчи.";
+    else state.textContent = "Последний импорт завершён.";
+  }).catch(() => { state.textContent = "Состояние импорта неизвестно."; });
+  return panel;
+}
+
 function viewAccount() {
   const root = h("div");
   root.append(h("h1", null, "Кабинет"));
@@ -1080,28 +1189,11 @@ function viewAccount() {
     add(h("div", "links"), link("https://steamcommunity.com/profiles/" + me.steam_id, "Профиль Steam", null, true),
       link("https://www.opendota.com/players/" + aid, "OpenDota", null, true),
       link("https://www.dotabuff.com/players/" + aid, "Dotabuff", null, true)));
-  const mt = panel("Матчи");
-  const st = h("p", "muted", "Состояние сбора: проверяю…");
-  const sync = h("button", "btn", "Обновить матчи");
-  add(mt, h("p", "muted", "Матчи обновлены: " + dt(S.p.updated, true)), st, sync);
-  const syncMsg = say(mt);
-  sync.addEventListener("click", async () => {
-    sync.disabled = true;
-    try {
-      const r = await post("/api/sync");
-      syncMsg(r.ok ? "Сбор запущен, обновите страницу через минуту."
-        : r.status === 429 ? "Обновлять можно не чаще раза в минуту." : "Не получилось запустить сбор (" + r.status + ").");
-    } catch { syncMsg("Нет связи с сервером."); }
-    sync.disabled = false;
-  });
-  fetch("/api/u/" + aid + "/status").then((r) => (r.ok ? r.json() : null)).then((j) => {
-    st.textContent = !j ? "Состояние сбора неизвестно."
-      : "Состояние сбора: " + (j.queued ? "идёт сбор." : "сбор не идёт.") + (j.error ? " Ошибка: " + j.error : "");
-  }).catch(() => { st.textContent = "Состояние сбора неизвестно."; });
+  root.append(matchImportPanel());
   const ap = panel("Приложение для Windows");
   add(ap, add(h("div", "links"), link(DL + "DotaImprove-Setup.cmd", "Скачать установщик", "btn", true),
-    link(DL + "Dota-Tracker-Beta-Windows.zip", "Переносимый ZIP", null, true), link("/link", "Привязать по коду")),
-    h("p", "muted", "Запустите скачанный файл: он поставит приложение и сделает ярлык"));
+    link("/link", "Привязать по коду")),
+    h("p", "muted", "Запустите установщик, привяжите Steam и нажмите «Настроить Dota». Затем перезапустите игру."));
   ap.append(h("h3", null, "Привязанные устройства"));
   const list = h("div");
   ap.append(list);
