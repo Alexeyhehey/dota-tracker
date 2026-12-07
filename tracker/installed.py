@@ -103,12 +103,12 @@ class Panel:
         self.busy = False
         self.close_requested = False
         self.window = tk.Toplevel(root)
-        self.window.title("Dota Tracker")
+        self.window.title("DotaImprove")
         self.window.resizable(False, False)
         self.window.protocol("WM_DELETE_WINDOW", self.close)
         frame = ttk.Frame(self.window, padding=18)
         frame.pack(fill="both", expand=True)
-        ttk.Label(frame, text="Dota Tracker", font=("Segoe UI", 16, "bold")).pack(anchor="w")
+        ttk.Label(frame, text="DotaImprove", font=("Segoe UI", 16, "bold")).pack(anchor="w")
         ttk.Label(frame, text=f"Версия {VERSION} · стабильный канал").pack(anchor="w", pady=(0, 12))
         self.steam_label = ttk.Label(frame, text="Проверяем привязку Steam…", wraplength=390)
         self.steam_label.pack(anchor="w")
@@ -155,7 +155,7 @@ class Panel:
                 if action == "unlink":
                     account.unlink(client.server, client.token_path)
                     profile = None
-                elif action == "link" and not account.link(client.server, client.token_path, "Dota Tracker", show):
+                elif action == "link" and not account.link(client.server, client.token_path, "DotaImprove", show):
                     message = "Вход не завершён. Запроси новый код и повтори."
                 else:
                     profile = account.profile(client.server, client.token_path)

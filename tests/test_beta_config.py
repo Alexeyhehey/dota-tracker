@@ -1,9 +1,14 @@
 """Конфигурация сборки беты: tools/beta.json годится клиенту, сборка и подпись берут адреса из неё."""
+import functools
+import hashlib
+import http.server
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import zipfile
 from pathlib import Path
@@ -49,7 +54,7 @@ class BetaConfigTest(unittest.TestCase):
     def test_config_holds_only_public_keys(self):
         text = build_beta.CONFIG.read_text(encoding="utf-8")
         self.assertNotIn("PRIVATE", text)
-        self.assertEqual(sorted(self.config), ["manifest", "payload_url", "release_keys", "server"])
+        self.assertEqual(sorted(self.config), ["manifest", "payload_url", "release_keys", "server", "zip_url"])
 
     def test_payload_url_takes_version_from_package(self):
         payload = self.tmp / "p.zip"
@@ -62,6 +67,73 @@ class BetaConfigTest(unittest.TestCase):
             archive.writestr("tracker/version.py", "import os\n")
         with self.assertRaises(ValueError):
             release_sign.payload_url(payload, config)
+
+
+class SetupScriptTest(unittest.TestCase):
+    """Установщик одним файлом: ставит проверенный ZIP в папку пользователя и делает ярлык."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.archive = self.tmp / "served" / "app.zip"
+        self.archive.parent.mkdir()
+        with zipfile.ZipFile(self.archive, "w") as archive:
+            archive.writestr("launcher.pyw", "pass\n")
+            archive.writestr("runtime/pythonw.exe", "exe")
+            archive.writestr("versions/1.2.3/tracker/version.py", 'VERSION = "1.2.3"\n')
+
+    def test_script_pins_address_and_hash_of_the_archive(self):
+        text = build_beta.setup_script(self.archive, "https://example.com/dl/app-1.2.3.zip", "1.2.3")
+        digest = hashlib.sha256(self.archive.read_bytes()).hexdigest().upper()
+        self.assertIn("$url = 'https://example.com/dl/app-1.2.3.zip'", text)
+        self.assertIn("$sha = '%s'" % digest, text)
+        self.assertNotIn("@", text.split("#PS#")[-1].replace("@(", ""))  # все метки подставлены
+        self.assertNotIn("\n", text.replace("\r\n", ""))
+        text.split("#PS#")[0].encode("ascii")  # часть для cmd читается в любой кодовой странице
+        with self.assertRaises(ValueError):
+            build_beta.setup_script(self.archive, "https://example.com/a'b.zip", "1.2.3")
+
+    def run_setup(self, url, target):
+        script = self.tmp / "DotaImprove-Setup.cmd"
+        script.write_bytes(build_beta.setup_script(self.archive, url, "1.2.3").encode("utf-8"))
+        env = dict(os.environ, DOTAIMPROVE_TEST=str(target))
+        return subprocess.run(["cmd", "/c", str(script)], env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=120).returncode
+
+    @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    def test_setup_installs_makes_shortcut_and_refuses_a_changed_archive(self):
+        class Quiet(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+        handler = functools.partial(Quiet, directory=str(self.archive.parent))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = "http://127.0.0.1:%d/app.zip" % server.server_address[1]
+        target = self.tmp / "папка пользователя"
+        target.mkdir()
+        self.assertEqual(self.run_setup(url, target), 0)
+        self.assertTrue((target / "DotaImprove" / "launcher.pyw").is_file())
+        self.assertTrue((target / "DotaImprove" / "runtime" / "pythonw.exe").is_file())
+        self.assertTrue((target / "DotaImprove.lnk").is_file())
+        self.assertFalse((target / "DotaImprove.new").exists())
+        (target / "DotaImprove" / "profile").mkdir()  # повторный запуск не трогает установленное
+        self.assertEqual(self.run_setup(url, target), 0)
+        self.assertTrue((target / "DotaImprove" / "profile").is_dir())
+        other = self.tmp / "вторая"
+        other.mkdir()
+        script = build_beta.setup_script(self.archive, url, "1.2.3")
+        with zipfile.ZipFile(self.archive, "a") as archive:  # архив на сервере подменён после сборки установщика
+            archive.writestr("extra.txt", "x")
+        path = self.tmp / "old-setup.cmd"
+        path.write_bytes(script.encode("utf-8"))
+        code = subprocess.run(["cmd", "/c", str(path)], env=dict(os.environ, DOTAIMPROVE_TEST=str(other)),
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=120).returncode
+        self.assertEqual(code, 1)
+        self.assertEqual(os.listdir(other), [])
 
 
 if __name__ == "__main__":

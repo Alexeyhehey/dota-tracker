@@ -1,6 +1,8 @@
-# Dota Tracker Beta для Windows
+# DotaImprove Beta для Windows
 
-Переносимое приложение. Пользователь распаковывает ZIP в отдельную папку и запускает Dota Tracker.cmd. Python и Tcl/Tk уже внутри. Для лаунчера и Steam-входа права администратора не нужны.
+Установка одним файлом: пользователь скачивает DotaImprove-Setup.cmd и запускает его. Установщик скачивает ZIP своей версии, сверяет SHA-256, распаковывает в %LOCALAPPDATA%\DotaImprove, кладёт ярлык DotaImprove на рабочий стол и в меню «Пуск» и запускает приложение. Повторный запуск установщика ничего не перезаписывает, только обновляет ярлыки. Удаление: закрыть приложение, удалить папку и два ярлыка.
+
+Переносимый вариант остался: распаковать ZIP в отдельную папку и запустить DotaImprove.cmd. Python и Tcl/Tk уже внутри. Права администратора не нужны.
 
 - «Войти через Steam» открывает браузер с одноразовым кодом. После подтверждения в окне доступны «Мои матчи» и «Отвязать». Пароль Steam вводится на странице Steam. Токен устройства хранится под DPAPI в папке profile.
 - «Настроить Dota» записывает cfg с токеном GSI в обнаруженную библиотеку Steam. В параметрах запуска Dota нужен флаг -gamestateintegration. Дота должна быть в режиме окна без рамки. Порт беты по умолчанию 3011. Распознавание пиков с экрана выключено.
@@ -42,7 +44,7 @@
 python tools/build_beta.py --runtime C:/Python315
 ~~~
 
-Результат — dist/Dota-Tracker-Beta-Windows.zip. Адрес сервера, манифест и ключи берутся из tools/beta.json. Параметры --server, --manifest и --public-key заменяют их для локальных проверок, loopback там допускается. Сервер по адресу из server — это экземпляр python -m server за HTTPS-прокси с постоянной SQLite. GitHub Pages обслуживает статический сайт и не исполняет Python-сервер Steam-входа.
+Результат в dist: Dota-Tracker-Beta-Windows.zip, его копия с номером версии DotaImprove-<версия>-Windows.zip и установщик DotaImprove-Setup.cmd. В установщик вшиты адрес копии с номером версии (zip_url в tools/beta.json) и её SHA-256, поэтому прежние установщики работают и после новых выпусков. Адрес сервера, манифест и ключи берутся из tools/beta.json. Параметры --server, --manifest и --public-key заменяют их для локальных проверок, loopback там допускается. Сервер по адресу из server — это экземпляр python -m server за HTTPS-прокси с постоянной SQLite. GitHub Pages обслуживает статический сайт и не исполняет Python-сервер Steam-входа.
 
 ## Выпуск стабильного обновления
 
@@ -58,10 +60,11 @@ python tools/build_client.py --beta-payload --out dist/dota-tracker-0.1.3.zip
 python tools/release_sign.py dist/dota-tracker-0.1.3.zip --key-id stable-1 --key-file C:/path/to/stable-1.pem --seq 3
 ~~~
 
-3. Опубликуйте сначала пакет, затем манифест с подписью. Манифест действует 30 дней. Для продления того же выпуска можно переподписать манифест с новым seq.
+3. Опубликуйте сначала пакет и ZIP, затем установщик и манифест с подписью. Установщик выкладывайте после ZIP с номером версии: он скачивает именно его. Манифест действует 30 дней. Для продления того же выпуска можно переподписать манифест с новым seq.
 
 ~~~powershell
-gh release upload stable dist/dota-tracker-0.1.3.zip dist/Dota-Tracker-Beta-Windows.zip --clobber
+gh release upload stable dist/dota-tracker-0.1.3.zip dist/DotaImprove-0.1.3-Windows.zip dist/Dota-Tracker-Beta-Windows.zip --clobber
+gh release upload stable dist/DotaImprove-Setup.cmd --clobber
 gh release upload stable dist/manifest.json dist/manifest.json.sig --clobber
 ~~~
 
