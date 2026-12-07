@@ -748,5 +748,17 @@ class DraftExtrasTest(unittest.TestCase):
         self.assertTrue(d["threat"] is None or d["threat"].startswith("Главная угроза — "))
 
 
+class SelfTestConsoleTest(unittest.TestCase):
+    def test_test_mode_survives_a_cp1251_console(self):
+        """Самопроверка сборки печатает строки с «−»; консоль Windows cp1251 такой символ не кодирует."""
+        import subprocess
+        import sys
+        script = Path(overlay.__file__)
+        env = dict(os.environ, PYTHONIOENCODING="cp1251")
+        r = subprocess.run([sys.executable, str(script), "--test"], env=env, capture_output=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace")[-300:])
+        self.assertIn("−", r.stdout.decode("utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()
