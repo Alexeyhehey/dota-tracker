@@ -29,9 +29,10 @@ except ImportError:
     from .icons import CDN, CONST_PATH, TIMEOUT_SEC, load_const, lower_thread_priority
 
 try:
+    import overlay_trace
     import paths
 except ImportError:
-    from . import paths
+    from . import overlay_trace, paths
 
 ROOT = paths.ROOT
 CACHE_DIR = paths.CACHE_DIR
@@ -306,30 +307,50 @@ def _best_by_features(needle, references):
     return best_key, best, second - best
 
 
-def _scan(strip, references, layout, sides=("radiant", "dire"), with_slots=False):
+def _round(value):
+    return round(value, 1) if isinstance(value, (int, float)) and math.isfinite(value) else None
+
+
+def _scan(strip, references, layout, sides=("radiant", "dire"), with_slots=False, rows=None):
+    """rows — список для журнала: по строке на слот [сторона, слот, вердикт, лучший герой, расстояние, отрыв, контраст]."""
     prepared = _prepare(references)
     picks = {"radiant": [], "dire": []}
     count, total = 0, 0.0
     for index, slot in enumerate(layout):
-        if ("radiant" if index < 5 else "dire") not in sides:
+        side = "radiant" if index < 5 else "dire"
+        if side not in sides:
             continue
         candidate = crop(strip, slot)
         if candidate is None:
+            if rows is not None:
+                rows.append([side, index % 5, "out", None, None, None, None])
             continue
         deviation, needle = _signature(candidate)
         if deviation < EMPTY_DEVIATION:
+            if rows is not None:
+                rows.append([side, index % 5, "empty", None, None, None, _round(deviation)])
             continue
         key, distance, margin = _best_by_features(needle, prepared)
         if deviation < LOW_CONTRAST_DEVIATION and (
                 distance > LOW_CONTRAST_DISTANCE or not LOW_CONTRAST_MARGIN <= margin < math.inf):
-            continue
-        if key is not None and distance <= MAX_DISTANCE and margin >= MARGIN:
-            picks["radiant" if index < 5 else "dire"].append((index % 5, key, distance))
+            verdict = "dark"
+        elif key is None or distance > MAX_DISTANCE:
+            verdict = "far"
+        elif margin < MARGIN:
+            verdict = "close"
+        else:
+            verdict = "ok"
+            picks[side].append((index % 5, key, distance))
+        if rows is not None:
+            rows.append([side, index % 5, verdict, key, _round(distance), _round(margin), _round(deviation)])
     slots = {}
     for side, found in picks.items():
         # один герой в двух слотах одной стороны — это не пик, а ложное совпадение пустых слотов: выкидываем все копии
         keys = [key for _pos, key, _distance in found]
         kept = [item for item in found if keys.count(item[1]) == 1]
+        for row in rows or ():
+            if row[0] == side and row[2] == "ok" and keys.count(row[3]) > 1:
+                row[2] = "dup"
         picks[side] = [key for _pos, key, _distance in kept]
         slots[side] = {pos: key for pos, key, _distance in kept}
         count += len(kept)
@@ -340,12 +361,16 @@ def _scan(strip, references, layout, sides=("radiant", "dire"), with_slots=False
     return result, count, total
 
 
-def recognize(strip, references, sides=("radiant", "dire"), with_slots=False):
-    """Пробует обе раскладки (экран выбора и игра); побеждает больше уверенных слотов."""
+def recognize(strip, references, sides=("radiant", "dire"), with_slots=False, report=None):
+    """Пробует обе раскладки (экран выбора и игра); побеждает больше уверенных слотов.
+    report — список для журнала: в него попадает разбор каждого слота обеих раскладок."""
     prepared = _prepare(references)
     best = None
-    for layout in LAYOUTS.values():
-        result, count, total = _scan(strip, prepared, layout, sides, with_slots)
+    for name, layout in LAYOUTS.items():
+        rows = None if report is None else []
+        result, count, total = _scan(strip, prepared, layout, sides, with_slots, rows)
+        if report is not None:
+            report.append({"name": name, "slots": rows})
         if best is None or (-count, total) < best[0]:
             best = ((-count, total), result)
     return best[1]
@@ -590,9 +615,55 @@ class PortraitStore:
             return response.read(MAX_PORTRAIT_BYTES + 1)
 
 
+def _fail(reason, **info):
+    """Снимок не получился: запомнить причину для журнала (last_capture_info) и вернуть None."""
+    _tls.info = {"failed": reason, **info}
+    return None
+
+
+def last_capture_info():
+    """Что известно о последнем снимке в этом потоке: {"failed": причина, ...} или {"client": [ширина, высота]}."""
+    return getattr(_tls, "info", None) or {}
+
+
+WS_EX_TRANSPARENT, WS_EX_LAYERED, WS_EX_NOACTIVATE = 0x20, 0x80000, 0x08000000
+
+
+def _see_through(user32, hwnd):
+    """Прозрачный оверлей поверх игры (Discord, NVIDIA, Steam, наш собственный): слоёное окно, которое не берёт
+    клики или фокус. Игрок видит Dota сквозь него, поэтому съёмке полосы оно не мешает. Обычное окно другой
+    программы поверх полосы по-прежнему отменяет снимок: чужое содержимое не читаем."""
+    try:
+        style = int(user32.GetWindowLongW(ctypes.c_void_p(hwnd), -20))  # GWL_EXSTYLE
+    except (TypeError, ValueError):
+        return False
+    return bool(style & WS_EX_LAYERED and style & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE))
+
+
+def _window_info(user32, hwnd, rect=None):
+    """Чьё это окно: класс, заголовок, pid — чтобы в журнале было видно, что перекрыло полосу."""
+    info = {}
+    try:
+        text = ctypes.create_unicode_buffer(160)
+        user32.GetClassNameW(ctypes.c_void_p(hwnd), text, 160)
+        info["class"] = text.value
+        user32.GetWindowTextW(ctypes.c_void_p(hwnd), text, 160)
+        info["title"] = text.value
+        if rect is not None:
+            info["rect"] = [rect.left, rect.top, rect.right, rect.bottom]
+        pid = ctypes.c_ulong(0)
+        user32.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(pid))
+        info["exstyle"] = "0x%08x" % (int(user32.GetWindowLongW(ctypes.c_void_p(hwnd), -20)) & 0xFFFFFFFF)
+        info["pid"] = pid.value  # имя программы по pid смотрит читатель журнала: чужие процессы клиент не открывает
+    except Exception:  # noqa: BLE001 — сведения только для журнала
+        pass
+    return info
+
+
 def capture_topbar(region=None):
     """Верхние 7% клиентской области Dota 2 через BitBlt экранного DC; нет окна/свёрнуто -> None.
     region=(x0, x1, y1) долями полосы — снять только эту часть (Image.ox/fw/fh помнят, где она в полосе)."""
+    _tls.info = None
     if os.name != "nt":
         return None
     if getattr(_tls, "dpi_aware", False):  # поток съёмки уже в нужном DPI-режиме: не переключаем на каждом снимке
@@ -660,15 +731,21 @@ def _capture_topbar(region=None):
         return None
     user32, gdi32, RECT, POINT, BITMAPINFOHEADER = _gdi()
     hwnd = user32.FindWindowW(None, "Dota 2")
-    if not hwnd or user32.IsIconic(hwnd) or user32.GetForegroundWindow() != hwnd:
-        return None
+    if not hwnd:
+        return _fail("окно Dota 2 не найдено")
+    if user32.IsIconic(hwnd):
+        return _fail("окно Dota 2 свёрнуто")
+    foreground = user32.GetForegroundWindow()
+    if foreground != hwnd:
+        return _fail("Dota 2 — не активное окно", window=_window_info(user32, foreground) if foreground else None)
     rect = RECT()
     origin = POINT(0, 0)
     if not user32.GetClientRect(hwnd, ctypes.byref(rect)) or not user32.ClientToScreen(hwnd, ctypes.byref(origin)):
-        return None
+        return _fail("не удалось узнать размер окна Dota 2")
+    client = [rect.right - rect.left, rect.bottom - rect.top]
     full_w, full_h = rect.right - rect.left, round((rect.bottom - rect.top) * TOPBAR_HEIGHT)
     if full_w <= 0 or full_h <= 0:
-        return None
+        return _fail("окно Dota 2 нулевого размера", client=client)
     ox, width, height = 0, full_w, full_h
     if region:
         fx0, fx1, fy1 = region
@@ -676,37 +753,45 @@ def _capture_topbar(region=None):
         width = min(full_w, math.ceil(fx1 * full_w)) - ox
         height = min(full_h, math.ceil(fy1 * full_h))
         if width <= 0 or height <= 0:
-            return None
+            return _fail("пустая область съёмки", client=client)
     left, top = origin.x + ox, origin.y
     # Экранный DC содержит все видимые окна, в том числе окна поверх активного приложения.
     current = hwnd
+    through = []
     for _ in range(512):
         current = user32.GetWindow(current, 3)  # GW_HWNDPREV
         if not current:
             break
         if user32.IsWindowVisible(current):
             if not user32.GetWindowRect(current, ctypes.byref(rect)):
-                return None
+                return _fail("не удалось узнать размер окна поверх Dota 2", client=client)
             if rect.left < left + width and rect.right > left and rect.top < top + height and rect.bottom > top:
-                return None
+                window = _window_info(user32, current, rect)
+                if _see_through(user32, current):
+                    through.append(window.get("title") or window.get("class") or "?")
+                    continue
+                name = (window.get("title") or window.get("class") or "").strip()[:24]
+                return _fail("полосу пиков перекрывает другое окно поверх Dota 2", client=client,
+                             hint="мешает окно «%s»" % name if name else "мешает окно поверх игры",
+                             area=[left, top, left + width, top + height], window=window)
     else:
-        return None
+        return _fail("слишком много окон поверх Dota 2", client=client)
     screen = memory = bitmap = old = None
     try:
         screen = user32.GetDC(None)
         if not screen:
-            return None
+            return _fail("Windows не дала доступ к экрану (GetDC)", client=client)
         memory = gdi32.CreateCompatibleDC(screen)
         bitmap = gdi32.CreateCompatibleBitmap(screen, width, height)
         if not memory or not bitmap:
-            return None
+            return _fail("Windows не выделила память под снимок", client=client)
         old = gdi32.SelectObject(memory, bitmap)
         if not old:
-            return None
+            return _fail("сбой подготовки снимка (SelectObject)", client=client)
         if not gdi32.BitBlt(memory, 0, 0, width, height, screen, left, top, 0x00CC0020):  # SRCCOPY
-            return None
+            return _fail("Windows не отдала картинку экрана (BitBlt)", client=client)
         if user32.GetForegroundWindow() != hwnd or not gdi32.SelectObject(memory, old):
-            return None
+            return _fail("во время снимка Dota 2 перестала быть активным окном", client=client)
         old = None
         info = BITMAPINFOHEADER()
         info.biSize = ctypes.sizeof(info)
@@ -714,7 +799,8 @@ def _capture_topbar(region=None):
         info.biPlanes, info.biBitCount = 1, 32
         buffer = ctypes.create_string_buffer(width * height * 4)
         if gdi32.GetDIBits(memory, bitmap, 0, height, buffer, ctypes.byref(info), 0) != height:
-            return None
+            return _fail("Windows не отдала пиксели снимка (GetDIBits)", client=client)
+        _tls.info = {"client": client, "through": through}
         bgra = buffer.raw
         rgb = bytearray(width * height * 3)
         rgb[0::3], rgb[1::3], rgb[2::3] = bgra[2::4], bgra[1::4], bgra[0::4]
@@ -789,6 +875,7 @@ class ScreenDraft:
         self.last_slots = {"radiant": {}, "dire": {}}
         self.last_image = None
         self.deadline = None
+        self.trouble = None  # короткая причина для игрока, почему полосу пиков не удаётся снять
         self.done = self.closed = False
 
     def reset(self, match_id=None):
@@ -850,7 +937,7 @@ class ScreenDraft:
     def picks(self):
         with self.lock:
             return {"radiant": list(self.result["radiant"]), "dire": list(self.result["dire"]),
-                    "confident": self.result["confident"],
+                    "confident": self.result["confident"], "trouble": self.trouble,
                     **{field: {side: dict(slots) for side, slots in self.result[field].items()}
                        for field in ("slots", "confirmed_slots")}}
 
@@ -870,11 +957,13 @@ class ScreenDraft:
             self._prepared = (len(references), _prepare(references))
         return self._prepared[1]
 
-    def _process(self, image):
+    def _process(self, image, report=None):
         references = self._references()
+        if report is not None:
+            report.append(len(references))
         if not references:
             return _empty()
-        return recognize(image, references, with_slots=True)
+        return recognize(image, references, with_slots=True, report=report)
 
     def _allowed(self):
         return (self.running and not self.done
@@ -888,17 +977,34 @@ class ScreenDraft:
                 return False
             self.captures += 1
             generation = self.generation
+            shot = {"n": self.captures, "limit": self.limit, "pregame": self.pregame, "match": self.match_id}
         image, result = None, _empty()
+        report = [] if overlay_trace.enabled() else None
         try:
+            _tls.info = None
             image = self.capture(region=self.region)
+            info = last_capture_info()
             if image is not None:
-                result = self._process(image)
+                result = self._process(image, report)
         except Exception as exc:  # noqa: BLE001 — сбой захвата не должен останавливать поток
+            info = {"failed": "ошибка: %s: %s" % (type(exc).__name__, exc)}
             if self.on_error is not None:
                 self.on_error("capture", exc)
+        if report is not None:
+            if image is None:
+                overlay_trace.emit("capture", **shot, **{"failed": "снимок пустой", **info})
+            else:
+                overlay_trace.emit("capture", **shot, client=info.get("client"), through=info.get("through") or [],
+                                   strip=[image.fw or image.width, image.fh or image.height],
+                                   references=report[0] if report else 0, layouts=report[1:],
+                                   picks={side: result[side] for side in ("radiant", "dire")})
         with self.lock:
             if generation != self.generation or not self._allowed():
                 return self._allowed()
+            trouble = info.get("hint") if image is None else None
+            if trouble != self.trouble:
+                self.trouble = trouble
+                self.version += 1
             if self.debug and image is not None:
                 self.last_image = image
                 if not self.debug_first:
@@ -916,6 +1022,10 @@ class ScreenDraft:
                 self.version += 1
             if self.complete_count >= CONFIRM or self.captures >= self.limit:
                 self.done = True
+                overlay_trace.changed("capture", ("done", self.match_id, self.captures), decision="завершена",
+                                      match=self.match_id, why="составы подтверждены %d снимками подряд" % CONFIRM
+                                      if self.complete_count >= CONFIRM else
+                                      "исчерпан лимит снимков (%d)" % self.limit)
             return self._allowed()
 
     def _merge(self, slots, counts):
