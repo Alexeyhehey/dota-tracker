@@ -35,9 +35,12 @@ WHO = '<!--who-->'  # место строки «Вы вошли как …» в 
 PAGE = ('<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">%s<title>DotaImprove</title>'
         '<link rel="stylesheet" href="/style.css"></head><body><header class="top"><a class="brand" href="/">DotaImprove</a>'
         + WHO + '</header><main><h1>DotaImprove</h1>%s</main></body></html>')
+SETUP_URL = "https://github.com/Alexeyhehey/dota-tracker/releases/download/stable/DotaImprove-Setup.cmd"
 LANDING = PAGE % ("", '<p>Трекер прогресса в Dota 2: разбор каток, цели по героям, подсказки драфта.</p>'
                       '<p><a class="btn" href="/auth/steam">Войти через Steam</a></p><p class="muted">В настройках Dota 2 должен '
-                      'быть включён общий доступ к истории матчей, иначе сервису нечего показать.</p>')
+                      'быть включён общий доступ к истории матчей, иначе сервису нечего показать.</p>'
+                      '<p class="muted">Оверлей с подсказками во время игры — приложение для Windows: '
+                      '<a href="' + SETUP_URL + '">скачать установщик</a>.</p>')
 LINK = PAGE % ("", '<p>Привязать приложение «%s» к вашему аккаунту?</p><p class="muted">Подтверждайте, только если '
                    'сами только что запустили приложение и видите в нём этот же код: %s.</p>'
                    '<form method="post" action="/api/device/approve"><input type="hidden" name="code" value="%s">'

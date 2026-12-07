@@ -11,7 +11,8 @@ function medal(rt) {
   if (!MEDALS[t - 1]) return String(rt);
   return t < 8 && s ? MEDALS[t - 1] + " " + ["I", "II", "III", "IV", "V"][s - 1] : MEDALS[t - 1];
 }
-const S = { idx: null, player: null, p: null, c: null, bench: null, ai: null, votes: null, draft: null, aiIn: null };
+const S = { idx: null, player: null, p: null, c: null, bench: null, ai: null, votes: null, draft: null, aiIn: null,
+  server: false, me: null, sv: null };
 
 /* ---------- утилиты ---------- */
 function h(tag, cls, text) {
@@ -96,6 +97,72 @@ const poolOrder = (pool, order) => [...new Set([...(order || LEGACY_HERO_ORDER),
 const trackedHeroes = () => poolOrder(S.p.heroes, S.c.hero_order);
 const draftPool = () => poolOrder(S.draft.core || {}, S.draft.hero_order || S.c.hero_order);
 const state = (text, err) => h("div", "state" + (err ? " err" : ""), text);
+
+/* ---------- режим сервера: вход, аккаунт, голоса ---------- */
+const AVATAR = "https://avatars.steamstatic.com/";
+const DL = "https://github.com/" + REPO + "/releases/download/stable/";
+const own = () => !!S.me && S.me.account_id === S.player.account_id;
+const post = (path, body) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
+  body: body == null ? undefined : JSON.stringify(body) });
+function avatar(url, size) {
+  if (typeof url !== "string" || !url.startsWith(AVATAR)) return null;
+  const i = h("img", "avatar");
+  i.src = url; i.alt = ""; i.width = i.height = size;
+  return i;
+}
+// Под сервером /api/me отвечает JSON с ключом user; любой другой исход — статический сайт без новых элементов.
+async function loadMe() {
+  try {
+    const r = await fetch("/api/me");
+    const j = r.ok ? await r.json() : null;
+    if (!record(j) || !("user" in j)) return;
+    S.server = true;
+    S.me = j.user || null;
+  } catch { return; }
+  if (!S.me) return;
+  try {
+    const r = await fetch("/api/votes");
+    S.sv = r.ok ? await r.json() : null;
+  } catch { S.sv = null; }
+  if (!record(S.sv?.votes)) S.sv = { votes: {}, totals: {} };
+  if (!record(S.sv.totals)) S.sv.totals = {};
+}
+const voteText = (v) => v === "=" ? "равны" : "вариант " + v;
+// Голосование за свои два разбора: после успеха выбор выделен и его можно поменять.
+function voteBlock(id, mine) {
+  const box = h("div", "votes");
+  box.style.marginTop = "12px";
+  if (!own()) return add(box, link("/auth/steam", "Войдите через Steam, чтобы проголосовать"));
+  const label = h("span", "muted"), msg = h("span", "muted"), btns = [];
+  const paint = () => {
+    const v = S.sv.votes[id]?.value;
+    label.textContent = v ? "Ваш голос: " + voteText(v) : "Какой разбор лучше?";
+    btns.forEach(([k, b]) => b.setAttribute("aria-pressed", String(k === v)));
+  };
+  add(box, label);
+  [["A", "Вариант A"], ["B", "Вариант B"], ["=", "Равны"]].forEach(([k, t]) => {
+    const b = h("button", "vote", t);
+    b.addEventListener("click", async () => {
+      msg.textContent = "";
+      const exp = S.aiIn?.exp;
+      try {
+        const r = await post("/api/vote", { match_id: Number(id), value: k, exp,
+          models: [mine.A.model, mine.B.model].join(", ").slice(0, 120) });
+        if (!r.ok) throw new Error(r.status);
+        const old = S.sv.votes[id], tot = (S.sv.totals[exp] ??= { A: 0, B: 0, "=": 0 });
+        if (old?.exp === exp && tot[old.value]) tot[old.value]--;
+        tot[k] = (tot[k] || 0) + 1;
+        S.sv.votes[id] = { value: k, exp };
+        paint();
+      } catch { msg.textContent = "Не удалось отправить голос, попробуйте ещё раз."; }
+    });
+    btns.push([k, b]);
+    box.append(b);
+  });
+  box.append(msg);
+  paint();
+  return box;
+}
 
 /* ---------- линейный график (SVG) ---------- */
 const NS = "http://www.w3.org/2000/svg";
@@ -193,6 +260,8 @@ function legend(ma, extra) {
 /* ---------- Обзор ---------- */
 function viewHome() {
   const o = S.p.overview, m = o.mmr, root = h("div");
+  const pr = S.p.profile;
+  if (pr?.name) root.append(add(h("h1", "who-name"), avatar(pr.avatar, 32), h("span", null, pr.name)));
   const card = h("section", "panel");
   const top = h("div", "mmr");
   const est = h("div");
@@ -547,7 +616,12 @@ async function askModel(prov, key, model, system, user, onStep) {
       await sleep(wait);
       continue;
     }
-    if (!r.ok) throw new Error(name + " " + r.status + ": " + (await r.text()).slice(0, 160));
+    if (!r.ok) {
+      const text = await r.text();
+      // Groq так отвечает, когда модель выдала не JSON: это негодный ответ, а не сбой — пусть повторит analyzeHere.
+      if (r.status === 400 && text.includes("json_validate_failed")) return { raw: "", model };
+      throw new Error(name + " " + r.status + ": " + text.slice(0, 160));
+    }
     const d = await r.json();
     return { raw: d.choices?.[0]?.message?.content || "", model: d.model || model };
   }
@@ -669,7 +743,10 @@ function matchAi(as, m, id) {
         ? "Разбор делается для героев: " + cfg.map(heroName).join(", ") + "."
         : "Разбор ещё не сделан. Факты для разбора в браузере публикуются только для 15 последних каток с предупреждениями."));
     }
-    if (mine.A && mine.B) action?.remove();
+    if (mine.A && mine.B) {
+      action?.remove();
+      if (S.server) result.append(voteBlock(id, mine));
+    }
   }
   add(as, result, action);
   show();
@@ -750,7 +827,7 @@ function viewMatch(id) {
     as.append(g);
   } else matchAi(as, m, id);
   const pair = pairId(rec);
-  if (!quiet && pair) {
+  if (!quiet && pair && !S.server) {
     const vv = voteFor(id, rec);
     const vt = h("div", "votes");
     vt.style.marginTop = "12px";
@@ -982,6 +1059,84 @@ function viewDraft(q) {
   return root;
 }
 
+/* ---------- Кабинет ---------- */
+function viewAccount() {
+  const root = h("div");
+  root.append(h("h1", null, "Кабинет"));
+  if (!S.me || !own()) {
+    const p = h("p", "state");
+    if (!S.me) add(p, S.server ? "Чтобы открыть кабинет, " : "Кабинет есть только на сервере DotaImprove.",
+      S.server ? link("/auth/steam", "войдите через Steam") : null);
+    else add(p, "Это чужая страница. ", link("/u/" + S.me.account_id + "/#/account", "Перейти в свой кабинет"));
+    return add(root, p);
+  }
+  const me = S.me, aid = me.account_id, m = S.p.overview.mmr;
+  const panel = (title) => { const s = h("section", "panel"); s.style.marginTop = "16px"; s.append(h("h2", null, title)); root.append(s); return s; };
+  const say = (parent) => { const p = h("p", "muted"); parent.append(p); return (t) => { p.textContent = t; }; };
+  const pf = panel("Профиль");
+  add(pf, add(h("div", "who-name"), avatar(me.avatar, 48), h("b", null, me.name || S.p.profile?.name || "Игрок")),
+    h("p", "muted num", [m.medal, m.est != null ? "MMR ≈ " + fmt(m.est, 0) : null].filter(Boolean).join(" · ") || "Медаль неизвестна"),
+    h("p", "muted num", "Steam ID: " + me.steam_id),
+    add(h("div", "links"), link("https://steamcommunity.com/profiles/" + me.steam_id, "Профиль Steam", null, true),
+      link("https://www.opendota.com/players/" + aid, "OpenDota", null, true),
+      link("https://www.dotabuff.com/players/" + aid, "Dotabuff", null, true)));
+  const mt = panel("Матчи");
+  const st = h("p", "muted", "Состояние сбора: проверяю…");
+  const sync = h("button", "btn", "Обновить матчи");
+  add(mt, h("p", "muted", "Матчи обновлены: " + dt(S.p.updated, true)), st, sync);
+  const syncMsg = say(mt);
+  sync.addEventListener("click", async () => {
+    sync.disabled = true;
+    try {
+      const r = await post("/api/sync");
+      syncMsg(r.ok ? "Сбор запущен, обновите страницу через минуту."
+        : r.status === 429 ? "Обновлять можно не чаще раза в минуту." : "Не получилось запустить сбор (" + r.status + ").");
+    } catch { syncMsg("Нет связи с сервером."); }
+    sync.disabled = false;
+  });
+  fetch("/api/u/" + aid + "/status").then((r) => (r.ok ? r.json() : null)).then((j) => {
+    st.textContent = !j ? "Состояние сбора неизвестно."
+      : "Состояние сбора: " + (j.queued ? "идёт сбор." : "сбор не идёт.") + (j.error ? " Ошибка: " + j.error : "");
+  }).catch(() => { st.textContent = "Состояние сбора неизвестно."; });
+  const ap = panel("Приложение для Windows");
+  add(ap, add(h("div", "links"), link(DL + "DotaImprove-Setup.cmd", "Скачать установщик", "btn", true),
+    link(DL + "Dota-Tracker-Beta-Windows.zip", "Переносимый ZIP", null, true), link("/link", "Привязать по коду")),
+    h("p", "muted", "Запустите скачанный файл: он поставит приложение и сделает ярлык"));
+  ap.append(h("h3", null, "Привязанные устройства"));
+  const list = h("div");
+  ap.append(list);
+  const devMsg = say(ap);
+  let left = 0;
+  const none = () => { if (!left) list.append(h("p", "muted", "Устройств нет.")); };
+  for (const d of me.devices || []) {
+    left++;
+    const row = h("div", "row"), b = h("button", null, "Отвязать");
+    b.addEventListener("click", async () => {
+      try {
+        const r = await post("/api/device/revoke", { id: d.id });
+        if (!r.ok) throw new Error(r.status);
+        row.remove();
+        left--;
+        none();
+      } catch { devMsg("Не получилось отвязать устройство."); }
+    });
+    add(row, h("span", null, d.name), h("span", "muted num", "привязано " + dt(d.created, true)), b);
+    list.append(row);
+  }
+  none();
+  add(panel("Ключ для разбора"), keyForm(null));
+  const out = h("button", "btn", "Выйти"), outMsg = h("p", "muted");
+  out.addEventListener("click", async () => {
+    try {
+      const r = await post("/api/logout");
+      if (!r.ok) throw new Error(r.status);
+      location.assign("/");
+    } catch { outMsg.textContent = "Не удалось выйти, попробуйте ещё раз."; }
+  });
+  add(panel("Аккаунт"), out, outMsg);
+  return root;
+}
+
 /* ---------- A/B ---------- */
 function pairId(rec) {
   const { A, B } = rec || {};
@@ -992,13 +1147,56 @@ function voteFor(id, rec) {
   return pair && vote?.pair === pair ? vote.value : null;
 }
 
+// A/B в режиме сервера: опубликованного эксперимента нет, сравниваются разборы игрока своим ключом.
+function serverAb(root) {
+  const exp = S.aiIn?.exp, sv = S.sv;
+  root.append(h("p", "muted num", "Эксперимент " + (exp || "—") + ": два варианта разбора катки, оба строятся вашим ключом в браузере."));
+  const arms = h("div", "grid wide");
+  ["A", "B"].forEach((k) => {
+    const a = S.aiIn?.arms?.[k] || {};
+    arms.append(add(h("section", "panel"), h("h2", null, "Вариант " + k),
+      h("p", "muted words", "Промпт: " + (a.prompt || "—")), h("p", "muted words", "Модель: " + (a.model || "—"))));
+  });
+  root.append(arms);
+  if (!sv) return add(root, add(h("p", "state"), link("/auth/steam", "Войдите через Steam, чтобы голосовать и видеть счёт")));
+  const mine = Object.entries(sv.votes).filter(([, v]) => !exp || v.exp === exp);
+  const score = (title, c) => add(h("section", "panel"), h("h2", null, title),
+    add(h("div", "facts"), fact(c.A || 0, "вариант A"), fact(c.B || 0, "вариант B"), fact(c["="] || 0, "равны")));
+  const my = { A: 0, B: 0, "=": 0 };
+  mine.forEach(([, v]) => { if (v.value in my) my[v.value]++; });
+  const sc = h("div", "grid wide");
+  sc.style.marginTop = "16px";
+  add(sc, score("Ваши голоса", my), score("Все игроки", sv.totals[exp] || {}));
+  root.append(sc);
+  const sec = h("section", "panel");
+  sec.style.marginTop = "16px";
+  sec.append(h("h2", null, "Ваши голоса по матчам"));
+  if (!mine.length) sec.append(h("p", "muted", "Вы ещё не голосовали. Откройте катку с предупреждениями, нажмите «Разобрать» и выберите лучший вариант."));
+  else {
+    const byId = new Map(S.p.matches.map((x) => [String(x.id), x]));
+    const tb = h("table");
+    tb.append(add(h("thead"), add(h("tr"), h("th", null, "Матч"), h("th", null, "Герой"), h("th", null, "Голос"))));
+    const b = h("tbody");
+    mine.sort((x, y) => (byId.get(y[0])?.t || 0) - (byId.get(x[0])?.t || 0)).forEach(([id, v]) => {
+      const m = byId.get(id);
+      b.append(add(h("tr"), add(h("td"), link("#/match/" + id, m ? dt(m.t) : id)),
+        add(h("td"), m ? heroCell(m.hero) : "—"), h("td", null, voteText(v.value))));
+    });
+    tb.append(b);
+    sec.append(add(h("div", "tbl-wrap tall"), tb));
+  }
+  root.append(sec);
+  return root;
+}
+
 function viewAb() {
   const root = h("div");
   root.append(h("h1", null, "A/B-эксперимент разборов"));
   const old = Object.values(S.votes?.votes || {}).filter((v) => ["A", "B", "="].includes(v)).length;
   if (old) root.append(h("p", "muted", "старые голоса без привязки к паре: " + old));
   const ai = S.ai;
-  if (!ai || !ai.experiment) return add(root, state("Данных эксперимента пока нет: файл ai.json появится после первого запуска разборов."));
+  if (S.server && !ai?.experiment) return serverAb(root);
+  if (!ai || !ai.experiment) return add(root, state("Данных эксперимента пока нет: разборы ещё не публиковались."));
   const ex = ai.experiment;
   const cohort = ai.cohorts?.[0];
   if (!cohort) return add(root, state("Сопоставимых опубликованных пар пока нет."));
@@ -1072,6 +1270,13 @@ function setNav(route) {
     if (k === route || (k === "matches" && route === "match")) a.setAttribute("aria-current", "page");
     nav.append(a);
   });
+  const acct = document.getElementById("acct");
+  acct.textContent = "";
+  if (!S.server) return;
+  if (!S.me) return acct.append(link("/auth/steam", "Войти через Steam"));
+  const a = link(own() ? "#/account" : "/u/" + S.me.account_id + "/#/account", "");
+  add(a, avatar(S.me.avatar, 24), h("span", null, S.me.name || "Кабинет"));
+  acct.append(a);
 }
 function render() {
   const app = document.getElementById("app");
@@ -1088,6 +1293,7 @@ function render() {
     else if (route === "match") view = viewMatch(seg[1]);
     else if (route === "draft") view = viewDraft(q);
     else if (route === "ab") view = viewAb();
+    else if (route === "account") view = viewAccount();
     else view = viewHome();
   } catch (e) {
     console.error(e);
@@ -1096,7 +1302,9 @@ function render() {
   app.textContent = "";
   app.append(view);
   window.scrollTo(0, 0);
-  document.title = "Dota 2: трекер — " + ({ hero: "герой", matches: "матчи", match: "матч", draft: "драфт", ab: "A/B" }[route] || "обзор");
+  const name = S.p.profile?.name;
+  document.title = "DotaImprove — " + (name ? name + " — " : "") + ({ hero: "герой", matches: "матчи", match: "матч",
+    draft: "драфт", ab: "A/B", account: "кабинет" }[route] || "обзор");
 }
 function footer() {
   const f = document.getElementById("foot");
@@ -1112,6 +1320,7 @@ function footer() {
 }
 async function init() {
   const app = document.getElementById("app");
+  await loadMe();
   try {
     S.idx = await getJson("index.json");
     const players = S.idx?.players;
