@@ -34,6 +34,7 @@ class Element {
   remove() { this.parent.childNodes = this.parent.childNodes.filter((n) => n !== this); }
   setAttribute(k, v) { (this.attrs ??= {})[k] = v; }
   addEventListener(event, fn) { this.events[event] = fn; }
+  focus(options) { this.focusOptions = options; }
   *walk() {
     yield this;
     for (const node of this.childNodes) if (node instanceof Element) yield* node.walk();
@@ -54,7 +55,8 @@ function setup(responses = [], api = {}) {
   const foot = new Element("footer");
   const byId = { foot };
   const document = { createElement: (tag) => new Element(tag), createElementNS: (_, tag) => new Element(tag),
-    title: "", getElementById: (id) => (byId[id] ??= new Element(id)) };
+    title: "", getElementById: (id) => id.startsWith("match-filter-")
+      ? find(byId.app, (node) => node.id === id) : (byId[id] ??= new Element(id)) };
   const location = { hash: "", assigned: [], assign(url) { this.assigned.push(url); } };
   const requests = [], calls = [];
   const fetch = async (url, req) => {
@@ -103,7 +105,8 @@ test("Разбор без ключа выводит три наблюдения 
   const root = viewMatch("1");
   const review = root.childNodes[1];
   assert.equal(review.childNodes[0].textContent, "Разбор матча");
-  assert.equal(review.childNodes[1].childNodes.length, 3);
+  assert.equal(review.childNodes[1].childNodes[0].textContent, "Цель на следующую игру");
+  assert.equal(review.childNodes[2].childNodes.length, 3);
   assert.match(review.textContent, /Смертей за матч — 9/);
   assert.match(review.textContent, /числом смертей не больше 4/);
   assert.doesNotMatch(review.textContent, /Четвёртое наблюдение/);
@@ -535,10 +538,36 @@ test("Пустая история подсказывает включить до
   assert.doesNotMatch(root.textContent, /Под фильтр ничего не подошло/);
 });
 
-test("Обзор — имя игрока из снимка", () => {
+test("Обзор показывает имя игрока и прямую ссылку на последний матч при наличии истории", () => {
   const { S, viewHome } = setup();
   S.p.profile = { name: "Реми", avatar: "https://avatars.steamstatic.com/x.jpg" };
-  assert.match(viewHome().textContent, /^Реми/);
+  S.p.matches.push({ id: 2, hero: 8 });
+  const root = viewHome();
+  assert.match(root.textContent, /^Реми/);
+  assert.equal(links(root).find(([label]) => label === "Открыть разбор")[1], "#/match/1");
+  S.p.matches = [];
+  assert.doesNotMatch(viewHome().textContent, /Открыть разбор/);
+});
+
+test("Смена маршрута фокусирует основную область, а смена фильтра сохраняет фокус на нём", () => {
+  const t = setup();
+  global.window = { scrollTo() {} };
+  try {
+    t.location.hash = "#/matches";
+    t.render();
+    assert.equal(t.byId.app.focusOptions, undefined);
+    const original = find(t.byId.app, (node) => node.id === "match-filter-ranked");
+    t.document.activeElement = original;
+    t.location.hash = original.href;
+    t.render(true);
+    const updated = find(t.byId.app, (node) => node.id === "match-filter-ranked");
+    assert.notEqual(updated, original);
+    assert.equal(updated.href, "#/matches");
+    assert.deepEqual(updated.focusOptions, { preventScroll: true });
+    t.location.hash = "#/match/1";
+    t.render(true);
+    assert.deepEqual(t.byId.app.focusOptions, { preventScroll: true });
+  } finally { delete global.window; }
 });
 
 test("Заголовок вкладки — «DotaImprove» и имя игрока; бренд и CSP аватаров в index.html", () => {

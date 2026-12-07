@@ -262,6 +262,16 @@ function viewHome() {
   const o = S.p.overview, m = o.mmr, root = h("div");
   const pr = S.p.profile;
   if (pr?.name) root.append(add(h("h1", "who-name"), avatar(pr.avatar, 32), h("span", null, pr.name)));
+  else root.append(h("h1", null, "Обзор"));
+  const latest = S.p.matches[0];
+  if (latest?.id != null) {
+    const summary = add(h("div", "overview-latest-meta"), heroCell(latest.hero),
+      h("span", latest.win == null ? "muted" : latest.win ? "win" : "loss", outcomeText(latest.win)),
+      Number.isFinite(latest.t) ? h("span", "muted num", dt(latest.t, true)) : null);
+    root.append(add(h("section", "panel overview-latest"),
+      add(h("div"), h("h2", null, "Последний матч"), summary),
+      link("#/match/" + latest.id, "Открыть разбор", "btn")));
+  }
   const card = h("section", "panel");
   const top = h("div", "mmr");
   const est = h("div");
@@ -456,17 +466,18 @@ function viewMatches(q) {
   const hid = q.get("h") || "", rk = q.get("r") === "1";
   const fl = h("div", "filters");
   fl.style.margin = "12px 0";
-  const mkf = (text, hh, rr, on) => {
+  const mkf = (key, text, hh, rr, on) => {
     const p = [];
     if (hh) p.push("h=" + hh);
     if (rr) p.push("r=1");
     const a = link("#/matches" + (p.length ? "?" + p.join("&") : ""), text);
+    a.id = "match-filter-" + key;
     if (on) a.setAttribute("aria-current", "true");
     return a;
   };
-  fl.append(mkf("Все герои", "", rk, !hid));
-  trackedHeroes().forEach((id) => fl.append(mkf(heroName(id), id, rk, hid === id)));
-  fl.append(h("span", "muted", "·"), mkf("Только рейтинг", hid, !rk, rk));
+  fl.append(mkf("all", "Все герои", "", rk, !hid));
+  trackedHeroes().forEach((id) => fl.append(mkf("hero-" + id, heroName(id), id, rk, hid === id)));
+  fl.append(h("span", "muted", "·"), mkf("ranked", "Только рейтинг", hid, !rk, rk));
   root.append(fl);
   const list = S.p.matches.filter((m) => (!hid || String(m.hero) === hid) && (!rk || m.ranked));
   root.append(h("p", "muted", `Показано ${list.length} из ${S.p.matches.length}. Флаги: красный — плохо, жёлтый — внимание, зелёный — хорошо, синий — справка.`));
@@ -806,6 +817,8 @@ function matchReview(section, m) {
     observed.push(`Золото в минуту — ${fmt(m.gpm)} GPM.`);
   }
   if (Number.isFinite(m.lh)) observed.push(`Добито крипов за матч — ${fmt(m.lh)}.`);
+  section.append(add(h("div", "match-next-goal"), h("h3", null, "Цель на следующую игру"),
+    h("p", null, nextMatchGoal(m, concerns))));
   if (observed.length) {
     section.append(add(h("ul", "review-observations"), ...observed.slice(0, 3).map((item) => h("li", null, item))));
     if (!farm || !purchases) {
@@ -814,7 +827,6 @@ function matchReview(section, m) {
       section.append(h("p", "note", missing));
     }
   } else section.append(h("p", "muted", "Статистика матча пока недоступна."));
-  section.append(h("h3", null, "Цель на следующую игру"), h("p", null, nextMatchGoal(m, concerns)));
 }
 
 function viewMatch(id) {
@@ -1372,13 +1384,15 @@ function setNav(route) {
   add(a, avatar(S.me.avatar, 24), h("span", null, S.me.name || "Кабинет"));
   acct.append(a);
 }
-function render() {
+function render(moveFocus = false) {
   const app = document.getElementById("app");
   const raw = location.hash.replace(/^#/, "") || "/";
   const [path, qs] = raw.split("?");
   const q = new URLSearchParams(qs || "");
   const seg = path.split("/").filter(Boolean);
   const route = seg[0] || "home";
+  const oldFocusId = document.activeElement?.id;
+  const filterId = route === "matches" && oldFocusId?.startsWith("match-filter-") ? oldFocusId : null;
   let view;
   try {
     setNav(route);
@@ -1399,6 +1413,10 @@ function render() {
   const name = S.p.profile?.name;
   document.title = "DotaImprove — " + (name ? name + " — " : "") + ({ hero: "герой", matches: "матчи", match: "матч",
     draft: "драфт", ab: "A/B", account: "кабинет" }[route] || "обзор");
+  if (moveFocus) {
+    const target = (filterId && document.getElementById(filterId)) || app;
+    target.focus({ preventScroll: true });
+  }
 }
 function footer() {
   const f = document.getElementById("foot");
@@ -1442,12 +1460,13 @@ async function init() {
     if (!record(S.aiIn?.matches) || !record(S.aiIn.arms) || !record(S.aiIn.prompts)) S.aiIn = null;
     S.p.matches.sort((a, b) => b.t - a.t);
     footer();
-    window.addEventListener("hashchange", render);
+    window.addEventListener("hashchange", () => render(true));
     render();
   } catch (e) {
     console.error(e);
     app.textContent = "";
-    const s = state("Не удалось загрузить данные (" + e.message + "). Проверьте соединение и ", true);
+    const s = state("Не удалось загрузить статистику матчей. Проверьте соединение и ", true);
+    s.setAttribute("role", "alert");
     s.append(link(location.pathname + location.search + location.hash, "обновите страницу"), ".");
     app.append(s);
     return;
