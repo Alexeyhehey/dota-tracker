@@ -123,6 +123,19 @@ class RecognitionTest(unittest.TestCase):
         self.assertEqual(result["dire"], list(self.refs)[5:])
         self.assertTrue(result["confident"])
 
+    def test_dark_portrait_is_accepted_by_margin_as_on_live_shots(self):
+        # lesha-pc 08.12: Shadow Fiend в слоте D5 не читался всю стадию стратегии — «ВРАГИ 4/5».
+        from unittest.mock import patch
+        live = {"shadow fiend, D5": (816.3, 828.2, True), "shadow fiend, R4": (597.6, 1227.3, True),
+                "omniknight в чужой раскладке": (809.3, 243.3, False), "undying в чужой раскладке": (754.8, 229.2, False),
+                "naga siren на экране перехода": (1047.8, 150.1, False), "очень далёкий": (1100.0, 900.0, False)}
+        strip = synthetic_strip(self.refs)
+        for name, (distance, margin, accepted) in live.items():
+            with self.subTest(name), patch.object(sd, "_signature", return_value=(23.0, ())),                     patch.object(sd, "_best_by_features", return_value=("hero09", distance, margin)):
+                rows = []
+                sd._scan(strip, self.refs, sd.LAYOUTS["pick"][9:], sides=("radiant",), rows=rows)
+                self.assertEqual(rows[0][2], "ok" if accepted else "dark")
+
     def test_low_contrast_portrait_requires_a_clear_match(self):
         # A dim portrait can have as little contrast as a textured empty slot.
         hero = self.refs["hero09"]

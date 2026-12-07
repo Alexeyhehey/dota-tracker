@@ -66,9 +66,10 @@ class TraceFileTest(TraceCase):
 
 
 class CaptureTraceTest(TraceCase):
-    def screen(self, capture, refs):
+    def screen(self, capture, refs, debug=False):
         store = SimpleNamespace(references=lambda: refs, prefetch=lambda: None, pending=0)
-        screen = sd.ScreenDraft(store=store, capture=capture, cache_dir=os.path.dirname(self.path), threaded=False)
+        screen = sd.ScreenDraft(store=store, capture=capture, cache_dir=os.path.dirname(self.path), threaded=False,
+                                debug=debug)
         screen.start(match_id="77")
         return screen
 
@@ -105,6 +106,16 @@ class CaptureTraceTest(TraceCase):
         text = self.text("--all")
         self.assertIn("раскладка «pick»: R1 распознан (hero00", text)
         self.assertIn("D5 пусто", text)
+
+    def test_debug_keeps_the_strip_of_a_nearly_full_draft_with_an_unread_slot(self):
+        refs = overlay._bench_portraits(sd, n=20)
+        strip = overlay._bench_strip(sd, refs, ["hero%02d" % k for k in range(9)] + [None])
+        folder = os.path.dirname(self.path)
+        self.screen(lambda region=None: strip, refs).step()
+        self.assertFalse(os.path.exists(os.path.join(folder, "topbar_77_partial.bmp")))  # без отладки на диск ничего
+        self.screen(lambda region=None: strip, refs, debug=True).step()
+        saved = sd.read_bmp(os.path.join(folder, "topbar_77_partial.bmp"))
+        self.assertEqual((saved.width, saved.height), (strip.width, strip.height))
 
     def test_end_of_capture_is_explained(self):
         refs = overlay._bench_portraits(sd, n=20)
