@@ -23,7 +23,10 @@ class Element {
   }
   get lastChild() { return this.childNodes.at(-1); }
   get textContent() { return this.childNodes.map((n) => n.textContent ?? n).join(""); }
-  set textContent(text) { this.childNodes = [String(text)]; }
+  set textContent(text) {
+    Element.log.push(String(text));
+    this.childNodes = [String(text)];
+  }
   append(...nodes) {
     for (const node of nodes) if (node instanceof Element) node.parent = this;
     this.childNodes.push(...nodes);
@@ -37,8 +40,11 @@ class Element {
   }
 }
 
+Element.log = [];
+
 function setup(responses = []) {
   const stored = new Map();
+  Element.log.length = 0;
   const localStorage = {
     getItem: (k) => stored.get(k),
     setItem: (k, v) => stored.set(k, v),
@@ -52,18 +58,23 @@ function setup(responses = []) {
     requests.push(req);
     const next = responses.shift();
     if (next instanceof Error) throw next;
+    if (next?.status) return { ok: false, status: next.status, headers: { get: () => next.retryAfter ?? null },
+      text: async () => next.body || "" };
     return { ok: true, json: async () => ({ model: "фактическая", choices: [{ message: { content: next } }] }) };
   };
   const load = new Function("document", "localStorage", "fetch",
-    app + "\nreturn { S, viewMatch, viewAb, viewHome, viewHero, checkReply, footer };");
+    app + "\nreturn { S, viewMatch, viewAb, viewHome, viewHero, checkReply, footer, " +
+    "setSleep: (f) => { sleep = f; } };");
   const ui = load(document, localStorage, fetch);
+  const delays = [];
+  ui.setSleep(async (sec) => { delays.push(sec); });
   const arm = { model: "groq:configured", prompt: "v1" };
   ui.S.idx = {};
   ui.S.p = { matches: [{ id: 1, hero: 67, win: false, parsed: true, flags: [{ sev: "warn", text: "GPM 400" }] }],
     heroes: {}, overview: { mmr: {} } };
   ui.S.c = { heroes: { 67: ["Spectre"], 8: ["Juggernaut"] }, items: {}, cfg_heroes: { 67: {}, 8: {} } };
   ui.S.aiIn = { matches: { 1: facts }, arms: { A: arm, B: arm }, prompts: { v1: "Промпт" } };
-  return { ...ui, stored, requests, foot };
+  return { ...ui, stored, requests, foot, delays };
 }
 
 const find = (root, predicate) => [...root.walk()].find(predicate);
@@ -92,9 +103,9 @@ test("В06 — ключ остаётся в памяти и забывается
 });
 
 test("С11 — повтор после сбоя или плохого ответа дополняет готовый A", async () => {
-  for (const failed of [new Error("сбой"), "не JSON"]) {
+  for (const failed of [[new Error("сбой")], ["не JSON", "не JSON", "не JSON"]]) {
     const ok = JSON.stringify(reply);
-    const { viewMatch, stored, requests } = setup([ok, failed, ok]);
+    const { viewMatch, stored, requests } = setup([ok, ...failed, ok]);
     let root = viewMatch("1");
     password(root).value = "test";
     await click(root, "Разобрать");
@@ -103,7 +114,7 @@ test("С11 — повтор после сбоя или плохого ответ
     root = viewMatch("1");
     assert.ok(button(root, "Разобрать"));
     await click(root, "Разобрать");
-    assert.equal(requests.length, 3);
+    assert.equal(requests.length, 2 + failed.length);
     assert.deepEqual(Object.keys(JSON.parse(stored.get("dt_ai_local:1"))), ["A", "B"]);
     assert.equal(button(root, "Разобрать"), undefined);
   }
@@ -271,4 +282,62 @@ test("С07 — браузер проверяет метрику, исход, п�
   for (const g of [{ whyRu: "20 смертей." }, { whyRu: "я".repeat(201) }, { ruleId: "R-GPM" }, { ruleId: "R-OTHER" }]) {
     assert.equal(valid({ ...reply, goals: [{ ...goal, ...g }] }), false);
   }
+});
+
+const limit = (text, extra = {}) => ({ status: 429, body: text, ...extra });
+const wait15 = '{"error":{"message":"Rate limit reached for model on tokens per minute (TPM): Limit 8000, Used 7397, '
+  + 'Requested 2642. Please try again in 15.2925s. Need more tokens?","type":"tokens","code":"rate_limit_exceeded"}}';
+const run = async (responses) => {
+  const t = setup(responses);
+  const root = t.viewMatch("1");
+  password(root).value = "test";
+  await click(root, "Разобрать");
+  return { ...t, root };
+};
+
+test("Повтор — 429 ждёт срок из текста ответа и повторяет запрос, обе версии готовы за одно нажатие", async () => {
+  const ok = JSON.stringify(reply);
+  const { stored, delays, requests, root } = await run([ok, limit(wait15), ok]);
+  assert.equal(requests.length, 3);
+  assert.equal(delays.length, 1);
+  assert.ok(delays[0] >= 16 && delays[0] <= 17);
+  assert.deepEqual(Object.keys(JSON.parse(stored.get("dt_ai_local:1"))), ["A", "B"]);
+  assert.match(Element.log.join(" | "), /Лимит запросов Google Gemini, жду 16 с/);
+  assert.doesNotMatch(root.textContent, /Не получилось/);
+});
+
+test("Повтор — 429 без срока ждёт 21 с, срок больше минуты — сразу ошибка с числом", async () => {
+  const ok = JSON.stringify(reply);
+  let t = await run([limit("нет числа"), ok, ok]);
+  assert.deepEqual(t.delays, [21]);
+  t = await run([limit("Please try again in 300s")]);
+  assert.equal(t.requests.length, 1);
+  assert.deepEqual(t.delays, []);
+  assert.match(t.root.textContent, /Не получилось.*300/);
+});
+
+test("Повтор — заголовок retry-after важнее текста, 5xx ждёт 3 с и конечное число попыток", async () => {
+  const ok = JSON.stringify(reply);
+  let t = await run([limit(wait15, { retryAfter: "16" }), { status: 503 }, ok, ok]);
+  assert.deepEqual(t.delays, [17, 3]);
+  t = await run(Array(5).fill({ status: 503, body: "упал" }));
+  assert.equal(t.requests.length, 4);
+  assert.match(t.root.textContent, /Не получилось: .*503/);
+});
+
+test("Повтор — ответ A не прошёл проверку: ровно два запроса по A, готов A", async () => {
+  const bad = JSON.stringify({ ...reply, summaryRu: "Поражение, 77 смертей." });
+  const ok = JSON.stringify(reply);
+  const { stored, requests, root } = await run([bad, ok, ok]);
+  assert.equal(requests.length, 3);
+  assert.deepEqual(Object.keys(JSON.parse(stored.get("dt_ai_local:1"))), ["A", "B"]);
+  assert.match(Element.log.join(" | "), /Вариант A: ответ не прошёл проверку, пробую ещё раз \(2 из 3\)/);
+});
+
+test("Повтор — B трижды не прошёл проверку: ошибка с названием проверки, A остался", async () => {
+  const bad = JSON.stringify({ ...reply, summaryRu: "Поражение, 77 смертей." });
+  const { stored, requests, root } = await run([JSON.stringify(reply), bad, bad, bad]);
+  assert.equal(requests.length, 4);
+  assert.deepEqual(Object.keys(JSON.parse(stored.get("dt_ai_local:1"))), ["A"]);
+  assert.match(root.textContent, /Не получилось: вариант B.*числа не из фактов/);
 });

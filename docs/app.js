@@ -516,20 +516,41 @@ function checkReply(raw, facts) {
   c.result = +(wrong < 0 || (right >= 0 && right < wrong));
   return { c, out };
 }
-async function askModel(prov, key, model, system, user) {
+let sleep = (sec) => new Promise((done) => setTimeout(done, sec * 1000));
+const CHECK_RU = { json: "не JSON", schema: "не та структура", rule_ids: "чужие правила", numbers: "числа не из фактов",
+  length: "слишком длинно", priority: "не тот приоритет", result: "перепутан исход" };
+// 429 и 5xx — не ошибка: ждём и повторяем тот же запрос (всего 4 попытки, ждать дольше минуты не станем).
+async function askModel(prov, key, model, system, user, onStep) {
   const body = { model, temperature: 0.2, response_format: { type: "json_object" },
     messages: [{ role: "system", content: system }, { role: "user", content: user }] };
   if (model.includes("gpt-oss")) body.reasoning_effort = "low";
-  let r;
-  try {
-    r = await fetch(PROV[prov].url, { method: "POST", body: JSON.stringify(body),
-      headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" } });
-  } catch { throw new Error(PROV[prov].name + " не отвечает или не пускает запросы из браузера"); }
-  if (r.status === 401 || r.status === 403) throw new Error("ключ не подошёл (" + r.status + ")");
-  if (r.status === 429) throw new Error("лимит запросов, попробуйте через минуту");
-  if (!r.ok) throw new Error(PROV[prov].name + " " + r.status + ": " + (await r.text()).slice(0, 160));
-  const d = await r.json();
-  return { raw: d.choices?.[0]?.message?.content || "", model: d.model || model };
+  const name = PROV[prov].name;
+  for (let attempt = 0; ; attempt++) {
+    let r;
+    try {
+      r = await fetch(PROV[prov].url, { method: "POST", body: JSON.stringify(body),
+        headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" } });
+    } catch { throw new Error(name + " не отвечает или не пускает запросы из браузера"); }
+    if (r.status === 401 || r.status === 403) throw new Error("ключ не подошёл (" + r.status + ")");
+    if (r.status === 429 || r.status >= 500) {
+      const text = await r.text();
+      const known = r.status === 429 ? Number(r.headers?.get?.("retry-after"))
+        || Number(text.match(/try again in (\d+(?:\.\d+)?)s/)?.[1]) || 0 : 0;
+      const wait = r.status === 429 ? (known || 20) + 1 : 3;
+      if (wait > 60 || attempt === 3) {
+        throw new Error(r.status === 429
+          ? "лимит запросов " + name + (known ? ", до сброса " + Math.ceil(known) + " с" : "") + ", попробуйте позже"
+          : name + " " + r.status + ": " + text.slice(0, 160));
+      }
+      onStep(r.status === 429 ? "Лимит запросов " + name + ", жду " + Math.round(wait) + " с…"
+        : name + " временно недоступен (" + r.status + "), жду " + wait + " с…");
+      await sleep(wait);
+      continue;
+    }
+    if (!r.ok) throw new Error(name + " " + r.status + ": " + (await r.text()).slice(0, 160));
+    const d = await r.json();
+    return { raw: d.choices?.[0]?.message?.content || "", model: d.model || model };
+  }
 }
 async function analyzeHere(id, prov, key, res, onStep) {
   const inp = S.aiIn, facts = inp.matches[id];
@@ -546,11 +567,21 @@ async function analyzeHere(id, prov, key, res, onStep) {
       : (inp.fallback || "gemini:gemini-3.1-flash-lite").split(":").slice(1).join(":");
     const t0 = Date.now();
     const system = inp.prompts[arm.prompt];
-    const { raw, model: used } = await askModel(prov, key, model, system, JSON.stringify(f));
-    const { c, out } = checkReply(raw, f);
-    if (!Object.values(c).every(Boolean)) throw new Error("вариант " + name + " не прошёл проверку ответа");
-    res[name] = { ok: true, score: 1, checks: c, out, model: used, prompt: arm.prompt, ms: Date.now() - t0 };
-    lsSet(LKEY.res + id, JSON.stringify({ ...localAi(id), [name]: res[name] }));
+    // Ответ не прошёл проверку — просим тот же вариант ещё раз, но не больше трёх запросов.
+    for (let n = 1; ; n++) {
+      const { raw, model: used } = await askModel(prov, key, model, system, JSON.stringify(f), onStep);
+      const { c, out } = checkReply(raw, f);
+      const failed = Object.keys(c).filter((k) => !c[k]);
+      if (!failed.length) {
+        res[name] = { ok: true, score: 1, checks: c, out, model: used, prompt: arm.prompt, ms: Date.now() - t0 };
+        lsSet(LKEY.res + id, JSON.stringify({ ...localAi(id), [name]: res[name] }));
+        break;
+      }
+      if (n === 3) {
+        throw new Error("вариант " + name + " не прошёл проверку ответа: " + failed.map((k) => CHECK_RU[k]).join(", "));
+      }
+      onStep("Вариант " + name + ": ответ не прошёл проверку, пробую ещё раз (" + (n + 1) + " из 3)…");
+    }
   }
 }
 function localAi(id) {
