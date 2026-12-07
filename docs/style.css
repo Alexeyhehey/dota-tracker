@@ -172,6 +172,39 @@ tr.click:hover td { background: var(--panel-2); }
 .filters a { padding: 3px 10px; border: 1px solid var(--line); border-radius: 14px; color: var(--muted); font-size: 13px; }
 .filters a[aria-current] { color: var(--text); border-color: var(--accent); }
 
+#app:has(.matches-page) { max-width: 1180px; }
+.matches-page > h1 { font-size: 28px; margin-bottom: var(--gap); }
+.match-import-compact {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px var(--gap); margin: 0 0 var(--gap); padding: 10px 16px;
+}
+.match-import-compact h2 { font-size: 15px; margin-bottom: 2px; }
+.match-import-compact p { margin: 0; font-size: 13px; }
+.match-import-compact .match-import-meta { color: var(--muted); }
+.match-import-actions.links { align-items: center; gap: 8px; }
+.match-import-compact .match-import-actions .btn { margin: 0; }
+.match-import-message { width: 100%; }
+.matches-toolbar {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px var(--gap);
+  padding: 12px 0; border-bottom: 1px solid var(--line);
+}
+.matches-toolbar .filters { gap: 8px; }
+.matches-toolbar .filters a {
+  display: inline-flex; align-items: center; min-height: 34px; padding: 4px 12px; border-radius: var(--r);
+}
+.matches-toolbar .filters a[aria-current] { background: var(--panel-2); }
+.matches-toolbar .filters a:hover { background: var(--panel); color: var(--text); text-decoration: none; }
+.matches-count, .matches-legend { margin: 0; font-size: 13px; }
+.matches-legend { padding: 9px 0; }
+.matches-page .match-action { text-align: right; }
+.match-review-link {
+  display: inline-flex; align-items: center; min-height: 30px; padding: 3px 10px;
+  border: 1px solid var(--line); border-radius: var(--r); color: var(--text); font-size: 13px;
+}
+.match-review-link:hover, .match-review-link:focus-visible {
+  border-color: var(--accent); color: var(--accent); text-decoration: none;
+}
+
 .mhead { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; }
 .mhead .res { font-size: 22px; font-weight: 700; }
 .flag { padding: 8px 12px; border-left: 4px solid var(--info); background: var(--panel-2); border-radius: 0 var(--r) var(--r) 0; }
