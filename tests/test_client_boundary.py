@@ -9,7 +9,7 @@ from tracker import client_files
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROBE = ("import json, os, sys; sys.path.insert(0, 'tracker'); "
-         "import account, coach, draft_core, gsi_setup, icons, launcher, outbox, overlay, release, screen_draft, "
+         "import account, coach, draft_core, gsi_setup, icons, installed, launcher, outbox, overlay, release, screen_draft, "
          "settings, updater, winprob; "
          "here = os.path.abspath('tracker'); "
          "print(json.dumps(sorted(os.path.basename(m.__file__) for m in list(sys.modules.values()) "

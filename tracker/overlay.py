@@ -1629,11 +1629,17 @@ def main():
     g.add_argument("--test", action="store_true", help="кадры симуляции в консоль, без окна и сервера")
     g.add_argument("--demo", action="store_true", help="окно на симуляции, без сервера")
     g.add_argument("--bench", action="store_true", help="замер процессорного времени на симуляции 40-минутного матча")
+    ap.add_argument("--installed", action="store_true", help="запуск из Windows-клиента")
     ap.add_argument("--x", type=int, default=None, help="отступ окна слева, пиксели")
     ap.add_argument("--y", type=int, default=None, help="отступ окна сверху, пиксели (по умолчанию 30 %% высоты экрана)")
     ap.add_argument("--font", type=int, default=None, help="масштаб оверлея: 12 — обычный, больше — крупнее")
     args = ap.parse_args()
+    client = None
     cfg = (load_json(paths.CONFIG_PATH).get("overlay") or {})
+    if args.installed:
+        from installed import Installed, Panel
+        client = Installed(Path(__file__).resolve().parents[3])
+        cfg = {**cfg, **client.settings}
     x = args.x if args.x is not None else cfg.get("x", 8)
     y = args.y if args.y is not None else cfg.get("y")
     font = args.font or cfg.get("font", 12)
@@ -1658,11 +1664,11 @@ def main():
     if not args.demo and os.name == "nt" and capture:
         from screen_draft import ScreenDraft
         screen_draft = ScreenDraft(debug=cfg.get("capture_debug") is True, on_error=log_error)
-    publisher = publish_after_game if publish and not args.demo else None
+    publisher = publish_after_game if publish and not args.demo and client is None else None
     chance_on = cfg.get("winprob", True) is not False  # false — без строки шанса победы
     model = OverlayModel(screen_draft=screen_draft, publisher=publisher,
                          winprob_model=winprob.load() if chance_on else None)
-    win = OverlayWindow(model, x=x, y=y, font_size=font, alpha=alpha, autoreload=not args.demo)
+    win = OverlayWindow(model, x=x, y=y, font_size=font, alpha=alpha, autoreload=not args.demo and client is None)
     if args.demo:
         def feed():
             for st in demo_states():
@@ -1672,18 +1678,31 @@ def main():
             win.root.after(0, win.root.destroy)
         threading.Thread(target=feed, daemon=True).start()
     else:
-        token = os.environ.get("DOTA_GSI_TOKEN")
+        token = client.gsi_token if client else os.environ.get("DOTA_GSI_TOKEN")
+        port = client.settings["gsi_port"] if client else PORT
         try:
-            server = GSIServer(("127.0.0.1", PORT), model, token=token)
+            server = GSIServer(("127.0.0.1", port), model, token=token)
         except OSError as exc:
             if os.name != "nt" or getattr(exc, "winerror", None) != errno.WSAEADDRINUSE:
                 raise
             # В Windows новый процесс может дойти до bind, пока старый ещё освобождает порт.
             time.sleep(0.5)
-            server = GSIServer(("127.0.0.1", PORT), model, token=token)
+            server = GSIServer(("127.0.0.1", port), model, token=token)
         threading.Thread(target=server.serve_forever, name="gsi", daemon=True).start()
-    win.run()
+    if client:
+        def idle():
+            with model.lock:
+                return model.idle()
+
+        Panel(win.root, client, idle)
+    try:
+        win.run()
+    finally:
+        if not args.demo:
+            server.shutdown()
+            server.server_close()
+    return client.exit_code if client else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
