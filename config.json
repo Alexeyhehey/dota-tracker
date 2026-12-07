@@ -188,7 +188,7 @@
     }
   },
   "goals": {"deaths_max": 4},
-  "overlay": {"x": 8, "y": 140, "font": 13, "alpha": 0.87, "capture": true},
+  "overlay": {"x": 8, "y": 140, "font": 13, "alpha": 0.87, "capture": false},
   "detail_days": 400,
   "parse_request_days": 10
 }
