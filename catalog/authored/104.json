@@ -1,0 +1,44 @@
+{
+  "hero_id": 104,
+  "name": "Legion Commander",
+  "lane_role": 3,
+  "core": "blink",
+  "boots": "phase_boots",
+  "key_items": [
+    "phase_boots",
+    "blink",
+    "blade_mail",
+    "black_king_bar",
+    "silver_edge",
+    "desolator"
+  ],
+  "stages": [
+    {
+      "until": 12,
+      "mode": "агрессивно",
+      "goal": "Давим кора врага на линии, Duel только на верное",
+      "items": [
+        "phase_boots",
+        "blink|overwhelming_blink|swift_blink|arcane_blink"
+      ]
+    },
+    {
+      "until": 25,
+      "mode": "агрессивно",
+      "goal": "Дуэли с блинка по корам — копим урон, ищем одиноких",
+      "items": [
+        "blade_mail",
+        "black_king_bar"
+      ]
+    },
+    {
+      "until": null,
+      "mode": "агрессивно",
+      "goal": "Duel на главного кора врага в начале драки",
+      "items": [
+        "silver_edge",
+        "desolator"
+      ]
+    }
+  ]
+}

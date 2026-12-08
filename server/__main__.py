@@ -10,7 +10,7 @@ def scheduler(cfg, stop):
     db = dbm.connect(cfg.db)
     try:
         while not stop.is_set():
-            pipeline.schedule(db)
+            pipeline.schedule(db, cfg=cfg)
             stop.wait(600)
     finally:
         db.close()

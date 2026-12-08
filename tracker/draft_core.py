@@ -99,7 +99,7 @@ def advise(enemy_ids, hero_id=None, data=None):
     ]
 
     core = data["core"][selected]
-    items = [{"items": [core["boots"], core["core"]]}]
+    items = [{"items": [k for k in (core["boots"], core["core"]) if k]}]
     tips = []
     seen_tips = set()
     for cat, counter in data["counters"].items():

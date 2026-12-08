@@ -1,0 +1,45 @@
+{
+  "hero_id": 44,
+  "name": "Phantom Assassin",
+  "lane_role": 1,
+  "core": "bfury",
+  "boots": "power_treads",
+  "key_items": [
+    "power_treads",
+    "phase_boots",
+    "bfury",
+    "desolator",
+    "black_king_bar",
+    "satanic",
+    "abyssal_blade"
+  ],
+  "stages": [
+    {
+      "until": 15,
+      "mode": "пассивно",
+      "goal": "Фарм линии, Stifling Dagger на добивание и харасс",
+      "items": [
+        "power_treads|phase_boots",
+        "bfury"
+      ]
+    },
+    {
+      "until": 28,
+      "mode": "агрессивно",
+      "goal": "Охота на саппортов, драки за вышки",
+      "items": [
+        "desolator",
+        "black_king_bar"
+      ]
+    },
+    {
+      "until": null,
+      "mode": "агрессивно",
+      "goal": "Убиваем кора врага первым, Рошан",
+      "items": [
+        "satanic",
+        "abyssal_blade"
+      ]
+    }
+  ]
+}

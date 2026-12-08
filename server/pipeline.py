@@ -16,6 +16,7 @@ PASS_ENV = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "HOME", "USERPROFILE", "LANG", 
 FOLLOWUP = (120, 300, 600, 1200, 2700)  # повторы после сигнала о конце матча, секунды
 SYNC_EVERY = 3 * 3600
 ACTIVE = 7 * 86400
+CATALOG_EVERY = 7 * 86400
 AVATAR_PREFIX = "https://avatars.steamstatic.com/"
 ANCHOR = ("mmr_anchor", "anchor_time", "mmr_per_game", "mmr_target")
 
@@ -58,6 +59,10 @@ def write_config(cfg, user):
     player = {"account_id": user["account_id"], "name": user["name"] or "Игрок", "anchor_time": user["created"]}
     player.update({k: own[k] for k in ANCHOR if k in own})
     conf["players"] = [player]
+    root = os.path.join(cfg.data, "_catalog")
+    if os.path.exists(os.path.join(root, "current.json")):  # героев и эталоны collect.py берёт из каталога
+        conf["heroes"] = {}
+        conf["catalog"] = root
     folder = player_dir(cfg, user["account_id"])
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, "config.json")
@@ -142,7 +147,19 @@ def match_ended(db, account_id, match_id):
     return task_id
 
 
-def handlers(cfg, run=run):
+def run_catalog(cfg, timeout=3600):
+    """python tools/catalog.py build отдельным процессом: каталог героев в <data>/_catalog."""
+    env = {k: os.environ[k] for k in PASS_ENV if os.environ.get(k)}
+    env.update(DOTA_OD_CACHE=os.path.join(cfg.data, "_cache"), PYTHONIOENCODING="utf-8")
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "catalog.py"), "build",
+                        "--root", os.path.join(cfg.data, "_catalog")], env=env, cwd=ROOT,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    if r.returncode:
+        raise RuntimeError("catalog.py: %s" % (r.stderr or r.stdout).strip()[-400:])
+    return r.stdout
+
+
+def handlers(cfg, run=run, run_catalog=run_catalog):
     """Обработчики для jobs.worker; у каждой задачи своё соединение с базой."""
     def wrap(fn, arg):
         def handler(job):
@@ -152,11 +169,13 @@ def handlers(cfg, run=run):
             finally:
                 db.close()
         return handler
-    return {"sync": wrap(sync, int), "analyze": wrap(analyze, int), "followup": wrap(followup, str)}
+    return {"sync": wrap(sync, int), "analyze": wrap(analyze, int), "followup": wrap(followup, str),
+            "catalog_refresh": lambda job: run_catalog(cfg)}
 
 
-def schedule(db, now=None):
-    """Ставит sync игрокам, которые заходили за 7 дней и не собирались 3 часа; возвращает их число."""
+def schedule(db, now=None, cfg=None):
+    """Ставит sync игрокам, которые заходили за 7 дней и не собирались 3 часа; возвращает их число.
+    С cfg ещё ставит catalog_refresh, если каталога нет или ему больше 7 дней."""
     now = int(now or time.time())
     rows = db.execute(
         "SELECT account_id FROM users u WHERE last_seen > ? AND NOT EXISTS (SELECT 1 FROM events e "
@@ -164,4 +183,12 @@ def schedule(db, now=None):
     ids = [r[0] for r in rows]
     for account_id in ids:
         jobs.enqueue(db, "sync", str(account_id), now=now)
+    if cfg is not None:
+        try:
+            with open(os.path.join(cfg.data, "_catalog", "current.json"), encoding="utf-8") as f:
+                age = now - int(json.load(f)["built"])
+        except (OSError, ValueError, KeyError, TypeError):
+            age = None
+        if age is None or age > CATALOG_EVERY:
+            jobs.enqueue(db, "catalog_refresh", "weekly", now=now)
     return len(ids)

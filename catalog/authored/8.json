@@ -1,0 +1,46 @@
+{
+  "hero_id": 8,
+  "name": "Juggernaut",
+  "lane_role": 1,
+  "core": "bfury",
+  "boots": "power_treads",
+  "key_items": [
+    "power_treads",
+    "phase_boots",
+    "bfury",
+    "maelstrom",
+    "manta",
+    "skadi",
+    "black_king_bar",
+    "abyssal_blade"
+  ],
+  "stages": [
+    {
+      "until": 16,
+      "mode": "пассивно",
+      "goal": "Фарм линии и леса, Blade Fury от ганков; добивание по цели",
+      "items": [
+        "power_treads|phase_boots",
+        "bfury|maelstrom|mjollnir|gleipnir"
+      ]
+    },
+    {
+      "until": 28,
+      "mode": "агрессивно",
+      "goal": "Сносим вышки сплитом, Omnislash в драку, когда враг прожал контроль",
+      "items": [
+        "manta"
+      ]
+    },
+    {
+      "until": null,
+      "mode": "агрессивно",
+      "goal": "Играем вокруг Рошана и драк, BKB до входа",
+      "items": [
+        "skadi",
+        "black_king_bar",
+        "abyssal_blade"
+      ]
+    }
+  ]
+}

@@ -82,6 +82,9 @@ CALM_REQUEST = ("Исключение из правил 4 и 6: предупре
                 "Коротко: summaryRu до 160 символов, actionRu до 110, whyRu до 150.")
 
 
+ROLE_POS = {1: "pos1", 2: "pos2", 3: "pos3"}
+
+
 def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False):
     hn = lambda h: H.get(str(h), [str(h)])[0]
     inn = lambda k: I.get(k, [k])[0]
@@ -91,7 +94,7 @@ def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False):
     deaths = avg(s.get("d") for s in prev)
     if deaths is not None:
         base["deaths_last10"] = deaths
-    f = {"match_id": m["id"], "hero": hn(m["hero"]), "role": "pos1" if hcfg["lane_role"] == 1 else "pos3",
+    f = {"match_id": m["id"], "hero": hn(m["hero"]), "role": ROLE_POS.get(hcfg.get("lane_role"), "pos?"),
          "result": {True: "победа", False: "поражение"}.get(m.get("win"), "неизвестен"),
          "minutes": round(m["dur"] / 60) if m.get("dur") is not None else None,
          "kills": m["k"], "deaths": m["d"], "assists": m["a"], "gpm": m["gpm"], "last_hits": m["lh"],

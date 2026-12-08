@@ -8,4 +8,4 @@ FILES = (
 # Можно не найти при сборке (файл пишется отдельным шагом).
 OPTIONAL = ()
 # Серверные модули: сборщик данных, разбор, публикация. В клиенте их быть не должно, и клиент их не импортирует.
-SERVER_ONLY = ("ai.py", "collect.py", "draft.py", "local_ai.py", "od.py", "publish.py", "watch.py")
+SERVER_ONLY = ("ai.py", "catalog_pack.py", "collect.py", "draft.py", "local_ai.py", "od.py", "publish.py", "watch.py")
