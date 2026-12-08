@@ -70,6 +70,18 @@ def call(model_spec, system, user, timeout=120):
     raise RuntimeError(prov + ": лимит не отпустил")
 
 
+# Спокойная катка (нет bad/warn), разбор по кнопке «Разобрать всё равно». Промпты эксперимента не трогаем:
+# просьба едет в фактах и явно отменяет правила 4 и 6. На живых прогонах 08.12 модели чаще всего валились
+# на придуманных числовых целях («держи 70 крипов к 10-й»), поэтому в действии чисел нет вовсе.
+CALM_SKIP = {"R-NODATA"}  # «данных нет» — не о чем ставить цель
+CALM_REQUEST = ("Исключение из правил 4 и 6: предупреждений в этой катке нет, разбор запросил сам игрок. "
+                "Дай ровно одну цель по первому ruleId из allowed_rule_ids, abstain: false. "
+                "В actionRu не ставь числовых целей: только действие и момент — минута, лагерь, волна или предмет. "
+                "Число пиши только в whyRu и только то, что дословно есть в фактах: разницы, суммы и проценты "
+                "не вычисляй — пиши оба числа как есть. "
+                "Коротко: summaryRu до 160 символов, actionRu до 110, whyRu до 150.")
+
+
 def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False):
     hn = lambda h: H.get(str(h), [str(h)])[0]
     inn = lambda k: I.get(k, [k])[0]
@@ -103,9 +115,9 @@ def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False):
                   for x in m.get("flags") or []]
     f["allowed_rule_ids"] = sorted({x["id"] for x in f["flags"] if x["sev"] in ("bad", "warn")})
     if not f["allowed_rule_ids"]:  # спокойная катка, разбор по просьбе: опираемся на справочные отметки
-        f["allowed_rule_ids"] = sorted({x["id"] for x in f["flags"] if x["sev"] == "info"})
-        f["request"] = ("Предупреждений в этой катке нет, разбор запросил сам игрок. Дай одну-две цели по отметкам "
-                        "из allowed_rule_ids: что по ним стоит сделать иначе в следующей игре.")
+        f["allowed_rule_ids"] = sorted({x["id"] for x in f["flags"] if x["sev"] == "info" and x["id"] not in CALM_SKIP})
+        if f["allowed_rule_ids"]:
+            f["request"] = CALM_REQUEST
     if with_playbook:
         f["playbook"] = {r: rules.playbook(r, m["hero"]) for r in f["allowed_rule_ids"] if rules.playbook(r, m["hero"])}
     return f

@@ -213,6 +213,27 @@ class ValidationTest(unittest.TestCase):
         self.assertEqual(flag["ev"]["baseline"], 645)
         self.assertNotIn("gpm_last10", facts["baseline"])
 
+    def test_calm_match_asks_for_one_goal_on_info_flags_only(self):
+        """Катка без bad/warn: разбор по просьбе игрока опирается на справочные отметки, кроме «данных нет»."""
+        def facts(*flags):
+            match = {"id": 12, "t": 10, "hero": 67, "win": True, "k": 9, "d": 1, "a": 7, "gpm": 700, "lh": 300,
+                     "flags": [{"id": i, "sev": sev, "text": i} for i, sev in flags]}
+            return ai.facts_for(match, {"core": "radiance", "lane_role": 1}, None, [], {}, {})
+        calm = facts(("R-NODATA", "info"), ("R-CARRY", "info"))
+        self.assertEqual(calm["allowed_rule_ids"], ["R-CARRY"])
+        self.assertEqual(calm["request"], ai.CALM_REQUEST)
+        self.assertIn("Исключение из правил 4 и 6", calm["request"])
+        only_nodata = facts(("R-NODATA", "info"))
+        self.assertEqual((only_nodata["allowed_rule_ids"], "request" in only_nodata), ([], False))
+        warned = facts(("R-DEATHS", "warn"), ("R-CARRY", "info"))
+        self.assertEqual((warned["allowed_rule_ids"], "request" in warned), (["R-DEATHS"], False))
+        # ответ по спокойной катке проходит те же проверки: одна цель по разрешённому правилу
+        reply = {"summaryRu": "Победа: 300 крипов и 1 смерть.", "abstain": False,
+                 "goals": [{"ruleId": "R-CARRY", "actionRu": "После Radiance сразу забирай лесные лагеря между волнами.",
+                            "whyRu": "За игру 300 крипов при 1 смерти."}]}
+        checks, _ = ai.validate(json.dumps(reply, ensure_ascii=False), calm)
+        self.assertTrue(all(checks[k] for k in ai.CRITICAL), checks)
+
     def test_authorized_requests_stop_at_redirect(self):
         def redirect(handler, req, data):
             if req.host == "other.invalid":
