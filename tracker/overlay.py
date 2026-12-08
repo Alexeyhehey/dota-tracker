@@ -267,6 +267,7 @@ class OverlayModel:
         self.seen_at = None
         self.post_game_at = None
         self.core_done_at = None
+        self.items_seen = set()      # предметы, побывавшие в инвентаре за матч
         self.match_id = None
         self.version = 0          # растёт, когда пришёл пакет с новыми нужными кадру данными
         self._key = None          # relevant_key последнего обработанного пакета
@@ -329,6 +330,7 @@ class OverlayModel:
                 self.post_game_at = self.clock()
                 self._publish(map_data, match_id)
             self._track_core(state)
+            self._track_items(state)
             self._track_chance(state)
             # После сбоя записи такой же пакет сможет повторить попытку.
             self._key = key if self._save_draft_sample(state, match_id) else None
@@ -365,6 +367,7 @@ class OverlayModel:
     def _new_match(self, match_id):
         self.match_id = match_id
         self.core_done_at = None
+        self.items_seen = set()
         self.post_game_at = None
         self.sample_match = None
         self.sample_has_draft = False
@@ -465,6 +468,11 @@ class OverlayModel:
         core = ((self.config.get("heroes") or {}).get(str(hero_id)) or {}).get("core")
         if core and core in item_names(state.get("items") or {}):
             self.core_done_at = float((state.get("map") or {}).get("clock_time") or 0) / 60
+
+    def _track_items(self, state):
+        """Купленное за матч: проданные и заменённые позже предметы (сапоги на Travel, Radiance в конце игры) остаются
+        отмеченными в этапах — иначе к 45-й минуте «Дальше Power Treads · опоздал на 38:00» (матч 08.12)."""
+        self.items_seen |= item_names(state.get("items") or {})
 
     def _update_screen_draft(self, state, match_id):
         if self.screen_draft is None:
@@ -651,7 +659,7 @@ class OverlayModel:
         hero_cfg = (self.config.get("heroes") or {}).get(str(hero_id)) or {}
         core = hero_cfg.get("core")
         timing = (hero_bench.get("timing") or {}).get(core)
-        stage = stage_frame(hero_cfg.get("stages"), minute, item_names(st.get("items") or {}),
+        stage = stage_frame(hero_cfg.get("stages"), minute, item_names(st.get("items") or {}) | self.items_seen,
                             hero_bench.get("timing") or {}, self.item_ru)
         if stage:
             f["stage"] = stage  # три этапа по времени вместо одного ключевого предмета (слово Алекса 05.12)

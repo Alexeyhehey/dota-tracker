@@ -83,6 +83,19 @@ class OverlayTest(unittest.TestCase):
         self.m.handle(state(21, 95, items={"slot2": {"name": "item_radiance"}}))
         self.assertIn("Radiance ✓ 21:00", self.texts())
 
+    def test_item_bought_and_later_sold_stays_done_in_stages(self):
+        # Матч 08.12: к 45-й минуте Power Treads и Radiance заменены — оверлей писал «Дальше Power Treads · опоздал на 38:00».
+        cfg = overlay.load_json(Path(overlay.ROOT, "config.json"))
+        m = overlay.OverlayModel(config=cfg, bench=BENCH, levels={}, item_ru={}, last_goals={}, clock=Clock(),
+                                 const=CONST, draft_data=DRAFT_DATA, sample_path=None)
+        m.handle(state(20, 120, items={"slot0": {"name": "item_power_treads"}, "slot1": {"name": "item_radiance"}}))
+        m.handle(state(45, 380, items={"slot0": {"name": "item_travel_boots"}}))
+        stage = m.frame()["stage"]
+        self.assertNotIn(stage["next"]["key"], ("power_treads", "radiance"))
+        self.assertFalse([c["key"] for c in stage["items"] if c["key"] in ("power_treads", "radiance") and not c["done"]])
+        m.handle(state(1, 2, match="2"))  # новый матч начинается с пустого списка
+        self.assertEqual(m.frame()["stage"]["next"]["key"], "power_treads")
+
     def test_juggernaut_farming_items_share_one_slot(self):
         cfg = overlay.load_json(Path(overlay.ROOT, "config.json"))
         stages = cfg["heroes"]["8"]["stages"]
