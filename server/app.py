@@ -1,4 +1,5 @@
 """HTTP-сервер: вход через Steam, сессии, страницы и данные игроков, статический сайт из docs/."""
+import gzip
 import hashlib
 import hmac
 import html
@@ -179,6 +180,12 @@ def votes(db, user_id):
     return {"votes": mine, "totals": totals}
 
 
+def etag_matches(header, etag):
+    """If-None-Match: список меток через запятую или «*»; сравнение слабое — приставка W/ не учитывается."""
+    tags = {t.strip().removeprefix("W/") for t in header.split(",") if t.strip()}
+    return "*" in tags or etag.removeprefix("W/") in tags
+
+
 class Handler(BaseHTTPRequestHandler):
     timeout = 10  # чтение сокета
     server_version = "dota-tracker"
@@ -190,6 +197,11 @@ class Handler(BaseHTTPRequestHandler):
         self.server.log(fmt % args)
 
     def send(self, code, body=b"", ctype="text/plain; charset=utf-8", headers=()):
+        # Тексты сжимаем: снимок игрока 185 КБ уходит как 25 КБ, скрипт сайта — в четыре раза меньше.
+        if (len(body) > 1024 and "gzip" in self.headers.get("Accept-Encoding", "")
+                and ctype.startswith(("text/", "application/json", "image/svg"))):
+            body = gzip.compress(body, 5)
+            headers = [*headers, ("Content-Encoding", "gzip"), ("Vary", "Accept-Encoding")]
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -198,6 +210,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
+
+    def send_file(self, body, ctype, cache="no-cache"):
+        """Файл с меткой содержимого: браузер с той же меткой получает 304 без тела. Метка слабая (W/): сжатый
+        и несжатый ответ — одно содержимое в разной упаковке, и сравнение If-None-Match по стандарту слабое."""
+        etag = 'W/"%s"' % hashlib.sha256(body).hexdigest()[:16]
+        headers = [("Cache-Control", cache), ("ETag", etag)]
+        if etag_matches(self.headers.get("If-None-Match", ""), etag):
+            return self.send(304, headers=headers)
+        self.send(200, body, ctype, headers)
 
     def cookie(self, name, value, max_age):
         c = f"{name}={value}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}"
@@ -355,7 +376,7 @@ class Handler(BaseHTTPRequestHandler):
             if os.path.isfile(path):
                 with open(path, "rb") as f:
                     body = f.read()
-            return self.send(200, body, JSON, [("Cache-Control", "no-cache")])
+            return self.send_file(body, JSON)
         if rest in ("/", "/index.html") and not os.path.isfile(os.path.join(folder, own + ".json")):
             activity = status(db, account_id)
             error = activity["error"]
@@ -379,7 +400,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(404, b"not found\n")
         with open(full, "rb") as f:
             body = f.read()
-        self.send(200, body, TYPES.get(os.path.splitext(full)[1].lower(), "application/octet-stream"))
+        # Адрес с номером версии (app.js?v=12) меняется при выкладке, такой файл браузер хранит долго.
+        cache = "public, max-age=31536000, immutable" if "?v=" in self.path else "no-cache"
+        self.send_file(body, TYPES.get(os.path.splitext(full)[1].lower(), "application/octet-stream"), cache)
 
     def do_POST(self):
         self.close_connection = True
