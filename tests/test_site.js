@@ -73,10 +73,11 @@ function setup(responses = [], api = {}) {
       text: async () => next.body || "" };
     return { ok: true, json: async () => ({ model: "фактическая", choices: [{ message: { content: next } }] }) };
   };
-  const load = new Function("document", "localStorage", "fetch", "location",
-    app + "\nreturn { S, viewMatch, viewMatches, viewAb, viewHome, viewHero, viewAccount, setNav, render, loadMe, checkReply, footer, " +
-    "setSleep: (f) => { sleep = f; } };");
-  const ui = load(document, localStorage, fetch, location);
+  const history = { urls: [], replaceState(_state, _title, url) { this.urls.push(url); } };
+  const load = new Function("document", "localStorage", "fetch", "location", "history",
+    app + "\nreturn { S, viewMatch, viewMatches, viewAb, viewHome, viewHero, viewAccount, viewDraft, setNav, render, loadMe, " +
+    "checkReply, footer, setSleep: (f) => { sleep = f; } };");
+  const ui = load(document, localStorage, fetch, location, history);
   const delays = [];
   ui.setSleep(async (sec) => { delays.push(sec); });
   const arm = { model: "groq:configured", prompt: "v1" };
@@ -86,7 +87,7 @@ function setup(responses = [], api = {}) {
   ui.S.c = { heroes: { 67: ["Spectre"], 8: ["Juggernaut"] }, items: {}, cfg_heroes: { 67: {}, 8: {} } };
   ui.S.aiIn = { matches: { 1: facts }, exp: "e1", arms: { A: arm, B: arm }, prompts: { v1: "Промпт" } };
   ui.S.player = { account_id: 7 };
-  return { ...ui, stored, requests, foot, delays, calls, location, byId, document };
+  return { ...ui, stored, requests, foot, delays, calls, location, byId, document, history };
 }
 
 const find = (root, predicate) => [...root.walk()].find(predicate);
@@ -739,4 +740,124 @@ test("#/ab — статический режим без ai.json: сообщен�
   const text = viewAb().textContent;
   assert.match(text, /Данных эксперимента пока нет/);
   assert.doesNotMatch(text, /ai\.json/);
+});
+
+/* ---------- Драфт ---------- */
+const DRAFT = {
+  heroes: { 67: ["Spectre", "spectre"], 8: ["Juggernaut", "juggernaut"], 93: ["Slark", "slark"], 26: ["Lion", "lion"],
+    2: ["Axe", "axe"], 98: ["Timbersaw", "shredder"], 101: ["Skywrath Mage", "skywrath_mage"], 111: ["Oracle", "oracle"] },
+  core: { 67: { boots: "power_treads", core: "radiance" }, 8: { boots: "phase_boots", core: "bfury" } },
+  hero_order: ["67", "8"],
+  me: { 67: { 93: [4, 1] } },
+  pro: { 67: { 93: [10, 2], 26: [6, 4] }, 8: { 93: [20, 12] } },
+  deltas: { 67: { 93: -0.05, 26: 0.02, 2: 0 }, 8: { 93: 0.03, 26: 0.01, 2: 0 } },
+  cats: { invis: [93] },
+  counters: { invis: { items: ["dust"], why: "Невидимость", rule: "R-INVIS", min: 1 } },
+  playbook: { "R-INVIS": { "*": ["Купи Dust до первой драки."], 67: ["Haunt после пыли."] } },
+};
+const draftPage = (query, simple = true) => {
+  const t = setup();
+  if (simple) t.stored.delete("dt_detail");
+  t.S.draft = structuredClone(DRAFT);
+  const root = t.viewDraft(new URLSearchParams(query));
+  return { ...t, root, text: () => root.textContent, input: () => find(root, (n) => n.id === "draft-enemy"),
+    byClass: (cls) => [...root.walk()].filter((n) => (n.className || "").split(" ").includes(cls)) };
+};
+
+test("Драфт, простой вид: кого брать, без таблиц; выбор героя меняет разбор и адрес", () => {
+  const p = draftPage("e=93,26");
+  assert.match(p.text(), /Кого брать/);
+  assert.match(p.text(), /Бери Juggernaut/);
+  assert.match(p.text(), /\+4,0 %/);
+  assert.match(p.text(), /только профи/);
+  assert.match(p.text(), /это не шанс победы/);
+  assert.match(p.text(), /Juggernaut против каждого/);
+  assert.equal(find(p.root, (n) => n.tag === "table"), undefined);
+  assert.doesNotMatch(p.text(), /Личные матчи/);
+  assert.ok(button(p.root, "Показать подробно"));
+  assert.deepEqual(p.byClass("draft-pick").map((n) => [n.textContent, n.attrs["aria-pressed"]]),
+    [["Juggernaut+4,0 %", "true"], ["Spectre−3,0 %".replace("−", "-"), "false"]]);
+  // второй герой: его матчапы, опасный враг помечен, выбор в адресе
+  p.byClass("draft-pick")[1].events.click();
+  assert.match(p.text(), /Бери Juggernaut/);
+  assert.match(p.text(), /Spectre против каждого/);
+  assert.match(p.text(), /Slark-5,0 %опасен/);
+  assert.match(p.text(), /Haunt после пыли/);
+  assert.equal(p.history.urls.at(-1), "#/draft?e=93,26&h=67");
+  // обратно на лучшего — параметр героя уходит
+  p.byClass("draft-pick")[0].events.click();
+  assert.equal(p.history.urls.at(-1), "#/draft?e=93,26");
+});
+
+test("Драфт, подробно: победы и игры по матчапам, надёжность оценки у каждого героя", () => {
+  const p = draftPage("e=93,26&h=67", false);
+  assert.equal(button(p.root, "Показать подробно"), undefined);
+  const table = find(p.root, (n) => n.tag === "table");
+  assert.match(table.textContent, /Slarkопасен1 \/ 42 \/ 10-5,0 %/);
+  assert.match(table.textContent, /Lion0 \/ 04 \/ 6\+2,0 %/);
+  assert.match(p.text(), /Juggernautтолько профи\+4,0 %/);
+  assert.match(p.text(), /Spectreмало своих игр-3,0 %/);
+  assert.match(p.text(), /Что собрать/);
+  assert.match(p.text(), /Невидимость: Slark/);
+});
+
+test("Драфт: враг добавляется по точному имени и по Enter, убирается крестиком, пять мест", () => {
+  const p = draftPage("");
+  assert.match(p.text(), /Добавь хотя бы одного героя врага/);
+  assert.deepEqual(p.byClass("draft-slot").map((n) => n.textContent), ["Враг 1", "Враг 2", "Враг 3", "Враг 4", "Враг 5"]);
+  const input = p.input();
+  input.value = "sla";
+  input.events.input();
+  assert.match(p.text(), /Добавь хотя бы одного героя врага/);  // часть имени сама не добавляется
+  let prevented = 0;
+  input.events.keydown({ key: "Enter", preventDefault() { prevented += 1; } });
+  assert.equal(prevented, 1);
+  assert.equal(input.value, "");
+  assert.equal(p.history.urls.at(-1), "#/draft?e=93");
+  assert.match(p.text(), /Бери Juggernaut/);
+  input.value = "Lion";
+  input.events.input();
+  assert.equal(p.history.urls.at(-1), "#/draft?e=93,26");
+  assert.deepEqual(p.byClass("draft-slot").map((n) => find(n, (k) => k.className === "draft-slot-name").textContent),
+    ["Slark", "Lion", "Враг 3", "Враг 4", "Враг 5"]);
+  assert.equal(p.byClass("draft-remove").length, 2);
+  // повтор и неизвестное имя — подсказка, а не молчание
+  input.value = "Slark";
+  input.events.change();
+  assert.match(p.byClass("draft-hint")[0].textContent, /Slark уже среди врагов/);
+  input.value = "ыыы";
+  input.events.keydown({ key: "Enter", preventDefault() {} });
+  assert.match(p.byClass("draft-hint")[0].textContent, /не нашёл/);
+  assert.equal(p.history.urls.at(-1), "#/draft?e=93,26");
+  // крестик убирает одного, «Очистить» — всех
+  const remove = find(p.root, (n) => n.attrs?.["aria-label"] === "Убрать: Slark");
+  remove.events.click();
+  assert.equal(p.history.urls.at(-1), "#/draft?e=26");
+  for (const name of ["Axe", "Timbersaw", "Skywrath Mage", "Oracle"]) {
+    input.value = name;
+    input.events.input();
+  }
+  assert.equal(input.disabled, true);
+  assert.equal(input.placeholder, "Все пять врагов указаны");
+  input.value = "Slark";
+  input.events.input();
+  assert.equal(p.history.urls.at(-1), "#/draft?e=26,2,98,101,111");
+  click(p.root, "Очистить");
+  assert.equal(p.history.urls.at(-1), "#/draft");
+  assert.equal(input.disabled, false);
+  assert.match(p.text(), /Добавь хотя бы одного героя врага/);
+});
+
+test("Драфт: герой из своего пула у врага выбывает из списка; занят весь пул — сообщение", () => {
+  const p = draftPage("e=8,93&h=8");
+  assert.match(p.text(), /Бери Spectre/);
+  assert.deepEqual(p.byClass("draft-pick").map((n) => n.attrs["aria-pressed"]), ["true"]);
+  assert.doesNotMatch(p.text(), /Нажми на героя/);
+  assert.match(draftPage("e=8,67").text(), /Все герои из твоего пула уже заняты/);
+});
+
+test("Драфт: нет файла драфта — сообщение, а не падение", () => {
+  const t = setup();
+  t.S.draft = null;
+  assert.match(t.viewDraft(new URLSearchParams("")).textContent, /Данных драфта пока нет/);
 });

@@ -197,9 +197,11 @@ def dark_title(window):
     """Тёмная рамка окна в Windows 10/11; не вышло — остаётся обычная."""
     try:
         import ctypes
-        hwnd = ctypes.windll.user32.GetParent(window.winfo_id())
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetParent(window.winfo_id())
         value = ctypes.c_int(1)
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(value), ctypes.sizeof(value))
+        if hwnd and ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(value), ctypes.sizeof(value)) == 0:
+            user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0037)  # рамку перерисовать: без сдвига, размера и активации
     except Exception:  # noqa: BLE001 — не Windows или старая сборка
         pass
 
@@ -245,6 +247,7 @@ class Panel:
         self.refresh()
         self.window.update_idletasks()
         dark_title(self.window)
+        root.after(300, lambda: dark_title(self.window))  # если рамка окна появилась позже первой попытки
         root.after(250, self.tick)
 
     # --- состояние ---

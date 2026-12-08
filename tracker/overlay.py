@@ -1274,7 +1274,8 @@ class OverlayWindow:
                 if f[part]:
                     y = draw(f[part], y + gap, pad)
             if f["draft"]:
-                y = self._draw_draft(f["draft"], y + gap, pad, labelled=len(cells) < 2)
+                y = self._draw_draft(f["draft"], y + gap, pad,
+                                     labelled=not any(cell["label"] == "ВРАГИ" for cell in cells))
         height = y + pad
         r = round(12 * s) if self.rounded else 0
         c.create_polygon(rounded_points(1, 1, W - 1, height - 1, r), smooth=bool(r), fill=BG, outline=BORDER,
