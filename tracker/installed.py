@@ -23,6 +23,16 @@ HEALTHY_AFTER = 60
 CHECK_EVERY = 6 * 3600
 FIRST_CHECK = 30
 
+# Окно клиента: те же цвета, что у сайта и оверлея. Золото — только у главной кнопки следующего шага.
+BG, CARD, RAISED, LINE = "#0e1217", "#141920", "#1b212a", "#28303b"
+TEXT, MUTED, DIM = "#e8ecf1", "#8f9bab", "#66717f"
+GOLD, ON_GOLD, GOOD = "#e6b450", "#14110a", "#57c98c"
+WIDTH = 480
+WAITING = "Ждём данные игры"
+CONNECTED = "Dota подключена"   # так начинается строка состояния, когда пакеты GSI идут
+STEPS = {"font": (8, 40, 1), "alpha": (20, 100, 5)}  # настройка: (от, до, шаг); alpha — в процентах
+RESTART_NOTE = "Сохранено. Изменения применятся после перезапуска DotaImprove."
+
 
 def read_config(root):
     cfg = json.loads((root / "client.json").read_text(encoding="utf-8"))
@@ -93,71 +103,161 @@ class Installed:
             self.exit_code = launcher.RESTART
 
 
+def dota_configured(port, token, dirs=None):
+    """True — в каждой папке Dota лежит наш файл связи с этим портом и ключом; False — нет или он другой;
+    None — Dota в библиотеках Steam не найдена."""
+    try:
+        dirs = gsi_setup.dota_dirs(gsi_setup.steam_roots()) if dirs is None else dirs
+        if not dirs:
+            return None
+        want = gsi_setup.cfg_text(port, token)
+        for d in dirs:
+            with open(gsi_setup.cfg_path(d), encoding="utf-8") as f:
+                if f.read() != want:
+                    return False
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def stepped(key, value, direction):
+    """Соседнее значение настройки на шаг вверх (+1) или вниз (−1), в границах STEPS."""
+    low, high, step = STEPS[key]
+    if key == "alpha":
+        return min(high, max(low, round(value * 100) + direction * step)) / 100
+    return min(high, max(low, value + direction * step))
+
+
+def panel_view(st):
+    """Что показывает окно — чистая функция состояния. st: profile, busy, dota_ok, gsi, notes, form, restart
+    (настройки изменены после запуска), idle, checking, pending, version."""
+    profile, notes, form = st["profile"], st["notes"], st["form"]
+    name = (profile.get("name") or profile["account_id"]) if profile else None
+    connected = st["gsi"].startswith(CONNECTED)
+    dota_done = connected or st["dota_ok"] is True
+    steps = [
+        {"key": "steam", "title": "Steam", "done": bool(profile),
+         "text": notes.get("steam") or ("Привязан · %s" % name if profile
+                                        else "Войди — матчи и цель на игру появятся на сайте."),
+         "buttons": ([{"key": "dashboard", "text": "Мои матчи", "enabled": True},
+                      {"key": "unlink", "text": "Отвязать", "enabled": not st["busy"]}] if profile
+                     else [{"key": "link", "text": "Войти через Steam", "enabled": not st["busy"]}])},
+        {"key": "dota", "title": "Dota 2", "done": dota_done,
+         "text": notes.get("dota") or (
+             "Связь настроена. В параметрах запуска Dota должен стоять -gamestateintegration." if dota_done
+             else "Dota 2 не найдена в библиотеках Steam." if st["dota_ok"] is None
+             else "Один раз запиши настройки связи в папку Dota."),
+         "buttons": [{"key": "setup", "text": "Настроить заново" if dota_done else "Настроить Dota",
+                      "enabled": True}]},
+        {"key": "game", "title": "Связь с игрой", "done": connected, "text": st["gsi"], "buttons": []},
+    ]
+    todo = [step for step in steps[:2] if not step["done"]]
+    for step in steps:
+        for n, button in enumerate(step["buttons"]):
+            button["primary"] = bool(todo) and step is todo[0] and n == 0
+    if todo:
+        summary = "Осталось настроить: " + ", ".join(step["title"] for step in todo)
+    elif connected:
+        summary = "Dota на связи — панель работает."
+    else:
+        summary = "Всё готово. Зайди в матч — панель появится сама."
+    low_f, high_f, _ = STEPS["font"]
+    low_a, high_a, _ = STEPS["alpha"]
+    alpha = round(form["alpha"] * 100)
+    rows = [
+        {"kind": "toggle", "key": "capture", "title": "Пики врагов до горна", "on": form["capture"],
+         "text": "Читает верхнюю полосу экрана с портретами героев. Только до горна."},
+        {"kind": "toggle", "key": "winprob", "title": "Шанс победы", "on": form["winprob"],
+         "text": "Оценка по драфту и счёту — рядом с крипами."},
+        {"kind": "stepper", "key": "font", "title": "Размер панели", "value": str(form["font"]),
+         "down": form["font"] > low_f, "up": form["font"] < high_f},
+        {"kind": "stepper", "key": "alpha", "title": "Непрозрачность", "value": "%d %%" % alpha,
+         "down": alpha > low_a, "up": alpha < high_a},
+    ]
+    restart = None
+    if st["restart"]:
+        ready = st["idle"] and not st["busy"] and not st["checking"]
+        restart = {"key": "restart", "text": "Перезапустить" if ready else "После матча", "enabled": ready,
+                   "primary": False}
+    return {"summary": summary, "ready": not todo, "steps": steps, "rows": rows,
+            "overlay_note": notes.get("overlay") or (RESTART_NOTE if st["restart"] else ""), "restart": restart,
+            "version": "Версия %s · %s" % (st["version"], notes.get("update") or "стабильный канал"),
+            "check": {"key": "check", "text": "Проверить обновления", "primary": False,
+                      "enabled": not st["checking"] and not st["pending"]}}
+
+
+def rounded_points(x0, y0, x1, y1, r):
+    """Точки скруглённого прямоугольника для create_polygon(smooth=True): углы — дуги, стороны — прямые."""
+    return [x0 + r, y0, x0 + r, y0, x1 - r, y0, x1 - r, y0, x1, y0, x1, y0 + r, x1, y0 + r, x1, y1 - r, x1, y1 - r,
+            x1, y1, x1 - r, y1, x1 - r, y1, x0 + r, y1, x0 + r, y1, x0, y1, x0, y1 - r, x0, y1 - r, x0, y0 + r,
+            x0, y0 + r, x0, y0]
+
+
+def dark_title(window):
+    """Тёмная рамка окна в Windows 10/11; не вышло — остаётся обычная."""
+    try:
+        import ctypes
+        hwnd = ctypes.windll.user32.GetParent(window.winfo_id())
+        value = ctypes.c_int(1)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(value), ctypes.sizeof(value))
+    except Exception:  # noqa: BLE001 — не Windows или старая сборка
+        pass
+
+
 class Panel:
+    """Окно клиента на одном Canvas: три шага подключения, настройки панели, версия. Состояние -> panel_view ->
+    draw; нажатия ловит один обработчик по списку областей self.hits. Настройки сохраняются сразу."""
+
     def __init__(self, root, client, idle, *, gsi_status=None):
         import tkinter as tk
-        from tkinter import ttk
+        from tkinter import font as tkfont
 
+        self.tkfont = tkfont
         self.root, self.client, self.idle = root, client, idle
         self.gsi_status = gsi_status
         self.profile = None
         self.busy = False
         self.close_requested = False
+        self.notes = {"steam": "Проверяем привязку Steam…"}
+        self.gsi_text = WAITING
+        self.dota_ok = dota_configured(client.settings["gsi_port"], client.gsi_token)
+        self.form = {key: client.settings[key] for key in ("capture", "winprob", "font", "alpha")}
+        self.at_start = dict(self.form)
         self.window = tk.Toplevel(root)
         self.window.title("DotaImprove")
         self.window.resizable(False, False)
+        self.window.configure(bg=BG)
         self.window.protocol("WM_DELETE_WINDOW", self.close)
-        frame = ttk.Frame(self.window, padding=18)
-        frame.pack(fill="both", expand=True)
-        ttk.Label(frame, text="DotaImprove", font=("Segoe UI", 16, "bold")).pack(anchor="w")
-        ttk.Label(frame, text=f"Версия {VERSION} · стабильный канал").pack(anchor="w", pady=(0, 12))
-        steam = ttk.LabelFrame(frame, text="Steam", padding=(12, 8))
-        steam.pack(fill="x", pady=(0, 8))
-        self.steam_label = ttk.Label(steam, text="Проверяем привязку Steam…", wraplength=390)
-        self.steam_label.pack(anchor="w")
-        row = ttk.Frame(steam)
-        row.pack(anchor="w", pady=(6, 0))
-        self.link = ttk.Button(row, text="Войти через Steam", command=self.sign_in)
-        self.link.pack(side="left")
-        self.dashboard = ttk.Button(row, text="Мои матчи", command=self.open_dashboard, state="disabled")
-        self.dashboard.pack(side="left", padx=(6, 0))
-        self.unlink = ttk.Button(row, text="Отвязать", command=self.sign_out, state="disabled")
-        self.unlink.pack(side="left", padx=(6, 0))
-        dota = ttk.LabelFrame(frame, text="Связь с Dota 2", padding=(12, 8))
-        dota.pack(fill="x", pady=(0, 8))
-        self.gsi_label = ttk.Label(dota, text="Ждём данные игры", wraplength=390)
-        self.gsi_label.pack(anchor="w")
-        ttk.Button(dota, text="Настроить Dota", command=self.setup_dota).pack(anchor="w", pady=(6, 0))
-        self.dota_label = ttk.Label(dota, text="В параметрах запуска Dota нужен -gamestateintegration.",
-                                    wraplength=390)
-        self.dota_label.pack(anchor="w", pady=(4, 0))
-
-        overlay = ttk.LabelFrame(frame, text="Оверлей", padding=(12, 8))
-        overlay.pack(fill="x", pady=(0, 8))
-        self.capture = tk.BooleanVar(master=self.window, value=client.settings["capture"])
-        ttk.Checkbutton(overlay, text="Распознавать пики врагов до горна", variable=self.capture).pack(anchor="w")
-        ttk.Label(overlay, text="Считывается верхняя полоса экрана до горна.", wraplength=390).pack(anchor="w")
-        self.winprob = tk.BooleanVar(master=self.window, value=client.settings["winprob"])
-        ttk.Checkbutton(overlay, text="Показывать шанс победы", variable=self.winprob).pack(anchor="w", pady=(4, 0))
-
-        options = ttk.Frame(overlay)
-        options.pack(anchor="w", pady=(6, 6))
-        self.font = tk.StringVar(master=self.window, value=str(client.settings["font"]))
-        self.opacity = tk.StringVar(master=self.window, value=f'{client.settings["alpha"] * 100:g}')
-        ttk.Label(options, text="Размер текста").grid(row=0, column=0, sticky="w")
-        ttk.Spinbox(options, from_=8, to=40, textvariable=self.font, width=4).grid(row=0, column=1, padx=(4, 12))
-        ttk.Label(options, text="Непрозрачность, %").grid(row=0, column=2, sticky="w")
-        ttk.Spinbox(options, from_=20, to=100, textvariable=self.opacity, width=5).grid(row=0, column=3, padx=(4, 0))
-        ttk.Button(overlay, text="Сохранить настройки", command=self.save_overlay).pack(anchor="w")
-        self.overlay_label = ttk.Label(overlay, text="Вступят в силу после перезапуска DotaImprove.", wraplength=390)
-        self.overlay_label.pack(anchor="w", pady=(4, 0))
-
-        self.check = ttk.Button(frame, text="Проверить обновления", command=self.check_now)
-        self.check.pack(anchor="w")
-        self.update_label = ttk.Label(frame, text="", wraplength=390)
-        self.update_label.pack(anchor="w", pady=(4, 0))
+        self.k = float(root.tk.call("tk", "scaling")) / (96 / 72)  # масштаб отступов вслед за шрифтами
+        self.width = round(WIDTH * self.k)
+        self.canvas = tk.Canvas(self.window, width=self.width, height=10, bg=BG, bd=0, highlightthickness=0)
+        self.canvas.pack()
+        self.canvas.bind("<Button-1>", lambda e: self.click(e.x, e.y))
+        self.canvas.bind("<Motion>", lambda e: self.canvas.configure(cursor="hand2" if self.hit(e.x, e.y) else ""))
+        families = set(tkfont.families(root))
+        self.sans = next((n for n in ("Segoe UI", "Inter", "Noto Sans", "DejaVu Sans") if n in families),
+                         "TkDefaultFont")
+        self.semi = next((n for n in ("Segoe UI Semibold", "Inter SemiBold") if n in families), None)
+        self._fonts = {}
+        self.hits = []      # [(x0, y0, x1, y1, действие)] — области нажатия последней отрисовки
+        self.drawn = None   # panel_view последней отрисовки
         self.run_account("profile")
+        self.refresh()
+        self.window.update_idletasks()
+        dark_title(self.window)
         root.after(250, self.tick)
+
+    # --- состояние ---
+    def state(self):
+        return {"profile": self.profile, "busy": self.busy, "dota_ok": self.dota_ok, "gsi": self.gsi_text,
+                "notes": self.notes, "form": self.form, "restart": self.form != self.at_start,
+                "idle": self.idle(), "checking": self.client.checking, "pending": self.client.pending,
+                "version": VERSION}
+
+    def refresh(self):
+        view = panel_view(self.state())
+        if view != self.drawn:
+            self.draw(view)
 
     def close(self):
         if self.client.checking:
@@ -170,7 +270,6 @@ class Panel:
         if self.busy:
             return
         self.busy = True
-        self.enable_account()
         client = self.client
 
         def show(code, url):
@@ -195,13 +294,9 @@ class Panel:
 
         threading.Thread(target=work, daemon=True, name="steam-link").start()
 
-    def enable_account(self):
-        self.link.configure(state="disabled" if self.busy or self.profile else "normal")
-        self.unlink.configure(state="normal" if self.profile and not self.busy else "disabled")
-        self.dashboard.configure(state="normal" if self.profile else "disabled")
-
+    # --- действия ---
     def sign_in(self):
-        self.steam_label.configure(text="Запрашиваем код устройства…")
+        self.notes["steam"] = "Запрашиваем код устройства…"
         self.run_account("link")
 
     def sign_out(self):
@@ -212,60 +307,99 @@ class Panel:
         webbrowser.open(f"{self.client.server}/u/{account_id}/")
 
     def setup_dota(self):
+        port, token = self.client.settings["gsi_port"], self.client.gsi_token
         try:
             dirs = gsi_setup.dota_dirs(gsi_setup.steam_roots())
             if not dirs:
-                self.dota_label.configure(text="Dota 2 не найдена в библиотеках Steam.")
+                self.dota_ok, self.notes["dota"] = None, None
                 return
-            gsi_setup.install(dirs, self.client.settings["gsi_port"], self.client.gsi_token)
-            self.dota_label.configure(text="Настройки записаны. Добавь -gamestateintegration и перезапусти Dota.")
+            gsi_setup.install(dirs, port, token)
+            self.dota_ok = dota_configured(port, token, dirs)
+            self.notes["dota"] = "Настройки записаны. Добавь -gamestateintegration и перезапусти Dota."
         except (OSError, ValueError) as exc:
-            self.dota_label.configure(text=f"Не удалось настроить GSI. {exc}")
+            self.notes["dota"] = f"Не удалось настроить связь. {exc}"
+
+    def toggle(self, key):
+        self.form[key] = not self.form[key]
+        self.save_overlay()
+
+    def step(self, key, direction):
+        self.form[key] = stepped(key, self.form[key], direction)
+        self.save_overlay()
 
     def save_overlay(self):
-        try:
-            changed = {"capture": self.capture.get(), "winprob": self.winprob.get(),
-                       "font": int(self.font.get()), "alpha": float(self.opacity.get().replace(",", ".")) / 100}
-            if any(not settings.SPEC[k][1](v) for k, v in changed.items()):
-                raise ValueError("settings")
-        except ValueError:
-            self.overlay_label.configure(text="Размер текста от 8 до 40, непрозрачность от 20 до 100 %.")
-            return
+        """Все настройки панели пишутся разом; недопустимое значение или сбой записи возвращают форму назад."""
+        saved = {key: self.client.settings[key] for key in self.form}
+        if any(not settings.SPEC[key][1](value) for key, value in self.form.items()):
+            self.form.update(saved)
+            self.notes["overlay"] = "Размер панели от 8 до 40, непрозрачность от 20 до 100 %."
+            return False
         try:
             self.client.settings = settings.save(str(self.client.profile / "settings.json"),
-                                                 {**self.client.settings, **changed})
+                                                 {**self.client.settings, **self.form})
         except OSError:
-            self.overlay_label.configure(text="Не удалось сохранить настройки. Попробуй ещё раз.")
+            self.form.update(saved)
+            self.notes["overlay"] = "Не удалось сохранить настройки. Попробуй ещё раз."
+            return False
+        self.notes["overlay"] = None
+        return True
+
+    def restart(self):
+        """Перезапуск ради новых настроек — только вне матча и пока не качается обновление."""
+        if self.busy or self.client.checking or not self.idle():
             return
-        self.overlay_label.configure(text="Сохранено. Перезапусти DotaImprove между матчами.")
+        self.client.exit_code = launcher.RESTART
+        self.root.destroy()
 
     def check_now(self):
-        self.update_label.configure(text="Проверяем стабильный канал…")
+        self.notes["update"] = "проверяем обновления…"
         self.client.check_updates(manual=True)
+
+    def act(self, action):
+        simple = {"link": self.sign_in, "unlink": self.sign_out, "dashboard": self.open_dashboard,
+                  "setup": self.setup_dota, "restart": self.restart, "check": self.check_now}
+        if action in simple:
+            simple[action]()
+        elif action.startswith("toggle:"):
+            self.toggle(action[7:])
+        elif action[-1:] in "+-" and action[:-1] in STEPS:
+            self.step(action[:-1], 1 if action.endswith("+") else -1)
+        else:
+            return
+        if not self.client.exit_code:
+            self.refresh()
+
+    def hit(self, x, y):
+        return next((action for x0, y0, x1, y1, action in self.hits if x0 <= x <= x1 and y0 <= y <= y1), None)
+
+    def click(self, x, y):
+        action = self.hit(x, y)
+        if action:
+            self.act(action)
 
     def poll(self):
         while not self.client.messages.empty():
             kind, data = self.client.messages.get_nowait()
             if kind == "steam-code":
                 code, url = data
-                self.steam_label.configure(text=f"Код {code}. Сверь его в браузере и подтверди привязку.")
+                self.notes["steam"] = f"Код {code}. Сверь его в браузере и подтверди привязку."
                 webbrowser.open(url + "?" + urllib.parse.urlencode({"code": code}))
             elif kind == "steam-result":
                 self.profile, message = data
                 self.busy = False
-                name = (self.profile.get("name") or self.profile["account_id"]) if self.profile else None
-                self.steam_label.configure(text=message or (f"Steam привязан · {name}" if name else "Steam не привязан"))
-                self.enable_account()
+                self.notes["steam"] = message or None
             elif kind == "download":
                 version, manual = data
                 self.client.checking = False
                 self.client.pending = version
                 if version:
-                    self.update_label.configure(text=f"Версия {version} готова. Установится между матчами.")
+                    self.notes["update"] = f"версия {version} готова, установится между матчами"
                 elif manual:
-                    self.update_label.configure(text="Обновление не получено. Можно продолжать на текущей версии.")
+                    self.notes["update"] = "новой версии нет"
+                else:
+                    self.notes.pop("update", None)
             elif kind == "update":
-                self.update_label.configure(text=data)
+                self.notes["update"] = data
 
     def tick(self):
         self.poll()
@@ -273,10 +407,161 @@ class Panel:
             self.root.destroy()
             return
         if self.gsi_status is not None:
-            self.gsi_label.configure(text=self.gsi_status() or "Ждём данные игры")
+            self.gsi_text = self.gsi_status() or WAITING
         self.client.tick(self.idle() and not self.busy)
         if self.client.exit_code:
             self.root.destroy()
             return
-        self.check.configure(state="disabled" if self.client.checking or self.client.pending else "normal")
+        self.refresh()
         self.root.after(1000, self.tick)
+
+    # --- рисование ---
+    def font(self, size, semi=False):
+        if semi:
+            return (self.semi, size) if self.semi else (self.sans, size, "bold")
+        return (self.sans, size)
+
+    def metrics(self, font):
+        if font not in self._fonts:
+            self._fonts[font] = self.tkfont.Font(root=self.root, font=font)
+        return self._fonts[font]
+
+    def line_h(self, font):
+        return self.metrics(font).metrics("linespace")
+
+    def text(self, x, y, text, font, fill, anchor="nw", width=0):
+        return self.canvas.create_text(x, y, text=text, font=font, fill=fill, anchor=anchor, width=width)
+
+    def card(self, x0, y0, x1, y1, fill, outline="", radius=10):
+        item = self.canvas.create_polygon(rounded_points(x0, y0, x1, y1, round(radius * self.k)), smooth=True,
+                                          fill=fill, outline=outline)
+        self.canvas.tag_lower(item)
+        return item
+
+    def buttons_width(self, buttons):
+        font, k = self.font(9, True), self.k
+        return sum(self.metrics(font).measure(b["text"]) + round(24 * k) for b in buttons) + round(6 * k) * (len(buttons) - 1)
+
+    def draw_buttons(self, buttons, right, cy):
+        """Кнопки справа налево от right, по центру cy. Главная — золотая, выключенная — без области нажатия."""
+        c, k, font = self.canvas, self.k, self.font(9, True)
+        half = (self.line_h(font) + round(12 * k)) / 2
+        x1 = right
+        for b in reversed(buttons):
+            x0 = x1 - self.metrics(font).measure(b["text"]) - round(24 * k)
+            fill, ink, edge = (GOLD, ON_GOLD, GOLD) if b["primary"] else (RAISED, TEXT, LINE)
+            if not b["enabled"]:
+                fill, ink, edge = CARD, DIM, LINE
+            c.create_polygon(rounded_points(x0, cy - half, x1, cy + half, round(7 * k)), smooth=True, fill=fill,
+                             outline=edge)
+            self.text((x0 + x1) / 2, cy, b["text"], font, ink, anchor="center")
+            if b["enabled"]:
+                self.hits.append((x0, cy - half, x1, cy + half, b["key"]))
+            x1 = x0 - round(6 * k)
+
+    def draw_mark(self, x, cy, done, number):
+        """Отметка шага: зелёный круг с галочкой или пустой круг с номером."""
+        c, k = self.canvas, self.k
+        r = round(11 * k)
+        if done:
+            c.create_oval(x, cy - r, x + 2 * r, cy + r, fill=GOOD, outline=GOOD)
+            c.create_line(x + r * 0.55, cy, x + r * 0.9, cy + r * 0.36, x + r * 1.48, cy - r * 0.34, fill=BG,
+                          width=max(2, round(2 * k)))
+        else:
+            c.create_oval(x, cy - r, x + 2 * r, cy + r, outline=LINE, width=max(1, round(1.5 * k)))
+            self.text(x + r, cy, str(number), self.font(9, True), MUTED, anchor="center")
+        return 2 * r
+
+    def draw(self, view):
+        c, k, W = self.canvas, self.k, self.width
+        c.delete("all")
+        self.hits = []
+        self.drawn = view
+        pad, inner = round(20 * k), round(16 * k)
+        title_f, label_f = self.font(15, True), self.font(8, True)
+        name_f, text_f = self.font(10, True), self.font(9)
+        y = pad
+        self.text(pad, y, "DotaImprove", title_f, TEXT)
+        y += self.line_h(title_f) + round(2 * k)
+        y = c.bbox(self.text(pad, y, view["summary"], self.font(10), GOOD if view["ready"] else MUTED,
+                             width=W - 2 * pad))[3]
+
+        y += round(18 * k)
+        self.text(pad, y, "ПОДКЛЮЧЕНИЕ", label_f, DIM)
+        y += self.line_h(label_f) + round(6 * k)
+        top = y
+        for n, step in enumerate(view["steps"]):
+            if n:
+                c.create_line(pad + inner, y, W - pad - inner, y, fill=LINE)
+            y += round(12 * k)
+            head_h = self.line_h(name_f)
+            x = pad + inner + self.draw_mark(pad + inner, y + head_h / 2, step["done"], n + 1) + round(12 * k)
+            buttons_w = self.buttons_width(step["buttons"]) if step["buttons"] else 0
+            wrap = W - pad - inner - x - (buttons_w + round(12 * k) if buttons_w else 0)
+            self.text(x, y, step["title"], name_f, TEXT)
+            bottom = c.bbox(self.text(x, y + head_h + round(1 * k), step["text"], text_f, MUTED, width=wrap))[3]
+            if step["buttons"]:
+                self.draw_buttons(step["buttons"], W - pad - inner, (y + bottom) / 2)
+            y = bottom + round(12 * k)
+        self.card(pad, top, W - pad, y, CARD, LINE)
+
+        y += round(18 * k)
+        self.text(pad, y, "ПАНЕЛЬ В ИГРЕ", label_f, DIM)
+        y += self.line_h(label_f) + round(6 * k)
+        top = y
+        for n, row in enumerate(view["rows"]):
+            if n:
+                c.create_line(pad + inner, y, W - pad - inner, y, fill=LINE)
+            y += round(11 * k)
+            x, right = pad + inner, W - pad - inner
+            if row["kind"] == "toggle":
+                sw, sh = round(38 * k), round(20 * k)
+                self.text(x, y, row["title"], name_f, TEXT)
+                bottom = c.bbox(self.text(x, y + self.line_h(name_f) + round(1 * k), row["text"], text_f, MUTED,
+                                          width=right - x - sw - round(16 * k)))[3]
+                cy = (y + bottom) / 2
+                c.create_polygon(rounded_points(right - sw, cy - sh / 2, right, cy + sh / 2, sh // 2), smooth=True,
+                                 fill=GOOD if row["on"] else LINE, outline="")
+                knob, gap = sh - round(6 * k), round(3 * k)
+                kx = right - gap - knob if row["on"] else right - sw + gap
+                c.create_oval(kx, cy - knob / 2, kx + knob, cy + knob / 2, fill=BG if row["on"] else MUTED, outline="")
+                self.hits.append((x, y - round(6 * k), right, bottom + round(6 * k), "toggle:" + row["key"]))
+            else:
+                box, value_w = round(26 * k), round(58 * k)
+                bottom = y + max(self.line_h(name_f), box)
+                cy = (y + bottom) / 2
+                self.text(x, cy, row["title"], name_f, TEXT, anchor="w")
+                for sign, glyph, x1, on in (("+", "+", right, row["up"]), ("-", "−", right - box - value_w, row["down"])):
+                    c.create_polygon(rounded_points(x1 - box, cy - box / 2, x1, cy + box / 2, round(7 * k)), smooth=True,
+                                     fill=RAISED if on else CARD, outline=LINE)
+                    self.text(x1 - box / 2, cy - round(1 * k), glyph, self.font(11, True), TEXT if on else DIM,
+                              anchor="center")
+                    if on:
+                        self.hits.append((x1 - box, cy - box / 2, x1, cy + box / 2, row["key"] + sign))
+                self.text(right - box - value_w / 2, cy, row["value"], name_f, TEXT, anchor="center")
+            y = bottom + round(11 * k)
+        self.card(pad, top, W - pad, y, CARD, LINE)
+
+        if view["overlay_note"]:
+            y += round(10 * k)
+            buttons = [view["restart"]] if view["restart"] else []
+            wrap = W - 2 * pad - (self.buttons_width(buttons) + round(12 * k) if buttons else 0)
+            note_top = y
+            y = c.bbox(self.text(pad, y, view["overlay_note"], text_f, MUTED, width=wrap))[3]
+            if buttons:
+                half = (self.line_h(self.font(9, True)) + round(12 * k)) / 2
+                y = max(y, note_top + 2 * half)
+                self.draw_buttons(buttons, W - pad, (note_top + y) / 2)
+
+        y += round(18 * k)
+        c.create_line(pad, y, W - pad, y, fill=LINE)
+        y += round(14 * k)
+        buttons = [view["check"]]
+        half = (self.line_h(self.font(9, True)) + round(12 * k)) / 2
+        wrap = W - 2 * pad - self.buttons_width(buttons) - round(12 * k)
+        note = self.text(pad, y, view["version"], text_f, MUTED, width=wrap)
+        text_bottom = c.bbox(note)[3]
+        bottom = max(text_bottom, y + 2 * half)
+        c.move(note, 0, (bottom - text_bottom) / 2)
+        self.draw_buttons(buttons, W - pad, (y + bottom) / 2)
+        c.configure(height=round(bottom + pad))

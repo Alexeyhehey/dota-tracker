@@ -25,7 +25,7 @@ TIMEOUT_SEC = 4
 RETRY_SEC = 600          # после неудачи (нет сети) повторяем не чаще раза в 10 минут
 MAX_BYTES = 300 * 1024
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
-KEY_RE = re.compile(r"(heroes|items)/[a-z0-9_]+")
+KEY_RE = re.compile(r"(heroes|items|portraits)/[a-z0-9_]+")
 
 
 def lower_thread_priority():
@@ -92,6 +92,7 @@ class IconStore:
             if isinstance(row, list) and len(row) >= 2:
                 # маленькая иконка героя с миникарты (32×32), а не портрет 256×144: проще и чётче в панели
                 self.paths["heroes/" + img_stem(row[1])] = row[1].replace("/heroes/", "/heroes/icons/", 1)
+                self.paths["portraits/" + img_stem(row[1])] = row[1]  # портрет 256×144 — ряд врагов в драфте
         for key, row in (const.get("items") or {}).items():
             if isinstance(row, list) and len(row) >= 2:
                 self.paths["items/" + key] = row[1]
