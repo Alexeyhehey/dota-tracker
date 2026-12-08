@@ -70,6 +70,18 @@ def call(model_spec, system, user, timeout=120):
     raise RuntimeError(prov + ": лимит не отпустил")
 
 
+# Спокойная катка (нет bad/warn), разбор по кнопке «Разобрать всё равно». Промпты эксперимента не трогаем:
+# просьба едет в фактах и явно отменяет правила 4 и 6. На живых прогонах 08.12 модели чаще всего валились
+# на придуманных числовых целях («держи 70 крипов к 10-й»), поэтому в действии чисел нет вовсе.
+CALM_SKIP = {"R-NODATA"}  # «данных нет» — не о чем ставить цель
+CALM_REQUEST = ("Исключение из правил 4 и 6: предупреждений в этой катке нет, разбор запросил сам игрок. "
+                "Дай ровно одну цель по первому ruleId из allowed_rule_ids, abstain: false. "
+                "В actionRu не ставь числовых целей: только действие и момент — минута, лагерь, волна или предмет. "
+                "Число пиши только в whyRu и только то, что дословно есть в фактах: разницы, суммы и проценты "
+                "не вычисляй — пиши оба числа как есть. "
+                "Коротко: summaryRu до 160 символов, actionRu до 110, whyRu до 150.")
+
+
 def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False):
     hn = lambda h: H.get(str(h), [str(h)])[0]
     inn = lambda k: I.get(k, [k])[0]
@@ -102,6 +114,10 @@ def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False):
     f["flags"] = [{"id": x["id"], "sev": x["sev"], "text": x["text"], "ev": x.get("ev", {})}
                   for x in m.get("flags") or []]
     f["allowed_rule_ids"] = sorted({x["id"] for x in f["flags"] if x["sev"] in ("bad", "warn")})
+    if not f["allowed_rule_ids"]:  # спокойная катка, разбор по просьбе: опираемся на справочные отметки
+        f["allowed_rule_ids"] = sorted({x["id"] for x in f["flags"] if x["sev"] == "info" and x["id"] not in CALM_SKIP})
+        if f["allowed_rule_ids"]:
+            f["request"] = CALM_REQUEST
     if with_playbook:
         f["playbook"] = {r: rules.playbook(r, m["hero"]) for r in f["allowed_rule_ids"] if rules.playbook(r, m["hero"])}
     return f
@@ -286,7 +302,8 @@ INPUTS_MAX = 15  # сколько последних каток без разб�
 
 
 def write_inputs(cfg, exp, prompts, const, bench, ai):
-    """Факты последних каток без готового разбора — для разбора ключом пользователя на сайте."""
+    """Факты последних каток без готового разбора — для разбора ключом пользователя на сайте.
+    Спокойные катки (без предупреждений) тоже входят: их разбирают по кнопке «Разобрать всё равно»."""
     out = {}
     for p in cfg["players"]:
         pdata = load(os.path.join(DATA, "p%d.json" % p["account_id"]), {})
@@ -296,8 +313,8 @@ def write_inputs(cfg, exp, prompts, const, bench, ai):
                 break
             if m.get("lite") or hid not in cfg["heroes"]:
                 continue
-            if not any(f["sev"] in ("bad", "warn") for f in m.get("flags") or []):
-                continue
+            if not any(f["sev"] in ("bad", "warn", "info") for f in m.get("flags") or []):
+                continue  # разбирать не на что опереться
             if pair_id(ai["matches"].get(str(m["id"])) or {}):  # одному готовому варианту пару доделает браузер
                 continue
             try:
@@ -341,7 +358,10 @@ def main():
                 continue
             cur = ai["matches"].get(str(m["id"]), {})
             key = str(m["id"])
-            if not any(f["sev"] in ("bad", "warn") for f in m.get("flags") or []):
+            calm = not any(f["sev"] in ("bad", "warn") for f in m.get("flags") or [])
+            if calm and any((cur.get(k) or {}).get("ok") for k in exp["arms"]) and not (only and force):
+                continue  # спокойная катка, уже разобранная по просьбе: разбор не стираем
+            if calm and not (only and force and any(f["sev"] == "info" for f in m.get("flags") or [])):
                 ai["matches"][key] = {"_skip": {"exp": exp["id"], "rv": m.get("rv"), "parsed": bool(m.get("parsed"))}}
                 pending.pop(key, None)
                 continue

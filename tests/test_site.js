@@ -274,6 +274,18 @@ test("Н02 — график смертей использует опублико
   assert.match(goal.textContent, /не больше 4/);
 });
 
+test("Спокойная катка с фактами: кнопка «Разобрать всё равно» и объяснение, почему разбора нет", () => {
+  const { S, viewMatch, stored } = setup();
+  stored.set("dt_ai_key", "k1");
+  S.p.matches[0].flags = [{ sev: "info", text: "Фарм как у керри" }];
+  const text = viewMatch("1").textContent;
+  assert.ok(button(viewMatch("1"), "Разобрать всё равно"));
+  assert.equal(button(viewMatch("1"), "Разобрать"), undefined);
+  assert.match(text, /Правила не нашли в этой катке проблем/);
+  S.p.matches[0].flags = [{ sev: "warn", text: "GPM 400" }];
+  assert.ok(button(viewMatch("1"), "Разобрать"));
+});
+
 test("Н03 — отсутствие предупреждений не объявляется уровнем профи", () => {
   const { S, viewMatch } = setup();
   S.ai = { matches: { 1: { _skip: {} } } };

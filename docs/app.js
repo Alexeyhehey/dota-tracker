@@ -819,7 +819,7 @@ const replayLabel = (m) => m.parsed === true ? "Реплей разобран" :
 function matchAi(as, m, id) {
   const mine = localAi(id), result = h("div");
   const calm = !m.lite && !(m.flags || []).some((x) => x.sev === "bad" || x.sev === "warn");
-  const canRun = S.aiIn?.matches?.[id] && !calm;
+  const canRun = S.aiIn?.matches?.[id];
   const run = async (prov, key, say) => {
     try { await analyzeHere(id, prov, key, mine, say); } catch (e) { say("Не получилось: " + e.message); }
     show();
@@ -827,13 +827,13 @@ function matchAi(as, m, id) {
   let action = null;
   if (canRun && !(aiKey || lsGet(LKEY.key))) action = keyForm(run);
   else if (canRun) {
-    const msg = h("p", "muted"), btn = h("button", null, "Разобрать");
+    const msg = h("p", "muted"), btn = h("button", null, calm ? "Разобрать всё равно" : "Разобрать");
     btn.addEventListener("click", async () => {
       btn.disabled = true;
       await run(lsGet(LKEY.prov) || "gemini", aiKey || lsGet(LKEY.key), (t) => { msg.textContent = t; });
       btn.disabled = false;
     });
-    action = add(h("div"), h("p", null, "Разбор этой катки можно сделать своим ключом:"), btn, msg);
+    action = add(h("div"), h("p", null, calm ? "Правила не нашли в этой катке проблем, поэтому сам разбор не появится. Его можно запросить своим ключом:" : "Разбор этой катки можно сделать своим ключом:"), btn, msg);
   }
   function show() {
     result.textContent = "";
@@ -843,7 +843,7 @@ function matchAi(as, m, id) {
       const cfg = Object.keys(S.c.cfg_heroes || {});
       result.append(h("p", "muted", m.lite || !S.c.cfg_heroes?.[m.hero]
         ? "Разбор делается для героев: " + cfg.map(heroName).join(", ") + "."
-        : "Разбор ещё не сделан. Факты для разбора в браузере публикуются только для 15 последних каток с предупреждениями."));
+        : "Разбор ещё не сделан. Факты для разбора в браузере публикуются только для 15 последних каток."));
     }
     if (mine.A && mine.B) {
       action?.remove();
