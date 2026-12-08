@@ -98,6 +98,38 @@ const trackedHeroes = () => poolOrder(S.p.heroes, S.c.hero_order);
 const draftPool = () => poolOrder(S.draft.core || {}, S.draft.hero_order || S.c.hero_order);
 const state = (text, err) => h("div", "state" + (err ? " err" : ""), text);
 
+/* ---------- просто или подробно ---------- */
+// По умолчанию страницы короткие: итог и цель. «Подробно» добавляет числа, графики, таблицы и разбор ИИ.
+let detailChoice = null;  // выбор в этой вкладке; между посещениями хранится в localStorage
+const detailed = () => detailChoice ?? lsGet(LKEY.detail) === "1";
+function detailButton(text, cls) {
+  const on = detailed();
+  const b = h("button", cls, text);
+  b.type = "button";
+  b.setAttribute("aria-pressed", String(on));
+  b.addEventListener("click", () => {
+    detailChoice = !on;
+    lsSet(LKEY.detail, on ? null : "1");
+    footer();
+    render(false, true);
+  });
+  return b;
+}
+const detailInvite = (what) => add(h("p", "more"), detailButton("Показать подробно", "more-btn"), h("span", "muted", what));
+// Доля пути до цели для полоски: 100 — цель достигнута, в какую бы сторону она ни была.
+function closeness(now, target) {
+  if (!Number.isFinite(now) || !Number.isFinite(target)) return 0;
+  const lo = Math.min(now, target), hi = Math.max(now, target);
+  return hi > 0 ? Math.round(Math.max(0, lo) / hi * 100) : 100;
+}
+function track(now, target, cls) {
+  const bar = h("div", "bar " + cls), fill = h("i");
+  fill.style.width = closeness(now, target) + "%";
+  bar.append(fill);
+  bar.setAttribute("aria-hidden", "true");
+  return bar;
+}
+
 /* ---------- режим сервера: вход, аккаунт, голоса ---------- */
 const AVATAR = "https://avatars.steamstatic.com/";
 const DL = "https://github.com/" + REPO + "/releases/download/stable/";
@@ -264,13 +296,15 @@ function viewHome() {
   if (pr?.name) root.append(add(h("h1", "who-name"), avatar(pr.avatar, 32), h("span", null, pr.name)));
   else root.append(h("h1", null, "Обзор"));
   const latest = S.p.matches[0];
+  const full = detailed();
   if (latest?.id != null) {
     const summary = add(h("div", "overview-latest-meta"), heroCell(latest.hero),
       h("span", latest.win == null ? "muted" : latest.win ? "win" : "loss", outcomeText(latest.win)),
       Number.isFinite(latest.t) ? h("span", "muted num", dt(latest.t, true)) : null);
     root.append(add(h("section", "panel overview-latest"),
-      add(h("div"), h("h2", null, "Последний матч"), summary),
-      link("#/match/" + latest.id, "Открыть разбор", "btn")));
+      add(h("div", "overview-latest-head"), add(h("div"), h("h2", null, "Последний матч"), summary),
+        link("#/match/" + latest.id, "Открыть разбор", "btn")),
+      goalCard(reviewOf(latest).goal, "в этой игре")));
   }
   const card = h("section", "panel");
   const top = h("div", "mmr");
@@ -279,7 +313,7 @@ function viewHome() {
   add(top, est, add(h("div"), h("div", "muted", "Медаль"), h("div", null, m.medal || "—"),
     m.medal_floor != null ? h("div", "muted num", m.medal_ceil != null
       ? "диапазон " + fmt(m.medal_floor, 0) + "–" + fmt(m.medal_ceil, 0) : "от " + fmt(m.medal_floor, 0)) : null));
-  if (m.lobby_mmr) add(top, add(h("div"), h("div", "muted", "Средний MMR лобби"), h("div", "num", fmt(m.lobby_mmr, 0)),
+  if (full && m.lobby_mmr) add(top, add(h("div"), h("div", "muted", "Средний MMR лобби"), h("div", "num", fmt(m.lobby_mmr, 0)),
     h("div", "muted num", m.lobby_n == null
       ? "по рейтинговым матчам" : `по ${m.lobby_n} из последних 10 рейтинговых`)));
   card.append(top);
@@ -291,13 +325,13 @@ function viewHome() {
   bar.setAttribute("aria-label", `Прогресс от ${m.anchor} к ${m.target}`);
   card.append(bar, add(h("div", "bar-labels num"), h("span", null, "старт " + fmt(m.anchor, 0)), h("span", null, "цель " + fmt(m.target, 0))));
   const f = h("div", "facts");
-  add(f, fact(`${m.w} / ${m.l}`, "победы / поражения в рейтинге с якоря"),
+  if (full) add(f, fact(`${m.w} / ${m.l}`, "победы / поражения в рейтинге с якоря"),
     fact(m.wr30 == null ? "—" : fmt(m.wr30 * 100, 1) + " %", "винрейт последних 30 рейтинговых"),
     fact(m.per_game ? "±" + m.per_game : "—", "MMR за игру"),
     fact([o.wins, o.decided ?? o.games].join(" / "), "победы / матчи с известным исходом"));
-  card.append(f);
-  if (m.note) card.append(h("p", "note", m.note + " (по счёту игр было бы " + fmt(m.est_raw, 0) + ")."));
-  if (m.unranked) card.append(h("p", "note", "Неранговых игр после якоря: " + m.unranked + ". Они MMR не меняют."));
+  if (full) card.append(f);
+  if (full && m.note) card.append(h("p", "note", m.note + " (по счёту игр было бы " + fmt(m.est_raw, 0) + ")."));
+  if (full && m.unranked) card.append(h("p", "note", "Неранговых игр после якоря: " + m.unranked + ". Они MMR не меняют."));
   card.append(h("p", "note", m.games_needed === 0 ? "Цель достигнута."
     : m.games_needed != null ? "До цели при текущем винрейте: примерно " + fmt(m.games_needed, 0) + " игр."
     : m.wr30 == null ? "Пока недостаточно данных для прогноза."
@@ -305,7 +339,7 @@ function viewHome() {
   root.append(card);
   const sec = h("div", "grid");
   sec.style.marginTop = "16px";
-  trackedHeroes().forEach((id) => {
+  (full ? trackedHeroes() : []).forEach((id) => {
     const d = S.p.heroes[id];
     const c = h("a", "panel hcard");
     c.href = "#/hero/" + id;
@@ -322,7 +356,7 @@ function viewHome() {
     add(c, hd, dl);
     sec.append(c);
   });
-  root.append(sec);
+  if (full) root.append(sec);
   const rec = h("section", "panel");
   rec.style.marginTop = "16px";
   rec.append(h("h2", null, "Последние 20 игр"));
@@ -335,6 +369,7 @@ function viewHome() {
   });
   add(rec, strip, h("p", "note", "В — победа, П — поражение; последняя игра слева."));
   root.append(rec);
+  if (!full) root.append(detailInvite("Рейтинг по лобби, винрейт и карточки героев."));
   return root;
 }
 
@@ -358,27 +393,46 @@ function viewHero(id) {
   const bn = S.bench && S.bench.heroes[id], cfg = S.c.cfg_heroes[id] || {};
   const body = h("div");
   body.style.marginTop = "16px";
-  body.append(add(h("div", "hd"), h("h1", null, heroName(id))));
-  body.append(h("p", "muted num", `${d.games} игр, винрейт ${pct(d.wins, d.decided ?? d.games)}, последние 10: ${d.last10[0]} из ${d.last10[1]}`));
+  const full = detailed();
+  body.append(add(h("div", "hero-head"), img("heroes", id, "himg lg"), add(h("div"), h("h1", null, heroName(id)),
+    h("p", "muted num", `${d.games} игр, винрейт ${pct(d.wins, d.decided ?? d.games)}, последние 10: ${d.last10[0]} из ${d.last10[1]}`))));
   const gp = h("section", "panel");
   gp.style.marginTop = "16px";
   gp.append(h("h2", null, "Цели"));
   const deathsMax = d.goals.find((g) => g.key === "d")?.target ?? 4;
-  d.goals.forEach((g) => {
-    const row = h("div", "goal");
-    const st = g.ok === true ? ["выполнено", "ok"] : g.ok === false ? ["не выполнено", "no"] : ["нет данных", "na"];
+  const rows = d.goals.map((g) => {
+    const target = g.key === "d" ? deathsMax : g.target;
+    const gap = Number.isFinite(g.value) && Number.isFinite(target) ? Math.abs(g.value - target) : null;
+    return { g, target, gap, rel: gap != null && target ? gap / Math.abs(target) : Infinity };
+  });
+  // В работе одна цель — невыполненная, до которой ближе всего; остальные видны, но не выделены.
+  const focus = rows.filter((r) => r.g.ok === false && r.gap != null).sort((a, b) => a.rel - b.rel)[0];
+  if (rows.length) gp.append(add(h("div", "goal-head"), h("span", null, "Цель"), h("span", null, "Сейчас"),
+    h("span"), h("span", null, "Нужно"), h("span", null, "Состояние")));
+  rows.forEach((r) => {
+    const { g, target, gap } = r;
+    const row = h("div", r === focus ? "goal focus" : "goal");
+    const left = gap == null ? "не выполнено" : (g.more ? "осталось " : "нужно меньше на ") + fmt(gap);
+    const st = g.ok === true ? ["выполнено", "ok"] : g.ok === false ? [r === focus ? "в работе · " + left : left, "no"]
+      : ["нет данных", "na"];
     const sample = g.n == null ? "последние 5" : g.n === 1 ? "по 1 матчу" : `по ${g.n} матчам`;
     const note = g.target_note
       ? ` (${g.target_note})` + (g.norm != null ? ` · ${g.norm_note || P50} ${fmt(g.norm)}` : "")
       : "";
-    add(row, h("div", null, g.label), h("div", "st " + st[1], st[0]),
-      h("div", "sub num", (g.target_note ? "цель: " : "")
-        + `${g.more ? "не меньше" : "не больше"} ${fmt(g.key === "d" ? deathsMax : g.target)}${note}`
-        + ` · сейчас (${sample}) ${fmt(g.value)}`),
-      g.step_note ? h("div", "sub step", g.step_note) : null);
+    add(row, h("div", "goal-name", g.label), h("div", "goal-now num", fmt(g.value)), track(g.value, target, "goal-bar"),
+      h("div", "goal-to num", fmt(target)), h("div", "st " + st[1], st[0]),
+      full ? h("div", "sub num", (g.target_note ? "цель: " : "")
+        + `${g.more ? "не меньше" : "не больше"} ${fmt(target)}${note}`
+        + ` · сейчас (${sample}) ${fmt(g.value)}`) : null,
+      full && g.step_note ? h("div", "sub step", g.step_note) : null);
     gp.append(row);
   });
   body.append(gp);
+  if (!full) {
+    body.append(detailInvite("Графики по играм, предметы и герои, против которых идёт лучше и хуже."));
+    root.append(body);
+    return root;
+  }
   const ser = d.series.slice(-60), n = ser.length;
   const base = d.series.length - n;
   const ticksFor = (k) => {
@@ -483,10 +537,11 @@ function viewMatches(q) {
   root.append(add(h("div", "matches-toolbar"), fl,
     h("p", "muted matches-count num", `Показано ${list.length} из ${S.p.matches.length}`)));
   if (!list.length) return add(root, state("Под фильтр ничего не подошло. Сбросьте фильтр: «Все герои»."));
-  root.append(h("p", "muted matches-legend", "Флаги: красный — плохо, жёлтый — внимание, зелёный — хорошо, синий — справка."));
+  const full = detailed();
+  if (full) root.append(h("p", "muted matches-legend", "Флаги: красный — плохо, оранжевый — внимание, зелёный — хорошо, синий — справка."));
   const tb = h("table");
-  const heads = [["Дата"], ["Герой"], ["Итог"], ["KDA", "r"], ["Время", "r hide-s"], ["Крипы / дены", "r"],
-    ["GPM", "r hide-s"], ["Рейтинг"], ["Флаги"], ["Действие", "match-action"]];
+  const heads = [["Дата"], ["Герой"], ["Итог"], ["KDA", "r"], ...(full ? [["Время", "r hide-s"], ["Крипы / дены", "r"],
+    ["GPM", "r hide-s"], ["Рейтинг"], ["Флаги"]] : []), ["Действие", "match-action"]];
   tb.append(add(h("thead"), add(h("tr"), ...heads.map(([t, c]) => h("th", c, t)))));
   const b = h("tbody");
   list.forEach((m) => {
@@ -499,16 +554,19 @@ function viewMatches(q) {
     const review = link(href, "Разбор", "match-review-link");
     review.setAttribute("aria-label", ["Разбор матча", heroName(m.hero),
       Number.isFinite(m.t) ? dt(m.t, true) : null, outcomeText(m.win)].filter(Boolean).join(", "));
-    add(tr, add(h("td"), link(href, dt(m.t)), h("div", "muted replay-label", replayLabel(m))), add(h("td"), heroCell(m.hero)),
+    add(tr, add(h("td"), link(href, dt(m.t)), full ? h("div", "muted replay-label", replayLabel(m)) : null),
+      add(h("td"), heroCell(m.hero)),
       h("td", m.win == null ? "muted" : m.win ? "win" : "loss", outcomeText(m.win)),
-      h("td", "r", [m.k, m.d, m.a].map((n) => fmt(n)).join("/")), h("td", "r hide-s", dur(m.dur)),
-      h("td", "r", [m.lh, m.dn].map((n) => fmt(n)).join(" / ")), h("td", "r hide-s", m.gpm),
-      add(h("td"), m.ranked ? h("span", "badge rk", "рейтинг") : h("span", "muted", "—")),
-      add(h("td"), flagCount(m)), add(h("td", "match-action"), review));
+      h("td", "r", [m.k, m.d, m.a].map((n) => fmt(n)).join("/")),
+      ...(full ? [h("td", "r hide-s", dur(m.dur)),
+        h("td", "r", [m.lh, m.dn].map((n) => fmt(n)).join(" / ")), h("td", "r hide-s", m.gpm),
+        add(h("td"), m.ranked ? h("span", "badge rk", "рейтинг") : h("span", "muted", "—")),
+        add(h("td"), flagCount(m))] : []), add(h("td", "match-action"), review));
     b.append(tr);
   });
   tb.append(b);
   root.append(add(h("div", "tbl-wrap tall"), tb));
+  if (!full) root.append(detailInvite("Длительность, крипы, GPM, рейтинг и отметки разбора по каждому матчу."));
   return root;
 }
 
@@ -537,7 +595,7 @@ function aiArm(key, arm) {
   return box;
 }
 /* ---------- Разбор своим ключом ---------- */
-const LKEY = { key: "dt_ai_key", prov: "dt_ai_prov", res: "dt_ai_local:" };
+const LKEY = { key: "dt_ai_key", prov: "dt_ai_prov", res: "dt_ai_local:", detail: "dt_detail" };
 let aiKey = "";
 const PROV = {
   gemini: { name: "Google Gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
@@ -785,26 +843,31 @@ function nextMatchGoal(m, concerns) {
     if (id === "R-DEATHS" && Number.isFinite(m.d) && m.d > 0) {
       const personal = S.p.heroes?.[m.hero]?.goals?.find((g) => g.key === "d")?.target;
       const target = Number.isInteger(personal) && personal >= 0 && personal < m.d ? personal : m.d - 1;
-      return `Перед входом в драку проверь, какие станы враг уже потратил. Закончи следующую игру с числом смертей не больше ${target}.`;
+      return { now: m.d, target, text: "Перед входом в драку проверь, какие станы враг уже потратил. "
+        + `Закончи следующую игру с числом смертей не больше ${target}.` };
     }
     const minute = FARM_CHECKPOINT.exec(id)?.[1];
     if (minute && Number.isFinite(ev?.pro_p50)) {
-      return `Добей хотя бы ${Math.ceil(ev.pro_p50)} крипов к ${minute}-й минуте.`;
+      const target = Math.ceil(ev.pro_p50);
+      return { now: m.lh5?.[minute / 5 - 1], target, text: `Добей хотя бы ${target} крипов к ${minute}-й минуте.` };
     }
     if ((id === "R-CORE" || id === "R-BOOTS") && ev?.item && Number.isFinite(ev.pro_median)) {
-      return `Попробуй собрать ${itemName(ev.item)} не позднее ${fmt(ev.pro_median)} мин.`;
+      return { now: m.buys?.[ev.item], target: ev.pro_median,
+        text: `Попробуй собрать ${itemName(ev.item)} не позднее ${fmt(ev.pro_median)} мин.` };
     }
     if (id === "R-GPM" && Number.isFinite(ev?.baseline)) {
-      return `В следующей игре на этом герое попробуй вернуться к своей норме — ${Math.ceil(ev.baseline)} GPM.`;
+      const target = Math.ceil(ev.baseline);
+      return { now: m.gpm, target, text: `В следующей игре на этом герое попробуй вернуться к своей норме — ${target} GPM.` };
     }
   }
   if (Number.isFinite(m.d)) {
-    return `После следующей игры на этом герое сравни число смертей с этой игрой (${fmt(m.d)}).`;
+    return { text: `После следующей игры на этом герое сравни число смертей с этой игрой (${fmt(m.d)}).` };
   }
-  return "Отметь в следующей игре число добитых крипов к 10-й минуте.";
+  return { text: "Отметь в следующей игре число добитых крипов к 10-й минуте." };
 }
 
-function matchReview(section, m) {
+// Разбор по правилам: цель на следующую игру и до трёх наблюдений; только по данным, которые у матча есть.
+function reviewOf(m) {
   const farm = m.parsed === true && (m.lh5 || []).some(Number.isFinite);
   const purchases = m.parsed === true && Object.values(m.buys || {}).some(Number.isFinite);
   const flags = (m.flags || []).filter(({ id, text, sev, ev }) => {
@@ -827,10 +890,26 @@ function matchReview(section, m) {
     observed.push(`Золото в минуту — ${fmt(m.gpm)} GPM.`);
   }
   if (Number.isFinite(m.lh)) observed.push(`Добито крипов за матч — ${fmt(m.lh)}.`);
-  section.append(add(h("div", "match-next-goal"), h("h3", null, "Цель на следующую игру"),
-    h("p", null, nextMatchGoal(m, concerns))));
+  return { farm, purchases, observed: observed.slice(0, 3), goal: nextMatchGoal(m, concerns) };
+}
+
+// Знак продукта: одна цель, число «сейчас → цель» и полоска, насколько до неё близко.
+function goalCard(goal, nowLabel) {
+  const box = add(h("div", "match-next-goal"), h("h3", null, "Цель на следующую игру"), h("p", "goal-say", goal.text));
+  if (Number.isFinite(goal.now) && Number.isFinite(goal.target) && goal.now !== goal.target) {
+    box.append(add(h("div", "goal-pair num"),
+      add(h("span"), h("b", null, fmt(goal.now)), h("small", null, nowLabel)), h("span", "goal-arrow", "→"),
+      add(h("span", "goal-target"), h("b", null, fmt(goal.target)), h("small", null, "цель"))),
+    track(goal.now, goal.target, "goal-bar"));
+  }
+  return box;
+}
+
+function matchReview(section, m) {
+  const { farm, purchases, observed, goal } = reviewOf(m);
+  section.append(goalCard(goal, "в этой игре"));
   if (observed.length) {
-    section.append(add(h("ul", "review-observations"), ...observed.slice(0, 3).map((item) => h("li", null, item))));
+    section.append(add(h("ul", "review-observations"), ...observed.map((item) => h("li", null, item))));
     if (!farm || !purchases) {
       const missing = !farm && !purchases ? "Крипы по минутам и тайминги покупок пока недоступны."
         : farm ? "Тайминги покупок пока недоступны." : "Крипы по минутам пока недоступны.";
@@ -842,11 +921,24 @@ function matchReview(section, m) {
 function viewMatch(id) {
   const m = S.p.matches.find((x) => String(x.id) === id);
   if (!m) return add(h("div"), state("Матч не найден. Вернитесь к списку матчей."), add(h("p", "state"), link("#/matches", "К списку матчей")));
-  const root = h("div");
+  const root = h("div", "match-page"), full = detailed();
   const hd = h("section", "panel mhead");
-  add(hd, heroCell(m.hero), h("span", "res " + (m.win == null ? "muted" : m.win ? "win" : "loss"), outcomeText(m.win)),
-    h("span", "muted num", dt(m.t, true)), m.ranked ? h("span", "badge rk", "рейтинг") : h("span", "badge", "обычная"),
-    h("span", "muted replay-label", replayLabel(m)));
+  add(hd, img("heroes", m.hero, "himg lg"),
+    add(h("div", "mhead-main"), h("h1", null, heroName(m.hero)),
+      add(h("p", "mhead-meta"), h("span", "res " + (m.win == null ? "muted" : m.win ? "win" : "loss"), outcomeText(m.win)),
+        h("span", "muted num", dt(m.t, true)), m.ranked ? h("span", "badge rk", "рейтинг") : h("span", "badge", "обычная"),
+        full ? h("span", "muted replay-label", replayLabel(m)) : null)));
+  const sec = (t) => { const s = h("section", "panel"); s.style.marginTop = "16px"; s.append(h("h2", null, t)); root.append(s); return s; };
+  if (!full) {
+    const line = [[m.k, m.d, m.a].some(Number.isFinite) ? [m.k, m.d, m.a].map((n) => fmt(n)).join(" / ") : null,
+      m.dur == null ? null : dur(m.dur), Number.isFinite(m.gpm) ? fmt(m.gpm) + " GPM" : null].filter(Boolean);
+    if (line.length) hd.lastChild.append(h("p", "muted num mhead-line", line.join(" · ")));
+    root.append(hd);
+    matchReview(sec("Разбор матча"), m);
+    root.append(detailInvite("Все числа, график крипов, покупки, предметы врагов и разбор ИИ."),
+      add(h("div", "links"), link("#/matches", "К списку матчей")));
+    return root;
+  }
   const f = h("div", "facts");
   add(f, fact([m.k, m.d, m.a].map((n) => fmt(n)).join("/"), "убийства / смерти / помощь"), fact(dur(m.dur), "длительность"),
     fact([m.lh, m.dn].map((n) => fmt(n)).join(" / "), "крипы / дены"), fact([m.gpm, m.xpm].map((n) => fmt(n)).join(" / "), "GPM / XPM"),
@@ -855,7 +947,6 @@ function viewMatch(id) {
     m.ec && m.nw ? fact(`${kfmt(m.nw)} / ${kfmt(m.ec.nw)}`, `нетворс: ты / ${heroName(m.ec.hero)}`) : null);
   hd.append(f);
   root.append(hd);
-  const sec = (t) => { const s = h("section", "panel"); s.style.marginTop = "16px"; s.append(h("h2", null, t)); root.append(s); return s; };
   matchReview(sec("Разбор матча"), m);
   if (m.lite) {
     root.append(add(h("section", "panel"), h("p", "muted", "Для этого матча сохранены только базовые данные.")));
@@ -1384,11 +1475,17 @@ function setNav(route) {
     });
     nav.append(select);
   }
-  [["home", "#/", "Обзор"], ["hero", first ? "#/hero/" + first : "#/hero", "Герои"], ["matches", "#/matches", "Матчи"], ["draft", "#/draft", "Драфт"], ["ab", "#/ab", "A/B"]].forEach(([k, href, t]) => {
+  const full = detailed();
+  [["home", "#/", "Обзор"], ["hero", first ? "#/hero/" + first : "#/hero", "Герои"], ["matches", "#/matches", "Матчи"],
+    ["draft", "#/draft", "Драфт"], full || route === "ab" ? ["ab", "#/ab", "A/B"] : null].filter(Boolean).forEach(([k, href, t]) => {
     const a = link(href, t);
     if (k === route || (k === "matches" && route === "match")) a.setAttribute("aria-current", "page");
     nav.append(a);
   });
+  const toggle = detailButton("Подробно", "detail-toggle");
+  toggle.title = full ? "Сейчас показано всё. Нажмите, чтобы оставить только итог и цель."
+    : "Сейчас только итог и цель. Нажмите, чтобы показать числа, графики и разбор ИИ.";
+  nav.append(toggle);
   const acct = document.getElementById("acct");
   acct.textContent = "";
   if (!S.server) return;
@@ -1397,7 +1494,7 @@ function setNav(route) {
   add(a, avatar(S.me.avatar, 24), h("span", null, S.me.name || "Кабинет"));
   acct.append(a);
 }
-function render(moveFocus = false) {
+function render(moveFocus = false, keepScroll = false) {
   const app = document.getElementById("app");
   const raw = location.hash.replace(/^#/, "") || "/";
   const [path, qs] = raw.split("?");
@@ -1422,7 +1519,7 @@ function render(moveFocus = false) {
   }
   app.textContent = "";
   app.append(view);
-  window.scrollTo(0, 0);
+  if (!keepScroll) window.scrollTo(0, 0);
   const name = S.p.profile?.name;
   document.title = "DotaImprove — " + (name ? name + " — " : "") + ({ hero: "герой", matches: "матчи", match: "матч",
     draft: "драфт", ab: "A/B", account: "кабинет" }[route] || "обзор");
@@ -1435,8 +1532,9 @@ function footer() {
   const f = document.getElementById("foot");
   f.textContent = "";
   const p = S.p;
-  add(f, h("p", null, "Обновлено " + dt(p.updated || S.idx.updated, true)),
-    h("p", null, "Источник: OpenDota" + (S.bench ? "; эталоны профи: " + S.bench.source : "")),
+  f.append(h("p", null, "Обновлено " + dt(p.updated || S.idx.updated, true)));
+  if (!detailed()) return;
+  add(f, h("p", null, "Источник: OpenDota" + (S.bench ? "; эталоны профи: " + S.bench.source : "")),
     h("p", null, "Версия правил: " + (p.rules_version || "—")));
   const toggle = h("button", "ghost", "Ключ для разбора");
   let form = null;

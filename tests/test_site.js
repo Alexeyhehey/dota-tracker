@@ -45,7 +45,7 @@ Element.log = [];
 
 // api: ответы сервера по ключу «МЕТОД /путь»: { status, json }; незаданные пути — 404, как на статическом сайте
 function setup(responses = [], api = {}) {
-  const stored = new Map();
+  const stored = new Map([["dt_detail", "1"]]);  // тесты по умолчанию смотрят подробный вид; простой — stored.delete
   Element.log.length = 0;
   const localStorage = {
     getItem: (k) => stored.get(k),
@@ -201,6 +201,52 @@ test("С16 — обзор показывает размер выборки MMR �
   assert.match(viewHome().textContent, /по 9 из последних 10 рейтинговых/);
   delete S.p.overview.mmr.lobby_n;
   assert.match(viewHome().textContent, /по рейтинговым матчам/);
+});
+
+test("Простой вид по умолчанию: итог и цель, без чисел, графиков и ИИ; «Подробно» возвращает всё", () => {
+  const t = setup();
+  t.stored.delete("dt_detail");
+  global.window = { scrollTo() {} };
+  try {
+    hero(t.S, [{ key: "lh10", label: "Крипы к 10-й", value: 46, target: 48, more: true, ok: false },
+      { key: "lh20", label: "Крипы к 20-й", value: 115, target: 128, more: true, ok: false },
+      { key: "d", label: "Смертей", value: 3, target: 4, ok: true }]);
+    Object.assign(t.S.p.matches[0], { k: 2, d: 9, a: 5, dur: 1800, gpm: 380, lh5: [10, 21],
+      flags: [{ id: "R-CS10", sev: "warn", text: "Крипы к 10-й — 21.", ev: { pro_p50: 50.2 } }] });
+    t.S.p.overview.mmr = { lobby_mmr: 3000, lobby_n: 9 };
+    const match = t.viewMatch("1");
+    assert.match(match.textContent, /Цель на следующую игру.*Добей хотя бы 51 крипов к 10-й минуте/);
+    assert.match(find(match, (n) => n.className === "goal-pair num").textContent, /21в этой игре→51цель/);
+    assert.match(match.textContent, /2 \/ 9 \/ 5 · 30:00 · 380 GPM/);
+    assert.doesNotMatch(match.textContent, /Флаги|Итоговые предметы|Дополнительный разбор|OpenDota/);
+    assert.ok(button(match, "Показать подробно"));
+    const home = t.viewHome();
+    assert.match(home.textContent, /Открыть разбор.*Добей хотя бы 51 крипов/);
+    assert.doesNotMatch(home.textContent, /Средний MMR лобби|Целей выполнено/);
+    const page = t.viewHero("67");
+    const rows = [...page.walk()].filter((n) => n.className?.startsWith("goal") && n.tag === "div" && /^goal( focus)?$/.test(n.className));
+    assert.deepEqual(rows.map((n) => n.className), ["goal focus", "goal", "goal"]);
+    assert.match(rows[0].textContent, /Крипы к 10-й4648в работе · осталось 2/);
+    assert.match(rows[1].textContent, /осталось 13/);
+    assert.match(rows[2].textContent, /выполнено/);
+    assert.doesNotMatch(page.textContent, /GPM|Предметы|Худшие враги|последние 5/);
+    const list = t.viewMatches(new URLSearchParams());
+    assert.deepEqual(find(list, (n) => n.tag === "thead").childNodes[0].childNodes.map((n) => n.textContent),
+      ["Дата", "Герой", "Итог", "KDA", "Действие"]);
+    t.location.hash = "#/matches";
+    t.render();
+    assert.doesNotMatch(t.byId.nav.textContent, /A\/B/);
+    const toggle = button(t.byId.nav, "Подробно");
+    assert.equal(toggle.attrs["aria-pressed"], "false");
+    toggle.events.click();
+    assert.equal(t.stored.get("dt_detail"), "1");
+    assert.match(t.byId.nav.textContent, /A\/B/);
+    assert.equal(button(t.byId.nav, "Подробно").attrs["aria-pressed"], "true");
+    assert.match(t.viewMatch("1").textContent, /Флаги.*Итоговые предметы.*разбор ИИ/);
+    button(t.byId.nav, "Подробно").events.click();
+    assert.equal(t.stored.get("dt_detail"), undefined);
+    assert.doesNotMatch(t.viewMatch("1").textContent, /Флаги/);
+  } finally { delete global.window; }
 });
 
 function hero(S, goals) {

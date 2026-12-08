@@ -23,8 +23,8 @@
 }
 .landing h1 {
   font-size: var(--landing-title-size);
-  font-weight: 700;
-  letter-spacing: -.035em;
+  font-weight: 600;
+  letter-spacing: .005em;
   line-height: 1.07;
   text-wrap: balance;
 }
