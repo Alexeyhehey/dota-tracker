@@ -687,6 +687,158 @@ class SelfUpdateTest(unittest.TestCase):
             self.assertFalse(overlay.code_compiles(d))
 
 
+class TopCellsTest(unittest.TestCase):
+    """Верхний ряд панели: два главных числа рядом."""
+
+    def frame(self, **parts):
+        return {**overlay.hidden_frame(), "visible": True, **parts}
+
+    def test_match_shows_creeps_against_pro_pace_and_win_chance(self):
+        f = self.frame(cs={"lh": 191, "pace": 184, "diff": 7, "color": overlay.GOOD, "gold": None},
+                       chance={"pct": 58, "basis": "счёт 26:24", "event": None, "fight": None})
+        creeps, chance = overlay.top_cells(f)
+        self.assertEqual((creeps["label"], creeps["value"], creeps["tail"], creeps["sub"], creeps["color"]),
+                         ("КРИПЫ / ПРОФИ", "191", " / 184", "запас 7", overlay.GOOD))
+        self.assertEqual((chance["label"], chance["value"], chance["sub"]), ("ШАНС ПОБЕДЫ", "58 %", "счёт 26:24"))
+        # имена живых текстов те же, что отдаёт live_texts: окно меняет их без перерисовки
+        self.assertLessEqual(set(creeps["live"].values()), set(overlay.live_texts(f)))
+
+    def test_creeps_without_pace_have_no_tail(self):
+        cells = overlay.top_cells(self.frame(cs={"lh": 12, "pace": None, "diff": None, "color": overlay.TEXT}))
+        self.assertEqual([(c["label"], c["value"], c.get("tail")) for c in cells], [("КРИПЫ", "12", None)])
+
+    def test_draft_shows_chance_and_enemy_count(self):
+        draft_part = {"known": True, "enemies": [{"name": "Sven", "icon": "heroes/sven"}] * 5}
+        cells = overlay.top_cells(self.frame(draft=draft_part, chance={"pct": 67, "basis": "по драфту 5×5", "fight": None}))
+        self.assertEqual([(c["label"], c["value"], c["sub"]) for c in cells],
+                         [("ШАНС ПОБЕДЫ", "67 %", "по драфту 5×5"), ("ВРАГИ", "5 из 5", "все на виду")])
+        # без шанса число врагов остаётся подписью над портретами, ячеек нет
+        self.assertEqual(overlay.top_cells(self.frame(draft=draft_part)), [])
+
+    def test_unknown_chance_is_a_dash(self):
+        cells = overlay.top_cells(self.frame(chance={"pct": None, "basis": "Ожидаем счёт обеих команд", "fight": None}))
+        self.assertEqual(cells[0]["value"], "—")
+
+
+class NoIcons:
+    """Набор иконок без файлов и сети: панель обязана читаться и без картинок."""
+    version = 0
+    pending = ()
+
+    def path(self, key):
+        return None
+
+
+class WindowDrawTest(unittest.TestCase):
+    """Настоящее окно Tk: всё нарисованное лежит внутри панели, живые тексты меняются без перерисовки."""
+
+    SCALES = (10, 12, 16)
+
+    def window(self, font):
+        try:
+            win = overlay.OverlayWindow(overlay.OverlayModel(config=CONFIG, bench=BENCH, const=CONST), x=0, y=0,
+                                        font_size=font, icons=NoIcons())
+        except Exception as exc:  # noqa: BLE001 — нет дисплея или Tk: проверять нечем
+            self.skipTest("нет Tk: %s" % exc)
+        self.addCleanup(win.root.destroy)
+        return win
+
+    def frames(self):
+        stage = {"n": 2, "of": 3, "span": "18–30 мин", "mode": "пассивно", "mode_color": overlay.GOOD,
+                 "goal": "Иллюзии Манты фармят линии, сам — безопасные леса; в драку после контроля врага",
+                 "items": [{"key": "manta", "name": "Manta Style", "icon": "items/manta", "done": True},
+                           {"key": "black_king_bar", "name": "Black King Bar", "icon": "items/black_king_bar",
+                            "done": False}],
+                 "next": {"key": "black_king_bar", "name": "Black King Bar", "icon": "items/black_king_bar",
+                          "status": "у про к 36:36", "color": overlay.TEXT}}
+        enemies = [{"name": n, "icon": "heroes/" + n.lower()} for n in ("Sven", "Lion", "Riki", "Axe", "Outworld Devourer")]
+        tips = ["Skadi (лечение) против Oracle и Outworld Devourer, потом Butterfly", "Фарм до Radiance",
+                "Haunt — когда враги прожали станы и ушли в драку без выкупа"]
+        base = {**overlay.hidden_frame(), "visible": True}
+        head = {"hero": "Spectre", "hero_icon": "heroes/spectre", "clock": "25:00"}
+        cs = {"lh": 191, "pace": 184, "diff": 7, "color": overlay.GOOD, "gold": {"farm": 219, "kill": 119}}
+        yield "матч", {**base, "header": head, "cs": cs, "stage": stage,
+                       "item": {"name": "Radiance", "icon": "items/radiance", "state": "late", "time": "6:48",
+                                "pro": "18:12", "color": overlay.WARN},
+                       "deaths": {"count": 5, "limit": 4, "color": overlay.BAD},
+                       "chance": {"pct": 58, "basis": "счёт 26:24", "event": ("драка 3:1", 8), "fight": None},
+                       "toast": "Нет выкупа: не хватает 42 золота"}
+        yield "матч без темпа", {**base, "header": head, "cs": {"lh": 3, "pace": None, "diff": None,
+                                                                 "color": overlay.TEXT, "gold": None},
+                                 "chance": {"pct": None, "basis": "Ожидаем счёт обеих команд", "fight": None},
+                                 "stage": dict(stage, goal=None, items=[], next=None)}
+        yield "выбор героев", {**base, "header": dict(head, clock="выбор героев"),
+                               "draft": {"known": True, "source": "экран", "status": "ВРАГИ 3/5", "enemies": enemies[:3],
+                                         "pick": "Бери Legion Commander или Juggernaut",
+                                         "threat": "Главная угроза — Outworld Devourer (у тебя 1 из 4)", "tips": tips}}
+        yield "стратегия", {**base, "header": dict(head, clock="стратегия"),
+                            "chance": {"pct": 67, "basis": "по драфту 5×5", "fight": None},
+                            "draft": {"known": True, "source": "экран", "status": "ВРАГИ 5/5", "enemies": enemies,
+                                      "pick": None, "threat": None, "tips": tips}}
+        yield "до горна", {**base, "header": dict(head, clock="до горна"),
+                           "note": {"kind": "goal", "label": "Цель на игру",
+                                    "text": "До 30‑й минуты держи ритм: после каждой волны сразу переходи к следующему лагерю."},
+                           "draft": {"known": False, "source": None, "status": overlay.NO_DRAFT_TEXT, "enemies": [],
+                                     "pick": None, "threat": None, "tips": []}}
+        yield "конец", {**base, "header": dict(head, clock="45:17"),
+                        "end": {"results": [{"minute": 10, "last_hits": 53, "target": 48, "color": overlay.GOOD},
+                                            {"minute": 20, "last_hits": 129, "target": 128, "color": overlay.GOOD},
+                                            {"minute": 30, "last_hits": None, "target": 240, "color": overlay.MUTED}]}}
+
+    def test_everything_stays_inside_the_panel(self):
+        for font in self.SCALES:
+            win = self.window(font)
+            for name, f in self.frames():
+                with self.subTest(font=font, frame=name):
+                    win.draw(f)
+                    c = win.canvas
+                    width, height = int(c.cget("width")), int(c.cget("height"))
+                    self.assertEqual(width, win.width)
+                    edge = round(8 * win.scale)
+                    for item in c.find_all():
+                        if "panel" in c.gettags(item):
+                            continue
+                        x0, y0, x1, y1 = c.bbox(item)
+                        what = c.type(item) + " " + (c.itemcget(item, "text") if c.type(item) == "text" else "")
+                        self.assertGreaterEqual(x0, edge, what)
+                        self.assertLessEqual(x1, width - edge, what)
+                        self.assertGreaterEqual(y0, edge, what)
+                        self.assertLessEqual(y1, height - edge, what)
+                    self.assertGreaterEqual(set(win._live), set(overlay.live_texts(f)), "живые тексты без объекта на холсте")
+
+    def test_texts_do_not_run_into_each_other(self):
+        """Тексты одной панели не накладываются: перенос длинной строки сдвигает всё, что ниже."""
+        for font in self.SCALES:
+            win = self.window(font)
+            for name, f in self.frames():
+                with self.subTest(font=font, frame=name):
+                    win.draw(f)
+                    c = win.canvas
+                    boxes = [(c.bbox(i), c.itemcget(i, "text")) for i in c.find_all() if c.type(i) == "text"]
+                    for n, (a, ta) in enumerate(boxes):
+                        for b, tb in boxes[n + 1:]:
+                            overlap = min(a[2], b[2]) - max(a[0], b[0]) > 3 and min(a[3], b[3]) - max(a[1], b[1]) > 2
+                            self.assertFalse(overlap, "«%s» и «%s»" % (ta, tb))
+
+    def test_live_numbers_change_without_redraw(self):
+        win = self.window(12)
+        first = dict(self.frames())["матч"]
+        win.update(first)
+        later = {**first, "header": dict(first["header"], clock="25:01"),
+                 "cs": dict(first["cs"], lh=1024, diff=-3, color=overlay.BAD),
+                 "stage": dict(first["stage"], next=dict(first["stage"]["next"], status="опоздал на 0:10",
+                                                         color=overlay.WARN))}
+        win.update(later)
+        self.assertEqual((win.stats["full"], win.stats["patch"]), (1, 1))
+        c = win.canvas
+        self.assertEqual(c.itemcget(win._live["cs_now"], "text"), "1024")
+        self.assertEqual(c.itemcget(win._live["cs_sub"], "text"), "не хватает 3")
+        self.assertEqual(c.itemcget(win._live["cs_sub"], "fill"), overlay.COLORS[overlay.BAD])
+        # « / темп» переехал за число, а не наложился на него
+        self.assertGreaterEqual(c.bbox(win._live["cs_pace"])[0], c.bbox(win._live["cs_now"])[2] - 2)
+        self.assertEqual(c.itemcget(win._live["stage_next"], "text"), "опоздал на 0:10")
+
+
 class ColorHelpersTest(unittest.TestCase):
     def test_mix(self):
         self.assertEqual(overlay.mix("#000000", "#ffffff", 0.5), "#808080")

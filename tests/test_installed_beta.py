@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -25,25 +26,56 @@ class InstalledUpdateTest(unittest.TestCase):
         self.state = launcher.load_state(self.root)
         self.client.check_updates = lambda: None
 
+    def panel(self, **attrs):
+        """Окно без Tk: логика настроек и такта работает на простых полях."""
+        form = {key: self.client.settings[key] for key in ("capture", "winprob", "font", "alpha")}
+        return SimpleNamespace(client=self.client, form=form, notes={}, **attrs)
+
     def test_overlay_settings_are_saved_together_and_capture_is_opt_in(self):
         self.assertFalse(self.client.settings["capture"])
-        panel = SimpleNamespace(client=self.client, capture=Mock(), winprob=Mock(), font=Mock(),
-                                opacity=Mock(), overlay_label=Mock())
-        panel.capture.get.return_value = True
-        panel.winprob.get.return_value = False
-        panel.font.get.return_value = "19"
-        panel.opacity.get.return_value = "75,5"
-        installed.Panel.save_overlay(panel)
+        panel = self.panel()
+        panel.form.update(capture=True, winprob=False, font=19, alpha=0.755)
+        self.assertTrue(installed.Panel.save_overlay(panel))
         new_client = installed.Installed(self.root)
         self.assertEqual(new_client.settings, {**self.client.settings, "capture": True, "winprob": False,
                                               "font": 19, "alpha": 0.755, "gsi_port": 3011})
-        panel.capture.get.return_value = False
-        panel.font.get.return_value = "5"
-        installed.Panel.save_overlay(panel)
+        # недопустимое значение не пишется и не остаётся в форме
+        panel.form.update(capture=False, font=5)
+        self.assertFalse(installed.Panel.save_overlay(panel))
         self.assertTrue(installed.Installed(self.root).settings["capture"])
-        panel.font.get.return_value = "19"
-        installed.Panel.save_overlay(panel)
+        self.assertEqual((panel.form["font"], panel.form["capture"]), (19, True))
+        self.assertIn("от 8 до 40", panel.notes["overlay"])
+        panel.form.update(capture=False)
+        self.assertTrue(installed.Panel.save_overlay(panel))
         self.assertFalse(installed.Installed(self.root).settings["capture"])
+        self.assertIsNone(panel.notes["overlay"])
+
+    def test_steppers_stay_inside_the_allowed_range(self):
+        self.assertEqual([installed.stepped("font", 8, -1), installed.stepped("font", 13, 1),
+                          installed.stepped("font", 40, 1)], [8, 14, 40])
+        self.assertEqual([installed.stepped("alpha", 0.87, 1), installed.stepped("alpha", 0.98, 1),
+                          installed.stepped("alpha", 0.2, -1), installed.stepped("alpha", 0.87, -1)],
+                         [0.92, 1.0, 0.2, 0.82])
+        for key in installed.STEPS:
+            value = self.client.settings[key]
+            for direction in (1, -1):
+                for _ in range(60):
+                    value = installed.stepped(key, value, direction)
+                    self.assertTrue(installed.settings.SPEC[key][1](value), (key, value))
+
+    def test_restart_for_new_settings_only_outside_a_match(self):
+        panel = self.panel(busy=False, idle=lambda: False, root=Mock())
+        installed.Panel.restart(panel)
+        self.assertEqual(self.client.exit_code, 0)
+        panel.root.destroy.assert_not_called()
+        panel.idle = lambda: True
+        self.client.checking = True  # обновление качается: не рвём загрузку
+        installed.Panel.restart(panel)
+        self.assertEqual(self.client.exit_code, 0)
+        self.client.checking = False
+        installed.Panel.restart(panel)
+        self.assertEqual(self.client.exit_code, launcher.RESTART)
+        panel.root.destroy.assert_called_once()
 
     def test_downloaded_version_waits_until_idle(self):
         self.client.pending = "0.1.1"
@@ -59,9 +91,10 @@ class InstalledUpdateTest(unittest.TestCase):
         self.now = installed.HEALTHY_AFTER
         panel = SimpleNamespace(client=self.client, poll=Mock(), close_requested=False,
                                 idle=lambda: True, busy=True, gsi_status=lambda: "Dota подключена",
-                                root=Mock(), check=Mock(), gsi_label=Mock(), tick=Mock())
+                                root=Mock(), refresh=Mock(), gsi_text=installed.WAITING, tick=Mock())
         installed.Panel.tick(panel)
-        panel.gsi_label.configure.assert_called_once_with(text="Dota подключена")
+        self.assertEqual(panel.gsi_text, "Dota подключена")
+        panel.refresh.assert_called_once_with()
         self.assertEqual(self.client.exit_code, 0)
         panel.root.destroy.assert_not_called()
         panel.busy = False
@@ -79,3 +112,180 @@ class InstalledUpdateTest(unittest.TestCase):
         self.assertEqual(state["current"], self.version)
         self.assertEqual(state["previous"], previous)
         self.assertIsNone(state["pending"])
+
+
+def view_state(**changed):
+    base = {"profile": None, "busy": False, "dota_ok": False, "gsi": installed.WAITING, "notes": {},
+            "form": {"capture": False, "winprob": True, "font": 13, "alpha": 0.87}, "restart": False, "idle": True,
+            "checking": False, "pending": None, "version": "1.2.3"}
+    return {**base, **changed}
+
+
+LINKED = {"account_id": "42", "name": "Игрок"}
+
+
+class PanelViewTest(unittest.TestCase):
+    """Что показывает окно клиента — без Tk."""
+
+    def buttons(self, view):
+        return {b["key"]: b for step in view["steps"] for b in step["buttons"]}
+
+    def test_first_run_points_at_steam_with_the_only_gold_button(self):
+        view = installed.panel_view(view_state())
+        self.assertEqual(view["summary"], "Осталось настроить: Steam, Dota 2")
+        self.assertFalse(view["ready"])
+        self.assertEqual([step["done"] for step in view["steps"]], [False, False, False])
+        self.assertEqual([key for key, b in self.buttons(view).items() if b["primary"]], ["link"])
+        self.assertEqual(view["version"], "Версия 1.2.3 · стабильный канал")
+
+    def test_after_steam_the_gold_button_moves_to_dota(self):
+        view = installed.panel_view(view_state(profile=LINKED))
+        self.assertEqual(view["steps"][0]["text"], "Привязан · Игрок")
+        self.assertEqual([key for key, b in self.buttons(view).items() if b["primary"]], ["setup"])
+        self.assertEqual(sorted(self.buttons(view)), ["dashboard", "setup", "unlink"])
+
+    def test_ready_state_has_no_gold_and_tells_to_enter_a_match(self):
+        view = installed.panel_view(view_state(profile=LINKED, dota_ok=True))
+        self.assertTrue(view["ready"])
+        self.assertEqual(view["summary"], "Всё готово. Зайди в матч — панель появится сама.")
+        self.assertEqual([b["primary"] for b in self.buttons(view).values()], [False, False, False])
+        self.assertEqual([step["done"] for step in view["steps"]], [True, True, False])
+
+    def test_live_connection_proves_dota_is_configured(self):
+        view = installed.panel_view(view_state(profile=LINKED, dota_ok=None, gsi="Dota подключена · в матче"))
+        self.assertEqual([step["done"] for step in view["steps"]], [True, True, True])
+        self.assertEqual(view["summary"], "Dota на связи — панель работает.")
+
+    def test_missing_dota_is_said_plainly(self):
+        view = installed.panel_view(view_state(dota_ok=None))
+        self.assertEqual(view["steps"][1]["text"], "Dota 2 не найдена в библиотеках Steam.")
+
+    def test_busy_account_disables_its_buttons_but_not_the_dashboard(self):
+        view = installed.panel_view(view_state(profile=LINKED, busy=True, notes={"steam": "Запрашиваем код…"}))
+        self.assertEqual({k: b["enabled"] for k, b in self.buttons(view).items()},
+                         {"dashboard": True, "unlink": False, "setup": True})
+        self.assertEqual(view["steps"][0]["text"], "Запрашиваем код…")
+
+    def test_changed_settings_offer_restart_only_when_idle(self):
+        view = installed.panel_view(view_state(restart=True))
+        self.assertEqual(view["overlay_note"], installed.RESTART_NOTE)
+        self.assertEqual((view["restart"]["text"], view["restart"]["enabled"]), ("Перезапустить", True))
+        in_match = installed.panel_view(view_state(restart=True, idle=False))
+        self.assertEqual((in_match["restart"]["text"], in_match["restart"]["enabled"]), ("После матча", False))
+        self.assertIsNone(installed.panel_view(view_state())["restart"])
+
+    def test_steppers_stop_at_the_limits_and_update_check_waits(self):
+        view = installed.panel_view(view_state(form={"capture": True, "winprob": False, "font": 40, "alpha": 0.2},
+                                               checking=True, notes={"update": "проверяем обновления…"}))
+        rows = {row["key"]: row for row in view["rows"]}
+        self.assertEqual((rows["capture"]["on"], rows["winprob"]["on"]), (True, False))
+        self.assertEqual((rows["font"]["value"], rows["font"]["up"], rows["font"]["down"]), ("40", False, True))
+        self.assertEqual((rows["alpha"]["value"], rows["alpha"]["up"], rows["alpha"]["down"]), ("20 %", True, False))
+        self.assertFalse(view["check"]["enabled"])
+        self.assertEqual(view["version"], "Версия 1.2.3 · проверяем обновления…")
+
+
+class DotaConfiguredTest(unittest.TestCase):
+    def test_only_our_file_with_this_port_and_token_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(installed.dota_configured(3011, "token", dirs=[]))
+            self.assertFalse(installed.dota_configured(3011, "token", dirs=[tmp]))
+            installed.gsi_setup.install([tmp], 3011, "token")
+            self.assertTrue(installed.dota_configured(3011, "token", dirs=[tmp]))
+            self.assertFalse(installed.dota_configured(3012, "token", dirs=[tmp]))
+            self.assertFalse(installed.dota_configured(3011, "other", dirs=[tmp]))
+
+
+class PanelWindowTest(unittest.TestCase):
+    """Настоящее окно Tk: всё внутри окна, нажатия попадают в свои действия, настройки пишутся сразу."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root_dir = Path(tmp.name)
+        (self.root_dir / "client.json").write_text(json.dumps({
+            "server": "https://example.com", "manifest": "https://example.com/manifest.json",
+            "release_keys": {"test": "01" * 32}}), encoding="utf-8")
+        self.client = installed.Installed(self.root_dir)
+        self.idle = True
+        try:
+            import tkinter as tk
+            self.tk_root = tk.Tk()
+        except Exception as exc:  # noqa: BLE001 — нет дисплея или Tk
+            self.skipTest("нет Tk: %s" % exc)
+        self.tk_root.withdraw()
+        self.addCleanup(self.destroy)
+        for target, name, value in ((installed, "dota_configured", lambda *a, **k: False),
+                                    (installed.Panel, "run_account", lambda panel, action: self.actions.append(action))):
+            patcher = unittest.mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.actions = []
+        self.panel = installed.Panel(self.tk_root, self.client, lambda: self.idle)
+        self.panel.notes = {}
+        self.panel.refresh()
+
+    def destroy(self):
+        try:
+            self.tk_root.destroy()
+        except Exception:  # noqa: BLE001 — окно уже закрыто перезапуском
+            pass
+
+    def press(self, action):
+        box = next(hit for hit in self.panel.hits if hit[4] == action)
+        self.panel.click((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+
+    def test_everything_is_inside_the_window_in_every_state(self):
+        states = [dict(profile=None, gsi_text=installed.WAITING, dota_ok=False),
+                  dict(profile=LINKED, gsi_text="Dota подключена · в матче", dota_ok=True),
+                  dict(profile={"account_id": "42", "name": "Очень Длинное Имя Игрока Из Steam 2026"}, dota_ok=None,
+                       gsi_text="Ожидаем первый сигнал. Dota передаёт данные при входе в матч.",
+                       notes={"steam": "Код ABCD-1234. Сверь его в браузере и подтверди привязку.",
+                              "dota": "Не удалось настроить связь. Файл уже есть и не наш; не перезаписываю",
+                              "update": "версия 9.9.9 готова, установится между матчами"})]
+        c = self.panel.canvas
+        for n, attrs in enumerate(states):
+            with self.subTest(state=n):
+                self.panel.notes = {}
+                for key, value in attrs.items():
+                    setattr(self.panel, key, value)
+                self.panel.form["font"] = 13 + n  # настройки изменены: появляется строка перезапуска
+                self.panel.refresh()
+                width, height = int(c.cget("width")), int(c.cget("height"))
+                texts = []
+                for item in c.find_all():
+                    x0, y0, x1, y1 = c.bbox(item)
+                    self.assertTrue(0 <= x0 and x1 <= width and 0 <= y0 and y1 <= height, c.type(item))
+                    if c.type(item) == "text":
+                        texts.append(((x0, y0, x1, y1), c.itemcget(item, "text")))
+                for i, (a, ta) in enumerate(texts):
+                    for b, tb in texts[i + 1:]:
+                        overlap = min(a[2], b[2]) - max(a[0], b[0]) > 2 and min(a[3], b[3]) - max(a[1], b[1]) > 2
+                        self.assertFalse(overlap, "«%s» и «%s»" % (ta, tb))
+                for x0, y0, x1, y1, action in self.panel.hits:
+                    self.assertEqual(self.panel.hit((x0 + x1) / 2, (y0 + y1) / 2), action)
+
+    def test_clicks_reach_actions_and_settings_are_saved_at_once(self):
+        self.press("link")
+        self.assertEqual(self.actions, ["profile", "link"])
+        self.press("toggle:capture")
+        self.press("font+")
+        self.press("alpha-")
+        saved = installed.Installed(self.root_dir).settings
+        self.assertEqual((saved["capture"], saved["font"], saved["alpha"]), (True, 14, 0.82))
+        self.assertEqual(self.panel.drawn["overlay_note"], installed.RESTART_NOTE)
+        self.press("toggle:capture")
+        self.press("font-")
+        self.press("alpha+")
+        self.assertIsNone(self.panel.drawn["restart"])  # вернули как было: перезапуск не нужен
+        self.assertEqual(self.panel.drawn["overlay_note"], "")
+
+    def test_restart_button_restarts_only_when_idle(self):
+        self.press("font+")
+        self.idle = False
+        self.panel.refresh()
+        self.assertNotIn("restart", [hit[4] for hit in self.panel.hits])
+        self.idle = True
+        self.panel.refresh()
+        self.press("restart")
+        self.assertEqual(self.client.exit_code, launcher.RESTART)

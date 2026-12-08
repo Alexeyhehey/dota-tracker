@@ -71,13 +71,14 @@ WATCHED_FILES = ("overlay.py", "coach.py", "rules.py", "draft.py", "draft_core.p
                  "overlay_trace.py")
 
 GOOD, BAD, WARN, TEXT, MUTED = "good", "bad", "warn", "text", "muted"
-COLORS = {GOOD: "#6fdc8c", BAD: "#ff6b6b", WARN: "#ffca5c", TEXT: "#eef1f5", MUTED: "#b4bcc8"}
+# Цвета ярче, чем на сайте: панель лежит поверх кадра игры. Золото (GOLD) — только цель и следующий предмет.
+COLORS = {GOOD: "#62d596", BAD: "#ff6b6b", WARN: "#ffa860", TEXT: "#eef1f5", MUTED: "#b4bcc8"}
 # палитра панели: тёмный фон под игру, золотой акцент как у Dota Plus
-BG, BORDER, HAIRLINE, TRACK = "#0f1318", "#2a323d", "#232a33", "#222a34"
-GOLD, DIM, KEY_COLOR = "#e0b75a", "#9aa5b3", "#010203"
+BG, BORDER, HAIRLINE, TRACK = "#0e1217", "#28303b", "#1f2630", "#181e26"
+GOLD, DIM, KEY_COLOR = "#e6b450", "#93a0b0", "#010203"
 PANEL_WIDTH = 320     # px при масштабе шрифта 12 (значение по умолчанию)
 HERO_RU = {67: "Spectre", 8: "Juggernaut", 104: "Legion Commander", 44: "Phantom Assassin"}
-ICON_H = {"header": 24, "item": 22, "enemy": 26}  # высота иконок в px при масштабе 12
+ICON_H = {"header": 24, "item": 24, "enemy": 30}  # высота иконок в px при масштабе 12
 HERO_KEY_RE = re.compile(r"[a-z][a-z0-9_]*")
 
 
@@ -836,7 +837,7 @@ def live_texts(f):
     elif cs:
         out["cs_now"] = (str(cs["lh"]), cs["color"])
         out["cs_pace"] = (" / %d" % cs["pace"], None)
-        out["cs_sub"] = ("есть / нужно · " + cs_words(cs["diff"]), cs["color"])
+        out["cs_sub"] = (cs_words(cs["diff"]), cs["color"])
     if f["item"]:
         out["item_status"] = (item_status(f["item"]), f["item"]["color"])
     if f["toast"]:
@@ -845,6 +846,28 @@ def live_texts(f):
     if sg and sg["next"]:
         out["stage_next"] = (sg["next"]["status"], sg["next"]["color"])
     return out
+
+
+def top_cells(f):
+    """Верхний ряд панели — два главных числа в одинаковых ячейках: крипы против темпа профи и шанс победы;
+    в драфте — шанс по драфту и число врагов. Ячейка: label, value, color, tail, sub, sub_color (цвета — имена из
+    COLORS) и live — имена текстов из live_texts, которые окно меняет через itemconfigure."""
+    cells = []
+    cs, ch, dr = f["cs"], f.get("chance"), f["draft"]
+    if cs and cs["pace"] is not None:
+        cells.append({"label": "КРИПЫ / ПРОФИ", "value": str(cs["lh"]), "color": cs["color"],
+                      "tail": " / %d" % cs["pace"], "sub": cs_words(cs["diff"]), "sub_color": cs["color"],
+                      "live": {"value": "cs_now", "tail": "cs_pace", "sub": "cs_sub"}})
+    elif cs:
+        cells.append({"label": "КРИПЫ", "value": str(cs["lh"]), "color": TEXT, "live": {"value": "cs_now"}})
+    if ch:
+        cells.append({"label": "ШАНС ПОБЕДЫ", "value": "—" if ch["pct"] is None else "%d %%" % ch["pct"],
+                      "color": chance_color(ch), "sub": chance_text(ch).split(" · ", 1)[1], "sub_color": MUTED})
+    if dr and dr["known"] and ch and not cs:
+        count = len(dr["enemies"])
+        cells.append({"label": "ВРАГИ", "value": "%d из 5" % count, "color": TEXT,
+                      "sub": "все на виду" if count == 5 else "ждём остальных", "sub_color": MUTED})
+    return cells
 
 
 def stage_layout(sg):
@@ -1122,7 +1145,7 @@ class OverlayWindow:
         self.tk, self.tkfont = tk, tkfont
         self.model = model
         self.icons = icons if icons is not None else IconStore()
-        self.photos = {}        # (ключ, высота) -> PhotoImage; ссылки держим, иначе Tk сотрёт картинку
+        self.photos = {}        # (ключ, высота, предел ширины) -> PhotoImage; ссылки держим, иначе Tk сотрёт картинку
         self.drawn_icons = -1   # версия набора иконок, с которой нарисован кадр
         self.alpha = max(0.3, min(1.0, float(alpha)))
         self.autoreload = autoreload
@@ -1198,27 +1221,35 @@ class OverlayWindow:
     def _text(self, x, y, text, font, fill, anchor="nw", width=None):
         return self.canvas.create_text(x, y, text=text, font=font, fill=fill, anchor=anchor, width=width or 0)
 
-    def _icon(self, key, size):
-        """PhotoImage иконки высотой около size px (целый subsample) или None: нет файла, нет сети, битый файл."""
+    def _icon(self, key, size, max_w=None):
+        """PhotoImage иконки высотой около size px (целый subsample), не шире max_w, или None: нет файла, нет сети,
+        битый файл."""
         target = max(8, round(size * self.scale))
-        if (key, target) in self.photos:
-            return self.photos[(key, target)]
+        if (key, target, max_w) in self.photos:
+            return self.photos[(key, target, max_w)]
         path = self.icons.path(key)
         if path is None:
             return None
         try:
             img = self.tk.PhotoImage(file=path)
             factor = max(1, round(img.height() / target))
+            while max_w and img.width() / factor > max_w:
+                factor += 1
             if factor > 1:
                 img = img.subsample(factor)
         except self.tk.TclError:
             self.icons.discard(key)
             return None
-        self.photos[(key, target)] = img
+        self.photos[(key, target, max_w)] = img
         return img
 
     def _hair(self, y, pad):
         self.canvas.create_line(pad, y, self.width - pad, y, fill=HAIRLINE)
+
+    def _card(self, box, fill, outline="", radius=8, tag="cell"):
+        """Скруглённая подложка под уже нарисованный текст; tag "cell" уходит под всё содержимое в конце draw."""
+        return self.canvas.create_polygon(rounded_points(*box, round(radius * self.scale)), smooth=True, fill=fill,
+                                          outline=outline, tags=tag)
 
     def draw(self, f):
         """Полная перерисовка панели по кадру; высота окна — по содержимому."""
@@ -1233,15 +1264,23 @@ class OverlayWindow:
         if f["end"]:
             y = self._draw_end(f["end"], y + gap, pad)
         else:
-            for part, draw in (("cs", self._draw_cs), ("item", self._draw_item), ("stage", self._draw_stage),
-                               ("deaths", self._draw_deaths), ("chance", self._draw_chance),
-                               ("toast", self._draw_toast), ("note", self._draw_note), ("draft", self._draw_draft)):
+            cells = top_cells(f)
+            if cells:
+                y = self._draw_cells(cells, y + gap, pad)
+                if f["cs"]:
+                    y = self._draw_gold(f["cs"], y, pad)
+            for part, draw in (("item", self._draw_item), ("stage", self._draw_stage), ("deaths", self._draw_deaths),
+                               ("toast", self._draw_toast), ("note", self._draw_note)):
                 if f[part]:
                     y = draw(f[part], y + gap, pad)
+            if f["draft"]:
+                y = self._draw_draft(f["draft"], y + gap, pad,
+                                     labelled=not any(cell["label"] == "ВРАГИ" for cell in cells))
         height = y + pad
         r = round(12 * s) if self.rounded else 0
         c.create_polygon(rounded_points(1, 1, W - 1, height - 1, r), smooth=bool(r), fill=BG, outline=BORDER,
                          tags="panel")
+        c.tag_lower("cell")
         c.tag_lower("panel")
         # размер и позицию окна трогаем, только если они изменились: каждый geometry() — SetWindowPos над игрой
         geom = (W, height, self.x, self.y)
@@ -1253,47 +1292,65 @@ class OverlayWindow:
 
     def _draw_header(self, h, y, pad):
         s, W = self.scale, self.width
-        name_font, clock_font = self.font(11, semi=True), self.font(11)
+        name_font, clock_font = self.font(12, semi=True), self.font(11)
         th = self.line_h(name_font)
         img = self._icon(h.get("hero_icon"), ICON_H["header"])
         rh = max(th, img.height()) if img else th
+        x = pad
         if img:
             self.canvas.create_image(pad, y + rh / 2, image=img, anchor="w")
             x = pad + img.width() + round(8 * s)
-        else:
-            bar = max(2, round(3 * s))
-            self.canvas.create_rectangle(pad, y + 2, pad + bar, y + th - 2, fill=GOLD, outline=GOLD)
-            x = pad + bar + round(8 * s)
-        self._text(x, y + rh / 2, h["hero"], name_font, GOLD, anchor="w")
-        self._live["clock"] = self._text(W - pad, y + rh / 2, h["clock"], clock_font, COLORS[TEXT], anchor="e")
-        y += rh + round(9 * s)
+        self._text(x, y + rh / 2, h["hero"], name_font, COLORS[TEXT], anchor="w")
+        self._live["clock"] = self._text(W - pad, y + rh / 2, h["clock"], clock_font, COLORS[MUTED], anchor="e")
+        y += rh + round(10 * s)
         self._hair(y, pad)
         return y
 
-    def _draw_cs(self, cs, y, pad):
-        """Одно главное число: крипы сейчас / сколько должно быть сейчас (темп профи), ниже — разница словами."""
-        s, W = self.scale, self.width
-        label_f, small_f, big_f = self.font(8, semi=True), self.font(10, semi=True), self.font(26, semi=True)
-        self._text(pad, y, "КРИПЫ", label_f, DIM)
-        # справа на той же строке: GPM от фарма и от убийств (слово Алекса 05.12) — меняется через itemconfigure
-        self._live["cs_gold"] = self._text(W - pad, y, gold_text(cs.get("gold")), label_f, DIM, anchor="ne")
-        y += self.line_h(label_f) + round(1 * s)
-        color = COLORS[cs["color"]]
-        if cs["pace"] is None:
-            self._live["cs_now"] = self._text(pad, y, str(cs["lh"]), big_f, COLORS[TEXT])
-            return y + self.line_h(big_f)
-        now_txt = str(cs["lh"])
-        self._live["cs_now"] = self._text(pad, y, now_txt, big_f, color)
-        x = pad + self.text_w(big_f, now_txt)
-        self._live["cs_pace"] = self._text(x, y, " / %d" % cs["pace"], big_f, DIM)
-        self._pace_at = (pad, y, big_f)
-        y += self.line_h(big_f)
-        self._live["cs_sub"] = self._text(pad, y, "есть / нужно · " + cs_words(cs["diff"]), small_f, color)
-        return y + self.line_h(small_f)
+    def _draw_cells(self, cells, y, pad):
+        c, s, W = self.canvas, self.scale, self.width
+        label_f, sub_f = self.font(8, semi=True), self.font(9)
+        gap, ipx, ipy = round(8 * s), round(10 * s), round(8 * s)
+        cw = (W - 2 * pad - gap * (len(cells) - 1)) / len(cells)
+        big_f = self.font(20 if len(cells) < 3 else 17, semi=True)
+        tail_f = self.font(11, semi=True)
+        self.line_h(big_f), self.line_h(tail_f)
+        drop = self._metrics[big_f].metrics("descent") - self._metrics[tail_f].metrics("descent")
+        base = y + ipy + self.line_h(label_f) + round(1 * s) + self.line_h(big_f)  # низ строки крупного числа
+        bottom = base
+        for i, cell in enumerate(cells):
+            x = pad + i * (cw + gap) + ipx
+            live = cell.get("live") or {}
+            self._text(x, y + ipy, cell["label"], label_f, DIM)
+            value = self._text(x, base, cell["value"], big_f, COLORS[cell["color"]], anchor="sw")
+            if cell.get("tail"):
+                tail = self._text(x + self.text_w(big_f, cell["value"]), base - drop, cell["tail"], tail_f, DIM, anchor="sw")
+                if "tail" in live:
+                    self._live[live["tail"]] = tail
+                    self._pace_at = (x, base - drop, big_f)
+            if "value" in live:
+                self._live[live["value"]] = value
+            if cell.get("sub") is not None:
+                sub = self._text(x, base, cell["sub"], sub_f, COLORS[cell["sub_color"]], width=cw - 2 * ipx)
+                if "sub" in live:
+                    self._live[live["sub"]] = sub
+                bottom = max(bottom, c.bbox(sub)[3] if cell["sub"] else base + self.line_h(sub_f))
+        bottom += ipy
+        for i in range(len(cells)):
+            x = pad + i * (cw + gap)
+            self._card((x, y, x + cw, bottom), TRACK)
+        return bottom
+
+    def _draw_gold(self, cs, y, pad):
+        """Откуда золото: GPM от фарма и от убийств (слово Алекса 05.12). Строка есть всегда — текст меняется
+        через itemconfigure, а до 2-й минуты она пустая."""
+        font = self.font(8)
+        y += round(6 * self.scale)
+        self._live["cs_gold"] = self._text(pad, y, gold_text(cs.get("gold")), font, DIM)
+        return y + self.line_h(font)
 
     def _draw_item(self, it, y, pad):
         s, W = self.scale, self.width
-        name_f = self.font(12, semi=True)
+        name_f = self.font(11, semi=True)
         self._hair(y - round(6 * s), pad)
         img = self._icon(it.get("icon"), ICON_H["item"])
         rh = max(self.line_h(name_f), img.height()) if img else self.line_h(name_f)
@@ -1308,19 +1365,21 @@ class OverlayWindow:
 
     def _draw_stage(self, sg, y, pad):
         """Этап: «ЭТАП 2/3 · 18–30 МИН» и как играть; цель; иконки предметов (есть — зелёная рамка, следующий —
-        золотая); строка «дальше … · срок»."""
+        золотая) и справа от них «дальше … · срок»."""
         c, s, W = self.canvas, self.scale, self.width
-        label_f, mode_f, goal_f, next_f = self.font(8, semi=True), self.font(9, semi=True), self.font(9), self.font(10)
+        label_f, goal_f, next_f, small_f = self.font(8, semi=True), self.font(9), self.font(10, semi=True), self.font(9)
         self._hair(y - round(6 * s), pad)
-        rh = self.line_h(mode_f)
+        rh = self.line_h(label_f)
         self._text(pad, y + rh / 2, ("ЭТАП %d/%d · %s" % (sg["n"], sg["of"], sg["span"])).upper(), label_f, DIM,
                    anchor="w")
-        self._text(W - pad, y + rh / 2, sg["mode"].upper(), mode_f, COLORS[sg["mode_color"]], anchor="e")
-        y += rh + round(4 * s)
+        self._text(W - pad, y + rh / 2, sg["mode"].upper(), label_f, COLORS[sg["mode_color"]], anchor="e")
+        y += rh
         if sg["goal"]:
-            tid = self._text(pad, y, sg["goal"], goal_f, COLORS[TEXT], width=W - 2 * pad)
-            y = c.bbox(tid)[3] + round(6 * s)
-        x, row_h = pad, 0
+            tid = self._text(pad, y + round(4 * s), sg["goal"], goal_f, COLORS[TEXT], width=W - 2 * pad)
+            y = c.bbox(tid)[3]
+        bottom = y
+        y += round(8 * s)
+        x, row_h, ring_w = pad + 1, 0, max(1, round(2 * s))
         nxt_key = sg["next"]["key"] if sg["next"] else None
         for chip in sg["items"]:
             img = self._icon(chip["icon"], ICON_H["item"])
@@ -1328,26 +1387,27 @@ class OverlayWindow:
                 continue
             w, h = img.width(), img.height()
             c.create_image(x, y, image=img, anchor="nw")
-            ring = COLORS[GOOD] if chip["done"] else GOLD if chip["key"] == nxt_key else None
-            if ring:
-                c.create_rectangle(x - 1, y - 1, x + w, y + h, outline=ring, width=max(1, round(2 * s)))
-            if chip["done"]:
-                self._text(x + w - round(2 * s), y + h - round(1 * s), "✓", self.font(9, semi=True), COLORS[GOOD],
-                           anchor="se")
-            x += w + round(8 * s)
+            ring = COLORS[GOOD] if chip["done"] else GOLD if chip["key"] == nxt_key else BORDER
+            c.create_rectangle(x - 1, y - 1, x + w, y + h, outline=ring, width=ring_w)
+            x += w + round(7 * s)
             row_h = max(row_h, h)
-        if row_h:
-            y += row_h + round(6 * s)
         if sg["next"]:
             nf = sg["next"]
+            if row_h and W - pad - x > round(110 * s):  # справа от иконок хватает места: две короткие строки
+                x += round(3 * s)
+                top = y + (row_h - self.line_h(next_f) - self.line_h(small_f)) / 2
+                self._text(x, top, nf["name"], next_f, COLORS[TEXT])
+                self._live["stage_next"] = self._text(x, top + self.line_h(next_f), nf["status"], small_f,
+                                                      COLORS[nf["color"]])
+                return y + row_h
+            if row_h:
+                y += row_h + round(6 * s)
             nh = self.line_h(next_f)
             self._text(pad, y + nh / 2, "Дальше " + nf["name"], next_f, COLORS[TEXT], anchor="w")
-            self._live["stage_next"] = self._text(W - pad, y + nh / 2, nf["status"], next_f, COLORS[nf["color"]],
+            self._live["stage_next"] = self._text(W - pad, y + nh / 2, nf["status"], small_f, COLORS[nf["color"]],
                                                   anchor="e")
-            y += nh
-        else:
-            y -= round(6 * s)
-        return y
+            return y + nh
+        return y + row_h if row_h else bottom
 
     def _draw_deaths(self, d, y, pad):
         c, s, W = self.canvas, self.scale, self.width
@@ -1368,48 +1428,44 @@ class OverlayWindow:
         self._text(W - pad, cy, "%d / %d" % (d["count"], d["limit"]), num_f, color, anchor="e")
         return y + rh
 
-    def _draw_chance(self, ch, y, pad):
-        """Шанс победы: число справа, слева — на чём оно основано (драфт, счёт, последняя драка)."""
-        s, W = self.scale, self.width
-        label_f, num_f = self.font(8, semi=True), self.font(10, semi=True)
-        rh = self.line_h(num_f)
-        cy = y + rh / 2
-        self._hair(y - round(6 * s), pad)
-        self._text(pad, cy, "ШАНС ПОБЕДЫ", label_f, DIM, anchor="w")
-        text = chance_text(ch)
-        pct, rest = text.split(" · ", 1)
-        self._text(W - pad, cy, pct, num_f, COLORS[chance_color(ch)], anchor="e")
-        top = y + rh + round(2 * s)
-        detail = self._text(pad, top, rest, self.font(9), COLORS[MUTED], width=W - 2 * pad)
-        return max(top + self.line_h(self.font(9)), self.canvas.bbox(detail)[3])
-
     def _draw_toast(self, text, y, pad):
+        """Короткая плашка по делу: нет выкупа — красная, напоминание о стаке — оранжевая."""
         c, s, W = self.canvas, self.scale, self.width
-        font = self.font(10)
+        font = self.font(10, semi=True)
+        color = COLORS[BAD if text.startswith("Нет выкупа") else WARN]
         px, py, bar = round(12 * s), round(8 * s), max(3, round(4 * s))
-        tid = self._text(pad + bar + px, y + py, text, font, "#ffe3a3", width=W - 2 * pad - bar - 2 * px)
-        x0, y0, x1, y1 = c.bbox(tid)
+        tid = self._text(pad + bar + px, y + py, text, font, COLORS[TEXT], width=W - 2 * pad - bar - 2 * px)
+        y1 = c.bbox(tid)[3]
         box = (pad, y, W - pad, y1 + py)
-        rect = c.create_polygon(rounded_points(*box, round(8 * s)), smooth=True, fill="#2a2210", outline="#5b4a1d")
-        edge = c.create_rectangle(pad + 1, y + round(6 * s), pad + 1 + bar, box[3] - round(6 * s), fill=GOLD,
-                                  outline=GOLD)
+        rect = self._card(box, mix(color, BG, 0.86), mix(color, BG, 0.6), tag="toast")
+        edge = c.create_rectangle(pad + 1, y + round(6 * s), pad + 1 + bar, box[3] - round(6 * s), fill=color,
+                                  outline=color)
         c.tag_lower(edge, tid)
         c.tag_lower(rect, edge)
         self._live["toast"], self._toast_bottom = tid, y1
         return box[3]
 
     def _draw_note(self, n, y, pad):
-        s, W = self.scale, self.width
-        self._hair(y - round(6 * s), pad)
-        label_f, text_f = self.font(8, semi=True), self.font(9)
-        self._text(pad, y, n["label"].upper(), label_f, GOLD if n["kind"] == "goal" else DIM)
-        y += self.line_h(label_f) + round(2 * s)
-        tid = self._text(pad, y, n["text"], text_f, COLORS[TEXT] if n["kind"] == "goal" else COLORS[MUTED],
-                         width=W - 2 * pad)
-        return self.canvas.bbox(tid)[3]
+        """Цель на игру — знак продукта: золотая полоса слева и подпись, как карточка цели на сайте."""
+        c, s, W = self.canvas, self.scale, self.width
+        label_f, text_f = self.font(8, semi=True), self.font(10)
+        if n["kind"] != "goal":
+            self._hair(y - round(6 * s), pad)
+            self._text(pad, y, n["label"].upper(), label_f, DIM)
+            y += self.line_h(label_f) + round(2 * s)
+            return c.bbox(self._text(pad, y, n["text"], self.font(9), COLORS[MUTED], width=W - 2 * pad))[3]
+        px, py, bar = round(12 * s), round(9 * s), max(3, round(4 * s))
+        x = pad + bar + px
+        self._text(x, y + py, n["label"].upper(), label_f, GOLD)
+        top = y + py + self.line_h(label_f) + round(3 * s)
+        bottom = c.bbox(self._text(x, top, n["text"], text_f, COLORS[TEXT], width=W - pad - px - x))[3] + py
+        self._card((pad, y, W - pad, bottom), mix(GOLD, BG, 0.9), mix(GOLD, BG, 0.62))
+        c.create_rectangle(pad + 1, y + round(6 * s), pad + 1 + bar, bottom - round(6 * s), fill=GOLD, outline=GOLD)
+        return bottom
 
-    def _draw_draft(self, d, y, pad):
-        """Пик врагов (ряд иконок) и три совета; без данных — одна приглушённая строка под целью на игру."""
+    def _draw_draft(self, d, y, pad, labelled=True):
+        """Пик врагов (пять мест, занятые — портретами) и три совета; без данных — одна приглушённая строка.
+        labelled=False — число врагов уже стоит в ячейке верхнего ряда, подпись над портретами не нужна."""
         c, s, W = self.canvas, self.scale, self.width
         if not d["known"]:
             muted_f = self.font(8)
@@ -1417,71 +1473,67 @@ class OverlayWindow:
             self._text(pad, y, d["status"], muted_f, DIM)
             return y + self.line_h(muted_f)
         label_f, chip_f = self.font(8, semi=True), self.font(8, semi=True)
-        self._text(pad, y, d["status"], label_f, DIM)
-        y += self.line_h(label_f) + round(5 * s)
-        x, gap, row_h = pad, round(6 * s), 0
-        for e in d["enemies"]:
-            img = self._icon(e["icon"], ICON_H["enemy"])
+        if labelled:
+            self._text(pad, y, d["status"], label_f, DIM)
+            y += self.line_h(label_f) + round(6 * s)
+        gap = round(6 * s)
+        slot_w = (W - 2 * pad - 4 * gap) // 5
+        slot_h = round(ICON_H["enemy"] * s)
+        slots = []
+        for e in (d["enemies"] + [None] * 5)[:5]:
+            icon = e and e["icon"]
+            # портрет героя; пока он не скачан — значок с миникарты, без картинок — подпись
+            img = icon and (self._icon(icon.replace("heroes/", "portraits/", 1), ICON_H["enemy"], slot_w)
+                            or self._icon(icon, ICON_H["enemy"], slot_w))
+            slots.append((e, img or None))
             if img:
-                w, h = img.width(), img.height()
-            else:  # иконки нет (нет сети): подпись-плашка вместо картинки
-                h = self.line_h(chip_f) + round(8 * s)
-                w = self.text_w(chip_f, e["name"]) + round(14 * s)
-            if x + w > W - pad and x > pad:
-                x, y = pad, y + row_h + gap
-                row_h = 0
+                slot_h = max(slot_h, img.height())
+        for i, (e, img) in enumerate(slots):
+            x = pad + i * (slot_w + gap)
+            self._card((x, y, x + slot_w, y + slot_h), TRACK, BORDER if e is None else "", radius=4, tag="slot")
             if img:
-                c.create_image(x, y, image=img, anchor="nw")
-            else:
-                c.create_polygon(rounded_points(x, y, x + w, y + h, round(6 * s)), smooth=True, fill=TRACK,
-                                 outline=BORDER)
-                self._text(x + w / 2, y + h / 2, e["name"], chip_f, COLORS[MUTED], anchor="center")
-            x += w + gap
-            row_h = max(row_h, h)
-        y += row_h + round(10 * s)
+                c.create_image(x + slot_w / 2, y + slot_h / 2, image=img, anchor="center")
+            elif e:
+                self._text(x + slot_w / 2, y + slot_h / 2, e["name"][:7], chip_f, COLORS[MUTED], anchor="center")
+        y += slot_h
+        line_f = self.font(9, semi=True)
         for k, color in (("pick", GOOD), ("threat", WARN)):
             if d.get(k):
-                line_f = self.font(9, semi=True)
-                tid = self._text(pad, y, d[k], line_f, COLORS[color], width=W - 2 * pad)
-                y = c.bbox(tid)[3] + round(6 * s) if tid else y + self.line_h(line_f) + round(6 * s)
+                y = c.bbox(self._text(pad, y + round(8 * s), d[k], line_f, COLORS[color], width=W - 2 * pad))[3]
         if not d["tips"]:
-            return y - round(10 * s)
-        self._hair(y - round(5 * s), pad)
-        y += round(3 * s)
-        self._text(pad, y, "3 СОВЕТА НА ИГРУ", label_f, GOLD)
-        y += self.line_h(label_f) + round(6 * s)
-        tip_f = self.font(9)
-        col = pad + round(50 * s)
+            return y
+        y += round(8 * s)
+        self._hair(y, pad)
+        tip_f, tag_f = self.font(9), self.font(7, semi=True)
+        col = pad + round(52 * s)
         for label, tip in zip(DRAFT_LABELS, d["tips"]):
-            tid = self._text(col, y, tip, tip_f, COLORS[TEXT], width=W - pad - col)
-            bottom = c.bbox(tid)[3]
-            self._text(pad, y + round(1 * s), label, self.font(7, semi=True), DIM)
-            y = bottom + round(6 * s)
-        return y - round(6 * s)
+            y += round(6 * s)
+            self._text(pad, y + round(2 * s), label, tag_f, DIM)
+            y = c.bbox(self._text(col, y, tip, tip_f, COLORS[TEXT], width=W - pad - col))[3]
+        return y
 
     def _draw_end(self, end, y, pad):
-        c, s, W = self.canvas, self.scale, self.width
-        title_f, chip_f = self.font(13, semi=True), self.font(9, semi=True)
+        """Итог: крипы на 10, 20 и 30-й минуте против темпа профи — три ячейки с разницей и самими числами."""
+        title_f = self.font(12, semi=True)
         self._text(pad, y, "Игра окончена", title_f, COLORS[TEXT])
-        y += self.line_h(title_f) + round(8 * s)
+        y += self.line_h(title_f) + round(8 * self.scale)
         results = [r for r in end["results"] if r["minute"] in (10, 20, 30)]
         if not results:
             self._text(pad, y, "Нет данных о контрольных точках", self.font(9), COLORS[MUTED])
             return y + self.line_h(self.font(9))
-        self._text(pad, y, "КРИПЫ ПРОТИВ НУЖНЫХ", self.font(8, semi=True), DIM)
-        y += self.line_h(self.font(8, semi=True)) + round(6 * s)
-        x, ch, gap = pad, self.line_h(chip_f) + round(8 * s), round(6 * s)
+        cells = []
         for r in results:
-            txt = "%d мин  %s" % (r["minute"], checkpoint_text(r))
-            cw = self.text_w(chip_f, txt) + round(16 * s)
-            if x + cw > W - pad:
-                x, y = pad, y + ch + gap
-            color = COLORS[r["color"]]
-            c.create_polygon(rounded_points(x, y, x + cw, y + ch, ch / 2), smooth=True, fill=mix(color, BG, 0.82),
-                             outline=mix(color, BG, 0.55))
-            self._text(x + cw / 2, y + ch / 2, txt, chip_f, color, anchor="center")
-            x += cw + gap
-        return y + ch
+            known = r["last_hits"] is not None
+            sub = "нет данных" if not known else ("%d / %d" % (r["last_hits"], r["target"]) if r["target"] is not None
+                                                  else "крипов")
+            value = "—" if not known else signed(r["last_hits"] - r["target"]) if r["target"] is not None \
+                else str(r["last_hits"])
+            cells.append({"label": "%d МИН" % r["minute"], "value": value, "color": r["color"], "sub": sub,
+                          "sub_color": MUTED})
+        y = self._draw_cells(cells, y, pad)
+        note_f = self.font(8)
+        self._text(pad, y + round(6 * self.scale), "крипы / темп профи", note_f, DIM)
+        return y + round(6 * self.scale) + self.line_h(note_f)
 
     # --- показ, обновление, цикл ---
     def _patch(self, f):

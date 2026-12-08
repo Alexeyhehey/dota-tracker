@@ -314,10 +314,6 @@ tr.click:hover td { background: var(--panel-2); }
   .bar > i { transition: width .4s ease-out; }
 }
 
-.draft-form { margin-top: 12px; }
-.draft-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 8px; }
-.draft-field { min-width: 0; }
-.draft-field label, .draft-choice-label { display: block; margin-bottom: 4px; color: var(--muted); font-size: 13px; }
 .player-picker {
   padding: 6px 8px;
   color: var(--input-text);
@@ -326,26 +322,68 @@ tr.click:hover td { background: var(--panel-2); }
   border-radius: 6px;
   font: inherit;
 }
+/* Драфт: пять мест врага портретами, ответ «кого брать» — карточкой цели. */
+.draft-lead { margin: 4px 0 0; }
+.draft-form { margin-top: 12px; }
+.draft-slots { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.draft-slot { position: relative; min-width: 0; text-align: center; }
+.draft-portrait {
+  display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 6px; object-fit: cover; background: var(--panel-2);
+}
+span.draft-portrait.noimg { display: grid; place-items: center; color: var(--muted); font-weight: 600; }
+.draft-slot.empty .draft-portrait { border: 1px dashed var(--line); background: none; }
+.draft-slot-name {
+  display: block; margin-top: 6px; overflow: hidden; font-size: 13px; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap;
+}
+.draft-slot.empty .draft-slot-name { color: var(--muted); }
+.draft-remove {
+  position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; padding: 0; border: 1px solid var(--line);
+  border-radius: 50%; background: color-mix(in srgb, var(--bg) 82%, transparent); color: var(--text);
+  font: inherit; line-height: 1; cursor: pointer;
+}
+.draft-remove:hover { border-color: var(--loss); color: var(--loss); }
+.draft-add { display: flex; align-items: end; gap: 10px; margin-top: 16px; }
+.draft-field { flex: 1 1 auto; min-width: 0; max-width: 360px; }
+.draft-field label { display: block; margin-bottom: 4px; color: var(--muted); font-size: 13px; }
 .draft-field input {
   width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r);
   background: var(--panel-2); color: var(--text); font: inherit;
 }
-.draft-actions { display: flex; justify-content: space-between; align-items: end; gap: 12px; margin-top: 12px; }
-.draft-choice { margin: 0; }
-.draft-choice button, .draft-clear {
-  padding: 5px 10px; border: 1px solid var(--line); border-radius: 14px;
+.draft-field input:disabled { opacity: .6; }
+.draft-clear {
+  padding: 8px 14px; border: 1px solid var(--line); border-radius: var(--r);
   background: var(--panel); color: var(--muted); font: inherit; cursor: pointer;
 }
-.draft-choice button[aria-pressed="true"] { color: var(--text); border-color: var(--accent); }
-.draft-choice button:hover, .draft-clear:hover { color: var(--text); background: var(--panel-2); }
+.draft-clear:hover:not(:disabled) { color: var(--text); background: var(--panel-2); }
+.draft-clear:disabled { opacity: .5; cursor: default; }
+.draft-hint { margin-bottom: 0; font-size: 13px; }
+.draft-hint:empty { display: none; }
+.draft-page .panel > .note:last-child { margin-bottom: 0; }
 .draft-results { display: grid; gap: var(--gap); min-width: 0; margin-top: var(--gap); }
-.draft-results > * { min-width: 0; }
-.draft-pick + .draft-pick { margin-top: 10px; }
-.draft-pick-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; margin-bottom: 4px; }
-.draft-best-label { color: var(--accent); border-color: var(--accent); }
-.draft-rating-bar { height: 10px; overflow: hidden; border-radius: 5px; background: var(--panel-2); }
-.draft-rating-bar > i { display: block; height: 100%; background: var(--pro); }
-.draft-pick.best .draft-rating-bar > i { background: var(--accent); }
+.draft-results > * { min-width: 0; margin: 0; }
+.draft-verdict-main { display: flex; align-items: center; gap: 18px; }
+.draft-verdict .goal-say { font-size: 26px; line-height: 1.2; }
+.draft-score { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin: 8px 0 0; }
+.draft-score b { font-size: 20px; }
+.draft-verdict .note { max-width: 78ch; margin-bottom: 0; font-size: 13px; }
+.draft-pick-list { display: grid; gap: 6px; }
+.draft-pick {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%;
+  padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r); background: none;
+  color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.draft-pick:hover { background: var(--panel-2); }
+.draft-pick[aria-pressed="true"] { border-color: var(--muted); background: var(--panel-2); }
+.draft-pick .cell { min-width: 0; }
+.draft-pick-score { font-weight: 600; }
+.draft-picks .draft-pick:has(.draft-rating-bar) { grid-template-columns: minmax(0, 1.2fr) auto minmax(60px, 1fr) auto; }
+.draft-rating-bar { display: block; height: 8px; overflow: hidden; border-radius: 4px; background: var(--line); }
+.draft-rating-bar > i { display: block; height: 100%; border-radius: 4px; background: var(--pro); }
+.draft-versus { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 12px; }
+.draft-versus-cell { min-width: 0; text-align: center; }
+.draft-versus-cell b { display: block; margin-top: 2px; font-size: 16px; }
+.draft-versus-cell.danger .draft-portrait { outline: 2px solid var(--loss); outline-offset: 1px; }
+.draft-versus-cell .badge { margin-top: 4px; }
 .draft-matchups { table-layout: fixed; }
 .draft-matchups th, .draft-matchups td { white-space: normal; }
 .draft-matchups td.r { white-space: nowrap; }
@@ -357,13 +395,17 @@ tr.click:hover td { background: var(--panel-2); }
 .draft-enemy .cell > span { overflow-wrap: anywhere; }
 .draft-matchups tr.draft-danger td { background: var(--panel-2); }
 .draft-danger-label { color: var(--loss); border-color: var(--loss); }
+.draft-item-group .note { margin: 6px 0 0; font-size: 13px; }
 .draft-item-group + .draft-item-group { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .draft-tips { margin: 0; padding-left: 20px; }
 .draft-tips li + li { margin-top: 8px; }
 @media (max-width: 600px) {
-  .draft-actions { align-items: flex-start; flex-direction: column; }
-  .draft-pick-head { grid-template-columns: minmax(0, 1fr) auto; }
-  .draft-best-label { grid-column: 1 / -1; justify-self: start; }
+  .draft-slots { gap: 6px; }
+  .draft-slot-name { font-size: 12px; }
+  .draft-verdict-main { align-items: flex-start; gap: 12px; }
+  .draft-verdict .goal-say { font-size: 22px; }
+  .draft-picks .draft-pick:has(.draft-rating-bar) { grid-template-columns: minmax(0, 1fr) auto; }
+  .draft-picks .draft-pick .draft-rating-bar { grid-column: 1 / -1; grid-row: 2; }
   .draft-matchups .himg { width: 32px; height: 18px; }
 }
 @media (prefers-reduced-motion: no-preference) {

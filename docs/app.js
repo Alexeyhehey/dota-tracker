@@ -1073,97 +1073,133 @@ function draftDelta(hid, eid) {
 function draftPct(value) {
   return (value >= 0 ? "+" : "") + fmt(value * 100, 1) + " %";
 }
+// Сколько своих игр стоит за оценкой героя против этих врагов: от этого зависит, насколько ей верить.
+function draftTrust(hid, enemies) {
+  const own = enemies.reduce((sum, eid) => sum + draftStats("me", hid, eid)[0], 0);
+  if (!own) return { own, text: "только профи", title: "Своих игр против этих героев нет: оценка только по играм профи." };
+  if (own < 5) return { own, text: "мало своих игр", title: "Своих игр против этих героев: " + own + ". Оценка в основном по играм профи." };
+  return { own, text: "своих игр: " + own, title: "Оценка по твоим играм и играм профи." };
+}
+const draftTone = (value) => (Math.abs(value) < 0.005 ? "" : value > 0 ? " win" : " loss");
 function viewDraft(q) {
-  const root = h("div");
+  const root = h("div", "draft-page");
   root.append(h("h1", null, "Драфт"));
   if (!S.draft || !S.draft.heroes) return add(root, state("Данных драфта пока нет: файл draft.json появится после ближайшего обновления."));
   const ids = draftPool();
   if (!ids.length) return add(root, state("Добавьте героев в пул, чтобы получить рекомендации."));
+  const full = detailed();
   const heroIds = Object.keys(S.draft.heroes || {});
-  const byName = new Map(heroIds.map((id) => [draftName(id).trim().toLocaleLowerCase("ru"), id]));
+  const names = heroIds.map((id) => [draftName(id).trim().toLocaleLowerCase("ru"), id])
+    .sort((x, y) => x[0].localeCompare(y[0], "ru"));
+  const byName = new Map(names);
   let enemies = [...new Set((q.get("e") || "").split(",").filter((id) => S.draft.heroes[id]))].slice(0, 5);
-  let heroChoice = ids.includes(q.get("h")) ? q.get("h") : "auto";
-  const inputs = [];
+  let heroChoice = ids.includes(q.get("h")) ? q.get("h") : null;  // null — смотрим лучшего
+
+  root.append(h("p", "muted draft-lead", "Отметь героев врага — скажу, кого из твоих брать и что собрать."));
   const form = h("section", "panel draft-form");
-  const fields = h("div", "draft-fields");
-  for (let i = 0; i < 5; i += 1) {
-    const input = h("input");
-    input.id = "draft-enemy-" + (i + 1);
-    input.type = "text";
-    input.setAttribute("list", "draft-heroes");
-    input.autocomplete = "off";
-    input.placeholder = "Имя героя";
-    input.value = enemies[i] ? draftName(enemies[i]) : "";
-    inputs.push(input);
-    const label = h("label", null, "Враг " + (i + 1));
-    label.htmlFor = input.id;
-    fields.append(add(h("div", "draft-field"), label, input));
-  }
+  const slots = h("div", "draft-slots");
+  slots.setAttribute("role", "list");
+  slots.setAttribute("aria-label", "Герои врага");
+  const input = h("input");
+  input.id = "draft-enemy";
+  input.type = "text";
+  input.setAttribute("list", "draft-heroes");
+  input.autocomplete = "off";
+  const label = h("label", null, "Добавить врага");
+  label.htmlFor = input.id;
   const datalist = h("datalist");
   datalist.id = "draft-heroes";
-  [...heroIds].sort((a, b) => draftName(a).localeCompare(draftName(b), "ru")).forEach((id) => {
+  names.forEach(([, id]) => {
     const option = h("option");
     option.value = draftName(id);
     datalist.append(option);
   });
-  const choiceLabel = h("div", "draft-choice-label", "Мой герой");
-  const choices = h("div", "filters draft-choice");
-  choices.setAttribute("role", "group");
-  choices.setAttribute("aria-label", "Мой герой");
-  const choiceButtons = [];
-  [["auto", "Авто"], ...ids.map((id) => [id, draftName(id)])].forEach(([id, label]) => {
-    const b = h("button", null, label);
-    b.type = "button";
-    b.addEventListener("click", () => {
-      heroChoice = id;
-      syncUrl();
-      refresh();
-    });
-    choiceButtons.push([id, b]);
-    choices.append(b);
-  });
   const clear = h("button", "draft-clear", "Очистить");
   clear.type = "button";
-  const actions = h("div", "draft-actions");
-  add(actions, add(h("div"), choiceLabel, choices), clear);
+  const hint = h("p", "note draft-hint");
+  hint.setAttribute("role", "status");
+  add(form, slots, add(h("div", "draft-add"), add(h("div", "draft-field"), label, input), clear), datalist, hint);
   const out = h("div", "draft-results");
-  add(form, fields, datalist, actions, h("p", "note", "Выберите имя из списка: частичный ввод не учитывается."));
   root.append(form, out);
 
   function syncUrl() {
     const parts = [];
     if (enemies.length) parts.push("e=" + enemies.join(","));
-    if (heroChoice !== "auto") parts.push("h=" + heroChoice);
+    if (heroChoice) parts.push("h=" + heroChoice);
     history.replaceState(null, "", "#/draft" + (parts.length ? "?" + parts.join("&") : ""));
   }
-  function readEnemies() {
-    enemies = [];
-    inputs.forEach((input) => {
-      const id = byName.get(input.value.trim().toLocaleLowerCase("ru"));
-      if (id && !enemies.includes(id)) enemies.push(id);
-    });
+  function update() {
     syncUrl();
+    drawSlots();
     refresh();
   }
-  inputs.forEach((input) => {
-    input.addEventListener("input", readEnemies);
-    input.addEventListener("change", readEnemies);
+  // Точное имя добавляется сразу (выбор из списка), по Enter — первое имя, которое начинается с набранного или содержит его.
+  function addEnemy(text, loose) {
+    const typed = text.trim().toLocaleLowerCase("ru");
+    if (!typed || enemies.length >= 5) return false;
+    let id = byName.get(typed);
+    if (!id && loose) {
+      const free = names.filter(([, hid]) => !enemies.includes(hid));
+      id = (free.find(([name]) => name.startsWith(typed)) || free.find(([name]) => name.includes(typed)) || [])[1];
+    }
+    if (!id) {
+      if (loose) hint.textContent = "Героя «" + text.trim() + "» не нашёл. Выбери имя из списка.";
+      return false;
+    }
+    if (enemies.includes(id)) {
+      hint.textContent = draftName(id) + " уже среди врагов.";
+      input.value = "";
+      return false;
+    }
+    enemies.push(id);
+    input.value = "";
+    update();
+    return true;
+  }
+  input.addEventListener("input", () => { addEnemy(input.value, false); });
+  input.addEventListener("change", () => { addEnemy(input.value, false); });
+  input.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    addEnemy(input.value, true);
   });
   clear.addEventListener("click", () => {
-    inputs.forEach((input) => { input.value = ""; });
+    input.value = "";
     enemies = [];
-    syncUrl();
-    refresh();
+    update();
   });
 
+  function drawSlots() {
+    slots.textContent = "";
+    for (let i = 0; i < 5; i += 1) {
+      const id = enemies[i];
+      const slot = h("div", "draft-slot" + (id ? "" : " empty"));
+      slot.setAttribute("role", "listitem");
+      if (id) {
+        const remove = h("button", "draft-remove", "×");
+        remove.type = "button";
+        remove.setAttribute("aria-label", "Убрать: " + draftName(id));
+        remove.title = "Убрать";
+        remove.addEventListener("click", () => {
+          enemies = enemies.filter((eid) => eid !== id);
+          update();
+        });
+        add(slot, S.c.heroes[id] ? img("heroes", id, "draft-portrait") : h("span", "draft-portrait noimg", draftName(id).slice(0, 2)),
+          h("span", "draft-slot-name", draftName(id)), remove);
+      } else add(slot, h("span", "draft-portrait"), h("span", "draft-slot-name", "Враг " + (i + 1)));
+      slots.append(slot);
+    }
+    const left = 5 - enemies.length;
+    input.disabled = !left;
+    input.placeholder = left ? "Имя героя" : "Все пять врагов указаны";
+    clear.disabled = !enemies.length;
+    hint.textContent = left ? "Начни печатать и выбери имя из списка. Enter берёт первое совпадение." : "";
+  }
+
   function refresh() {
-    choiceButtons.forEach(([id, b]) => {
-      b.setAttribute("aria-pressed", String(id === heroChoice));
-      b.disabled = enemies.includes(id);
-    });
     out.textContent = "";
     if (!enemies.length) {
-      out.append(state("Впишите героев противника"));
+      out.append(state("Добавь хотя бы одного героя врага."));
       return;
     }
     const free = ids.filter((id) => !enemies.includes(id));
@@ -1171,63 +1207,101 @@ function viewDraft(q) {
       out.append(state("Все герои из твоего пула уже заняты."));
       return;
     }
-    if (heroChoice !== "auto" && !free.includes(heroChoice)) {
-      out.append(state("Свой герой уже указан среди врагов. Выбери другого или включи «Авто»."));
-      return;
-    }
     const ranking = free.map((id, index) => ({
       id, index, score: enemies.reduce((sum, eid) => sum + draftDelta(id, eid), 0),
     })).sort((a, b) => b.score - a.score || a.index - b.index);
-    const selected = heroChoice === "auto" ? ranking[0].id : heroChoice;
-    const best = ranking[0].id;
-    const picks = h("section", "panel");
-    picks.append(h("h2", null, "Кого брать"));
+    const best = ranking[0];
+    const selected = free.includes(heroChoice) ? heroChoice : best.id;
+
+    // Ответ страницы: кого брать. Золото — как у цели на игру.
+    const verdict = h("section", "match-next-goal draft-verdict");
+    const trust = draftTrust(best.id, enemies);
+    const badge = h("span", "badge", trust.text);
+    badge.title = trust.title;
+    const say = add(h("div", "draft-verdict-text"), h("h3", null, "Кого брать"),
+      h("p", "goal-say", "Бери " + draftName(best.id)),
+      add(h("p", "draft-score"), h("b", "num" + draftTone(best.score), draftPct(best.score)),
+        h("span", "muted", "преимущество против этих врагов"), badge));
+    add(verdict, add(h("div", "draft-verdict-main"),
+      S.c.heroes[best.id] ? img("heroes", best.id, "himg lg") : null, say),
+    h("p", "note", "Число — на сколько чаще обычного герой побеждает каждого из этих врагов, в сумме. Считается по твоим играм и играм профи; это не шанс победы."));
+
+    const picks = h("section", "panel draft-picks");
+    picks.append(h("h2", null, "Твои герои против этого пика"));
     const lo = Math.min(...ranking.map((x) => x.score));
     const hi = Math.max(...ranking.map((x) => x.score));
+    const list = h("div", "draft-pick-list");
+    list.setAttribute("role", "group");
+    list.setAttribute("aria-label", "Герой для разбора");
     ranking.forEach((x) => {
-      const row = h("div", "draft-pick" + (x.id === best ? " best" : ""));
-      const head = h("div", "draft-pick-head");
-      add(head, draftHeroCell(x.id), h("span", "num", draftPct(x.score)),
-        x.id === best ? h("span", "badge draft-best-label", "лучший выбор") : null);
-      const bar = h("div", "draft-rating-bar");
-      bar.setAttribute("role", "img");
-      bar.setAttribute("aria-label", `${draftName(x.id)}: рейтинг ${draftPct(x.score)}`);
-      const fill = h("i");
-      fill.style.width = (hi === lo ? 100 : ((x.score - lo) / (hi - lo)) * 100) + "%";
-      bar.append(fill);
-      add(row, head, bar);
-      picks.append(row);
+      const row = h("button", "draft-pick" + (x.id === best.id ? " best" : ""));
+      row.type = "button";
+      row.setAttribute("aria-pressed", String(x.id === selected));
+      row.addEventListener("click", () => {
+        heroChoice = x.id === best.id ? null : x.id;
+        syncUrl();
+        refresh();
+      });
+      add(row, draftHeroCell(x.id));
+      if (full) {
+        const t = draftTrust(x.id, enemies);
+        const b = h("span", "badge", t.text);
+        b.title = t.title;
+        const bar = h("span", "draft-rating-bar");
+        const fill = h("i");
+        fill.style.width = (hi === lo ? 100 : ((x.score - lo) / (hi - lo)) * 100) + "%";
+        bar.append(fill);
+        add(row, b, bar);
+      }
+      row.append(h("span", "num draft-pick-score" + draftTone(x.score), draftPct(x.score)));
+      list.append(row);
     });
+    add(picks, list, ranking.length > 1 ? h("p", "note", "Нажми на героя — ниже будут его матчапы и сборка.") : null);
 
     const matchups = h("section", "panel");
-    matchups.append(h("h2", null, "Матчапы: " + draftName(selected)));
-    const table = h("table", "draft-matchups");
-    table.append(add(h("thead"), add(h("tr"), h("th", null, "Герой"), h("th", "r", "Личные матчи"),
-      h("th", "r", "Профи"), h("th", "r", "Итог"))));
-    const tbody = h("tbody");
-    [...enemies].sort((a, b) => draftDelta(selected, a) - draftDelta(selected, b)).forEach((eid) => {
-      const delta = draftDelta(selected, eid);
-      const me = draftStats("me", selected, eid), pro = draftStats("pro", selected, eid);
-      const dangerous = delta <= -0.04;
-      const enemy = h("div", "draft-enemy");
-      add(enemy, draftHeroCell(eid), dangerous ? h("span", "badge draft-danger-label", "опасен") : null);
-      tbody.append(add(h("tr", dangerous ? "draft-danger" : null), add(h("td"), enemy),
-        h("td", "r", `${me[1]} / ${me[0]}`), h("td", "r", `${pro[1]} / ${pro[0]}`),
-        h("td", "r " + (delta >= 0 ? "win" : "loss"), draftPct(delta))));
-    });
-    table.append(tbody);
-    matchups.append(add(h("div", "tbl-wrap"), table));
+    matchups.append(h("h2", null, draftName(selected) + " против каждого"));
+    const order = [...enemies].sort((a, b) => draftDelta(selected, a) - draftDelta(selected, b));
+    if (full) {
+      const table = h("table", "draft-matchups");
+      table.append(add(h("thead"), add(h("tr"), h("th", null, "Герой"), h("th", "r", "Личные матчи"),
+        h("th", "r", "Профи"), h("th", "r", "Итог"))));
+      const tbody = h("tbody");
+      order.forEach((eid) => {
+        const delta = draftDelta(selected, eid);
+        const me = draftStats("me", selected, eid), pro = draftStats("pro", selected, eid);
+        const dangerous = delta <= -0.04;
+        const enemy = h("div", "draft-enemy");
+        add(enemy, draftHeroCell(eid), dangerous ? h("span", "badge draft-danger-label", "опасен") : null);
+        tbody.append(add(h("tr", dangerous ? "draft-danger" : null), add(h("td"), enemy),
+          h("td", "r", `${me[1]} / ${me[0]}`), h("td", "r", `${pro[1]} / ${pro[0]}`),
+          h("td", "r num" + draftTone(delta), draftPct(delta))));
+      });
+      table.append(tbody);
+      add(matchups, add(h("div", "tbl-wrap"), table), h("p", "note", "Личные матчи и профи: побед / игр."));
+    } else {
+      const row = h("div", "draft-versus");
+      order.forEach((eid) => {
+        const delta = draftDelta(selected, eid);
+        const dangerous = delta <= -0.04;
+        add(row, add(h("div", "draft-versus-cell" + (dangerous ? " danger" : "")),
+          S.c.heroes[eid] ? img("heroes", eid, "draft-portrait") : h("span", "draft-portrait noimg", draftName(eid).slice(0, 2)),
+          h("span", "draft-slot-name", draftName(eid)),
+          h("b", "num" + draftTone(delta), draftPct(delta)),
+          dangerous ? h("span", "badge draft-danger-label", "опасен") : null));
+      });
+      matchups.append(row);
+    }
 
     const active = Object.entries(S.draft.counters || {}).map(([cat, cfg]) => ({
       cfg, enemies: enemies.filter((eid) => ((S.draft.cats || {})[cat] || []).map(String).includes(String(eid))),
     })).filter((x) => x.enemies.length >= x.cfg.min);
     const items = h("section", "panel");
-    items.append(h("h2", null, "Предметы"));
-    const core = S.draft.core[selected] || {};
+    items.append(h("h2", null, "Что собрать"));
+    const core = (S.draft.core || {})[selected] || {};
     const base = h("div", "draft-item-group");
     const baseIcons = h("div", "icons");
     [core.boots, core.core].filter(Boolean).forEach((key) => baseIcons.append(iconFig(key)));
-    add(base, h("h3", null, "Основа"), baseIcons);
+    add(base, baseIcons, h("p", "note words", "Основа"));
     items.append(base);
     active.forEach(({ cfg, enemies: matched }) => {
       const group = h("div", "draft-item-group");
@@ -1237,26 +1311,28 @@ function viewDraft(q) {
       items.append(group);
     });
     const tips = h("section", "panel");
-    tips.append(h("h2", null, "Советы"));
-    const advice = [], seen = new Set();
+    tips.append(h("h2", null, "Как играть"));
+    const advice = [], seen = new Set(), most = full ? 4 : 3;
     active.forEach(({ cfg }) => {
       const book = (S.draft.playbook || {})[cfg.rule] || {};
       [...(book["*"] || []), ...(book[selected] || [])].forEach((text) => {
-        if (!seen.has(text) && advice.length < 4) {
+        if (!seen.has(text) && advice.length < most) {
           seen.add(text);
           advice.push(text);
         }
       });
     });
     if (advice.length) {
-      const list = h("ul", "draft-tips");
-      advice.forEach((text) => list.append(h("li", "words", text)));
-      tips.append(list);
+      const ul = h("ul", "draft-tips");
+      advice.forEach((text) => ul.append(h("li", "words", text)));
+      tips.append(ul);
     } else tips.append(h("p", "muted", "Для этой комбинации советов нет."));
     const extras = h("div", "grid wide");
     add(extras, items, tips);
-    add(out, picks, matchups, extras);
+    add(out, verdict, picks, matchups, extras,
+      full ? null : detailInvite("победы и игры по каждому матчапу — твои и у профи, надёжность оценок"));
   }
+  drawSlots();
   refresh();
   return root;
 }
