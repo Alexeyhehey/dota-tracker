@@ -34,7 +34,7 @@ STATUS_PATH = re.compile(r"^/api/u/(\d{1,10})/status$")
 VOTE_VALUES = ("A", "B", "=")
 WHO = '<!--who-->'  # место строки «Вы вошли как …» в шапке
 PAGE = ('<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">%s<title>DotaImprove</title>'
-        '<link rel="stylesheet" href="/style.css?v=15"></head><body><header class="top"><a class="brand" href="/">DotaImprove</a>'
+        '<link rel="stylesheet" href="/style.css?v=16"></head><body><header class="top"><a class="brand" href="/">DotaImprove</a>'
         + WHO + '</header><main><h1>DotaImprove</h1>%s</main></body></html>')
 SETUP_URL = "https://github.com/Alexeyhehey/dota-tracker/releases/download/stable/DotaImprove-Setup.cmd"
 LANDING = f"""<!doctype html>
@@ -44,8 +44,8 @@ LANDING = f"""<!doctype html>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="История матчей и разбор игры в Dota 2 с рекомендациями для следующего матча.">
   <title>DotaImprove — разбор матчей Dota 2</title>
-  <link rel="stylesheet" href="/style.css?v=15">
-  <link rel="stylesheet" href="/landing.css?v=2">
+  <link rel="stylesheet" href="/style.css?v=16">
+  <link rel="stylesheet" href="/landing.css?v=3">
 </head>
 <body class="landing-page">
 <header class="top"><a class="brand" href="/">DotaImprove</a></header>
@@ -57,7 +57,7 @@ LANDING = f"""<!doctype html>
         и над чем поработать в следующей катке.</p>
       <div class="landing-actions">
         <a class="btn" href="/auth/steam">Войти через Steam</a>
-        <a href="{SETUP_URL}">Скачать установщик для Windows</a>
+        <a href="{SETUP_URL}">Скачать для Windows</a>
       </div>
     </div>
     <article class="landing-example" aria-labelledby="example-title">

@@ -1,16 +1,18 @@
 .landing-page {
-  --landing-width: 74rem;
+  --landing-width: 82rem;
   --landing-columns-gap: clamp(2rem, 6vw, 6rem);
   --landing-edge: clamp(1rem, 4vw, 3rem);
   --landing-section-gap: clamp(2rem, 5vw, 4rem);
-  --landing-card-pad: clamp(1rem, 3vw, 2rem);
-  --landing-title-size: clamp(2rem, 4vw, 3.5rem);
-  --landing-heading-size: 1.25rem;
-  --landing-lead-size: 1.125rem;
+  --landing-card-pad: clamp(1.25rem, 3vw, 2.5rem);
+  --landing-title-size: clamp(2.5rem, 4.8vw, 4.25rem);
+  --landing-heading-size: 1.5rem;
+  --landing-lead-size: 1.375rem;
 }
-.landing-page header.top {
-  padding: 1rem max(var(--landing-edge), calc((100% - var(--landing-width)) / 2 + var(--landing-edge)));
-}
+/* Логотип прижат к левому краю окна, а не к колонке текста; вся страница крупнее обычных примерно на 20 %. */
+.landing-page header.top { padding: 1.125rem 1.75rem; }
+.landing-page .brand { font-size: 1.5rem; }
+.landing { font-size: 1.125rem; }
+.landing h3 { font-size: 1.125rem; }
 .landing {
   max-width: var(--landing-width);
   padding: var(--landing-section-gap) var(--landing-edge);
@@ -23,8 +25,8 @@
 }
 .landing h1 {
   font-size: var(--landing-title-size);
-  font-weight: 600;
-  letter-spacing: .005em;
+  font-weight: 800;
+  letter-spacing: -.03em;
   line-height: 1.07;
   text-wrap: balance;
 }
@@ -37,10 +39,12 @@
   color: var(--muted);
 }
 .landing .landing-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem 1.25rem; }
-.landing-actions .btn { padding: .75rem 1.25rem; background: var(--accent); color: var(--on-accent); }
+.landing-actions .btn, .landing-actions a:not(.btn) { padding: 1rem 1.6rem; border-radius: 10px; font-size: 1.125rem; font-weight: 600; }
+.landing-actions .btn { background: var(--accent); color: var(--on-accent); }
 .landing-actions .btn:hover { filter: brightness(1.08); text-decoration: none; }
 .landing-actions .btn:active { filter: brightness(.93); }
-.landing-actions a:not(.btn) { color: var(--muted); }
+.landing-actions a:not(.btn) { border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+.landing-actions a:not(.btn):hover { border-color: var(--muted); text-decoration: none; }
 
 .landing-example {
   border: 1px solid var(--line);
@@ -48,8 +52,9 @@
   border-radius: var(--r);
   padding: var(--landing-card-pad);
 }
-.landing-match { display: flex; align-items: center; gap: .75rem; }
-.landing-match img { display: block; object-fit: cover; border-radius: var(--r); }
+.landing-match { display: flex; align-items: center; }
+.landing-match { gap: 1rem; }
+.landing-match img { display: block; width: 7rem; height: auto; object-fit: cover; border-radius: var(--r); }
 .landing-metric {
   display: flex;
   align-items: center;
@@ -59,7 +64,7 @@
   padding: 1rem 0;
   border-block: 1px solid var(--line);
 }
-.landing-metric strong { font-size: 2rem; line-height: 1; }
+.landing-metric strong { font-size: 2.75rem; line-height: 1; letter-spacing: -.02em; }
 .landing-metric span, .landing-advice p, .landing-setup p { color: var(--muted); }
 .landing-advice { margin-top: 1rem; }
 .landing-advice p, .landing-setup p { margin: 0; }
@@ -70,6 +75,6 @@
 }
 .landing-setup > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem var(--landing-columns-gap); }
 .landing-page .landing-foot { display: flex; flex-wrap: wrap; justify-content: center; gap: .25rem 1.25rem; }
-@media (max-width: 760px) {
+@media (max-width: 860px) {
   .landing-hero, .landing-setup > div { grid-template-columns: minmax(0, 1fr); }
 }

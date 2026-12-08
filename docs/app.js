@@ -209,83 +209,101 @@ function niceStep(raw) {
   const f = raw / p;
   return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
 }
-/* points:[{x,y,cls,title}] y=null пропускается; lines:[{y,label,cls}]; marks:[{x,y,cls,title}] (кольца);
-   xTicks:[{x,label}]; ma — скользящее среднее по 5. */
+/* Один график — одна мысль: линия игрока с лёгкой заливкой и один ориентир.
+   points:[{x,y,title}] (y=null пропускается); ma — линия идёт по среднему из 5 игр, отдельная игра видна при наведении;
+   series:{name, points:[{x,y}]} — вторая линия на тех же осях; lines:[{y}] — горизонтальный ориентир (подпись — в ключах);
+   labels:[x] — у каких точек подписать значение (последняя подписана всегда); xTicks:[{x,label}]. */
 function lineChart(o) {
-  const W = 520, H = 240, L = 40, R = 12, T = 16, B = 28;
+  const W = 560, H = 230, L = 40, R = 46, T = 22, B = 28;
   const pts = (o.points || []).filter((p) => p.y != null).sort((a, b) => a.x - b.x);
-  const lines = o.lines || [], marks = o.marks || [], ticks = o.xTicks || [];
+  const lines = o.lines || [], ticks = o.xTicks || [], second = o.series?.points || [];
   const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": o.label || "График" });
-  const ys = [...pts.map((p) => p.y), ...lines.map((l) => l.y), ...marks.map((m) => m.y)];
-  if (!pts.length && !marks.length) {
+  const wrap = add(h("div", "chart-wrap"), svg);
+  if (!pts.length) {
     svg.append(sv("text", { x: W / 2, y: H / 2, class: "empty" }, "Нет данных для графика"));
-    return svg;
+    return wrap;
   }
+  const avg = o.ma !== false && pts.length > 2;
+  const ys = [...pts.map((p) => p.y), ...lines.map((l) => l.y), ...second.map((p) => p.y)];
   let lo = Math.min(...ys), hi = Math.max(...ys);
   if (o.yMin != null) lo = Math.min(lo, o.yMin);
   if (hi === lo) { hi += 1; lo -= 1; }
-  const step = niceStep((hi - lo) / 4);
+  const step = niceStep((hi - lo) / 3);
   lo = Math.floor(lo / step) * step;
   hi = Math.ceil((hi + (hi - lo) * 0.04) / step) * step;
-  const xv = [...pts.map((p) => p.x), ...marks.map((m) => m.x), ...ticks.map((t) => t.x)];
+  const xv = [...pts.map((p) => p.x), ...second.map((p) => p.x), ...ticks.map((t) => t.x)];
   let x0 = Math.min(...xv), x1 = Math.max(...xv);
   if (x0 === x1) { x0 -= 1; x1 += 1; }
-  const sx = (x) => L + 8 + ((x - x0) / (x1 - x0)) * (W - L - R - 16);
+  const sx = (x) => L + ((x - x0) / (x1 - x0)) * (W - L - R);
   const sy = (y) => T + (1 - (y - lo) / (hi - lo)) * (H - T - B);
+  const shown = pts.map((p, i) => {
+    const w = pts.slice(Math.max(0, i - 4), i + 1);
+    const v = avg ? w.reduce((sum, q) => sum + q.y, 0) / w.length : p.y;
+    return { ...p, v, px: sx(p.x), py: sy(v) };
+  });
   for (let v = lo; v <= hi + 1e-9; v += step) {
     svg.append(sv("line", { x1: L, x2: W - R, y1: sy(v), y2: sy(v), class: "grid-l" }));
-    svg.append(sv("text", { x: L - 6, y: sy(v) + 4, "text-anchor": "end" }, fmt(v, step < 1 ? 1 : 0)));
+    svg.append(sv("text", { x: L - 8, y: sy(v) + 4, "text-anchor": "end" }, fmt(v, step < 1 ? 1 : 0)));
   }
-  svg.append(sv("line", { x1: L, x2: L, y1: T, y2: H - B, class: "axis" }));
-  svg.append(sv("line", { x1: L, x2: W - R, y1: H - B, y2: H - B, class: "axis" }));
   ticks.forEach((t, i) => svg.append(sv("text", {
     x: sx(t.x), y: H - 8, "text-anchor": i === 0 ? "start" : i === ticks.length - 1 ? "end" : "middle",
   }, t.label)));
-  // линии-ориентиры; подписи не накладываются: близкая к предыдущей уходит под линию
-  let prev = -99;
-  const labels = [];
-  [...lines].sort((a, b) => sy(a.y) - sy(b.y)).forEach((l) => {
-    const y = sy(l.y), c = l.cls || "";
-    svg.append(sv("line", { x1: L, x2: W - R, y1: y, y2: y, class: "ref " + c }));
-    const below = y - prev < 15 || y < T + 12;
-    labels.push(sv("text", { x: W - R - 2, y: below ? y + 13 : y - 4, "text-anchor": "end", class: "rl " + c },
-      l.label + " " + fmt(l.y)));
-    prev = below ? y + 13 : y;
-  });
-  if (pts.length > 1) {
-    svg.append(sv("polyline", { class: "raw", points: pts.map((p) => sx(p.x) + "," + sy(p.y)).join(" ") }));
-    if (o.ma !== false && pts.length > 2) {
-      const m = pts.map((p, i) => {
-        const w = pts.slice(Math.max(0, i - 4), i + 1);
-        return sx(p.x) + "," + sy(w.reduce((s, q) => s + q.y, 0) / w.length);
-      });
-      svg.append(sv("polyline", { class: "ma", points: m.join(" ") }));
-    }
+  if (shown.length > 1) {
+    const path = shown.map((p) => p.px + "," + p.py).join(" ");
+    svg.append(sv("polygon", { class: "area", points: `${shown[0].px},${sy(lo)} ${path} ${shown.at(-1).px},${sy(lo)}` }));
   }
-  marks.forEach((m) => {
-    const c = sv("circle", { cx: sx(m.x), cy: sy(m.y), r: 6, class: "mark " + (m.cls || "") });
-    c.append(sv("title", {}, m.title || ""));
-    svg.append(c);
+  // ориентир — тонкая линия; что это и сколько, написано в ключах над графиком
+  const texts = [];
+  lines.forEach((l) => svg.append(sv("line", { x1: L, x2: W - R, y1: sy(l.y), y2: sy(l.y), class: "ref" })));
+  if (second.length > 1) svg.append(sv("polyline", { class: "series", points: second.map((p) => sx(p.x) + "," + sy(p.y)).join(" ") }));
+  second.forEach((p) => svg.append(sv("circle", { cx: sx(p.x), cy: sy(p.y), r: 4, class: "series-dot" })));
+  if (shown.length > 1) svg.append(sv("polyline", { class: "main", points: shown.map((p) => p.px + "," + p.py).join(" ") }));
+  const last = shown.at(-1), round = (v) => fmt(v, Number.isInteger(v) || Math.abs(v) >= 100 ? 0 : 1);
+  (o.labels || []).forEach((x) => {
+    const p = shown.find((q) => q.x === x);
+    if (p && p !== last) texts.push(sv("text", { x: p.px, y: p.py - 10, "text-anchor": "middle", class: "val" }, round(p.v)));
   });
-  pts.forEach((p) => {
-    const c = sv("circle", { cx: sx(p.x), cy: sy(p.y), r: 3.6, class: p.cls || "p-neutral" });
-    c.append(sv("title", {}, p.title || fmt(p.y)));
-    svg.append(c);
+  svg.append(sv("circle", { cx: last.px, cy: last.py, r: 4.5, class: "end" }));
+  texts.push(sv("text", { x: last.px + 9, y: last.py + 4, class: "val" }, round(last.v)));
+  texts.forEach((t) => svg.append(t));
+  // наведение: ближайшая точка, вертикаль и подсказка с её значениями
+  const cross = sv("line", { y1: T, y2: H - B, class: "cross", visibility: "hidden" });
+  const hot = sv("circle", { r: 5, class: "hot", visibility: "hidden" });
+  const tip = h("div", "chart-tip");
+  tip.hidden = true;
+  svg.append(cross, hot);
+  wrap.append(tip);
+  svg.addEventListener("pointermove", (event) => {
+    const box = svg.getBoundingClientRect();
+    const x = (event.clientX - box.left) / box.width * W;
+    const p = shown.reduce((best, q) => Math.abs(q.px - x) < Math.abs(best.px - x) ? q : best);
+    const other = second.find((q) => q.x === p.x);
+    for (const [k, v] of [["x1", p.px], ["x2", p.px], ["visibility", "visible"]]) cross.setAttribute(k, v);
+    for (const [k, v] of [["cx", p.px], ["cy", sy(p.y)], ["visibility", "visible"]]) hot.setAttribute(k, v);
+    tip.textContent = (p.title || fmt(p.y)) + (avg ? ` · среднее по 5 играм: ${round(p.v)}` : "")
+      + (other ? ` · ${o.series.name}: ${fmt(other.y)}` : "");
+    tip.className = "chart-tip" + (p.px < W * 0.3 ? " at-left" : p.px > W * 0.7 ? " at-right" : "");
+    tip.style.left = p.px / W * 100 + "%";
+    tip.style.top = sy(p.y) / H * 100 + "%";
+    tip.hidden = false;
   });
-  labels.forEach((t) => svg.append(t));
-  return svg;
+  svg.addEventListener("pointerleave", () => {
+    cross.setAttribute("visibility", "hidden");
+    hot.setAttribute("visibility", "hidden");
+    tip.hidden = true;
+  });
+  return wrap;
 }
-function chartBox(title, svg, legend) {
+function chartBox(title, chart, keys) {
   const b = h("section", "panel chart-box");
   const hd = h("h3", null, title);
-  if (legend) hd.append(legend);
-  return add(b, hd, svg);
+  if (keys) hd.append(keys);
+  return add(b, hd, chart);
 }
-function legend(ma, extra) {
+// Ключи серий: [класс значка, подпись]; строка без значка — пояснение.
+function legend(keys) {
   const l = h("span", "legend");
-  l.append(h("i", "w"), "победа", h("i", "l"), "поражение");
-  if (ma) l.append(h("i", "ma"), "среднее по 5");
-  if (extra) l.append(" · " + extra);
+  keys.forEach((k) => l.append(typeof k === "string" ? h("span", null, k) : add(h("span"), h("i", k[0]), k[1])));
   return l;
 }
 
@@ -442,24 +460,24 @@ function viewHero(id) {
       .map((i) => ({ x: base + i + 1, label: dshort(ser[i].t) }));
   };
   const pts = (k, unit) => ser.map((s, i) => ({
-    x: base + i + 1, y: s[k], cls: s.win == null ? "" : s.win ? "p-win" : "p-loss",
+    x: base + i + 1, y: s[k],
     title: `${dshort(s.t)}: ${fmt(s[k])}${unit || ""}, ${outcomeText(s.win)}`,
   }));
   const charts = h("div", "grid wide");
   charts.style.marginTop = "16px";
-  const mk = (title, k, lines, extra, unit) => charts.append(chartBox(title, lineChart({
-    points: pts(k, unit), lines, xTicks: ticksFor(k), label: title, yMin: k === "d" ? 0 : undefined,
-  }), legend(true, extra)));
+  const mk = (title, k, line, extra, unit) => charts.append(chartBox(title, lineChart({
+    points: pts(k, unit), lines: line ? [line] : [], xTicks: ticksFor(k), label: title, yMin: k === "d" ? 0 : undefined,
+  }), legend([["me", "среднее по 5 играм"], ...(line ? [["pro", line.label + " " + fmt(line.y)]] : []), ...(extra ? [extra] : [])])));
   const gpm = bn && bn.gpm;
-  mk("GPM", "gpm", gpm ? [{ y: gpm[0], label: P50 }, { y: gpm[1], label: P75, cls: "r2" }] : []);
+  mk("GPM", "gpm", gpm && { y: gpm[0], label: P50 });
   ["10", "20", "30"].forEach((m) => {
     const q = bn && bn.lh && bn.lh[m];
-    mk(`Крипы к ${m}-й минуте`, "lh" + m, q ? [{ y: q[0], label: P50 }, { y: q[1], label: P75, cls: "r2" }] : []);
+    mk(`Крипы к ${m}-й минуте`, "lh" + m, q && { y: q[0], label: P50 });
   });
-  mk("Смерти за игру", "d", [{ y: deathsMax, label: "личная цель", cls: "r2" }]);
+  mk("Смерти за игру", "d", { y: deathsMax, label: "личная цель" }, "ниже — лучше");
   const ct = bn && bn.timing && bn.timing[cfg.core];
   mk(`Минута предмета: ${cfg.core ? itemName(cfg.core) : "ключевой"}`, "core",
-    ct ? [{ y: ct, label: P50 }] : [], "ниже — лучше", " мин");
+    ct && { y: ct, label: P50 }, "ниже — лучше", " мин");
   body.append(charts);
   // предметы
   const it = h("section", "panel");
@@ -956,17 +974,15 @@ function viewMatch(id) {
     (m.flags || []).forEach((x) => fs.append(add(h("div", "flag " + x.sev), h("b", null, SEV[x.sev] + ": "), x.text)));
     if (m.parsed && m.lh5 && m.lh5.length) {
       const bn = S.bench && S.bench.heroes[m.hero];
-      const marks = [];
-      if (bn && bn.lh) [["10", 10], ["20", 20], ["30", 30]].forEach(([k, x]) => {
-        if (!Array.isArray(bn.lh[k]) || bn.lh[k].length < 2) return;
-        marks.push({ x, y: bn.lh[k][0], title: `${P50} к ${x}-й: ${bn.lh[k][0]}` });
-        marks.push({ x, y: bn.lh[k][1], cls: "r2", title: `${P75} к ${x}-й: ${bn.lh[k][1]}` });
-      });
-      const pts = m.lh5.map((y, i) => ({ x: (i + 1) * 5, y, cls: m.win == null ? "" : m.win ? "p-win" : "p-loss", title: `${(i + 1) * 5}-я минута: ${y} крипов` }));
-      const ticks = pts.map((p) => ({ x: p.x, label: p.x + "'" })).filter((_, i, a) => a.length < 8 || i % 2 === 1 || i === a.length - 1);
+      const pts = m.lh5.map((y, i) => ({ x: (i + 1) * 5, y, title: `${(i + 1) * 5}-я минута: ${y} крипов` }));
+      const pro = [10, 20, 30].filter((x) => Number.isFinite(bn?.lh?.[x]?.[0]) && x <= pts.length * 5)
+        .map((x) => ({ x, y: bn.lh[x][0] }));
+      const ticks = pts.filter((p) => p.x % 10 === 0).map((p) => ({ x: p.x, label: p.x + " мин" }));
       const cs = sec("Крипы по минутам");
-      cs.append(lineChart({ points: pts, marks, xTicks: ticks, ma: false, label: "Крипы по минутам", yMin: 0 }),
-        h("p", "note", "Кольца — турнирные игры профи на этом герое: серое — медиана (половина профи добивает больше), синее — лучшая четверть (больше добивают только 25 % профи)."));
+      cs.append(legend([["me", "ты"], ...(pro.length ? [["pro", P50]] : [])]),
+        lineChart({ points: pts, series: { name: P50, points: pro }, labels: [10, 20, 30], xTicks: ticks, ma: false,
+          label: "Крипы по минутам", yMin: 0 }));
+      if (pro.length) cs.append(h("p", "note", "Медиана профи — турнирные игры на этом герое: половина профи к этой минуте добивает больше."));
     }
     const buys = Object.entries(m.buys || {}).sort((a, b) => a[1] - b[1]);
     if (buys.length) {
