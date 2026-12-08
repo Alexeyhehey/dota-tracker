@@ -136,6 +136,62 @@ class RecognitionTest(unittest.TestCase):
                 sd._scan(strip, self.refs, sd.LAYOUTS["pick"][9:], sides=("radiant",), rows=rows)
                 self.assertEqual(rows[0][2], "ok" if accepted else "dark")
 
+    def test_far_match_needs_a_big_margin_as_on_live_shots(self):
+        # lesha-pc 08.12, матч с людьми: все верные чтения не дальше 972; чтения дальше 1000 с малым отрывом — ложные.
+        live = {"crystal maiden, верно": (972.1, 143.2, "ok"), "pudge, верно": (735.0, 96.0, "ok"),
+                "warlock вместо oracle с косметикой": (1147.0, 143.0, "weak"),
+                "winter wyvern в чужой раскладке": (1079.0, 121.0, "weak"), "slardar в чужой раскладке": (1014.0, 134.0, "weak"),
+                "далёкий, но с большим отрывом": (1100.0, 900.0, "ok"), "за пределом": (1338.0, 70.0, "far")}
+        strip = synthetic_strip(self.refs)
+        for name, (distance, margin, verdict) in live.items():
+            with self.subTest(name), mock.patch.object(sd, "_signature", return_value=(45.0, ())), \
+                    mock.patch.object(sd, "_best_by_features", return_value=("hero09", distance, margin)):
+                rows = []
+                sd._scan(strip, self.refs, sd.LAYOUTS["pick"][9:], sides=("radiant",), rows=rows)
+                self.assertEqual(rows[0][2], verdict)
+
+    def feed(self, screen, shots):
+        """Подать готовые чтения стороны Dire: [(слот → герой, слот → расстояние), ...]."""
+        for slots, distances in shots:
+            result = {"radiant": [], "dire": list(slots.values()), "confident": True,
+                      "slots": {"radiant": {}, "dire": dict(slots)}, "distances": {"radiant": {}, "dire": dict(distances)}}
+            with mock.patch.object(screen, "_process", return_value=result):
+                screen.step()
+        return screen.picks()["confirmed_slots"]["dire"]
+
+    def reader(self):
+        screen = sd.ScreenDraft(store=mock.Mock(spec=("prefetch", "features")),
+                                capture=lambda **options: sd.Image(1, 1, bytes(3)), threaded=False)
+        screen.start("1", "radiant")
+        return screen
+
+    def test_confirmed_pick_is_not_replaced_by_a_weaker_read(self):
+        # Матч 08.12: Oracle подтверждён на выборе героев (680), на стадии стратегии Dota подгрузила косметику,
+        # слот стал читаться как Warlock (1147) — оверлей показал Warlock, «главную угрозу» и процент по чужому герою.
+        screen = self.reader()
+        oracle, warlock = ({0: "oracle"}, {0: 680.0}), ({0: "warlock"}, {0: 1147.0})
+        self.assertEqual(self.feed(screen, [oracle, oracle]), {0: "oracle"})
+        for _ in range(4):
+            self.assertEqual(self.feed(screen, [warlock]), {0: "oracle"})  # и ни на один снимок не пропадает
+        self.assertEqual(screen.picks()["dire"], ["oracle"])
+
+    def test_confirmed_pick_is_replaced_by_a_stronger_read(self):
+        screen = self.reader()
+        self.feed(screen, [({0: "wrong"}, {0: 900.0})] * 2)
+        self.assertEqual(self.feed(screen, [({0: "right"}, {0: 400.0})] * 2), {0: "right"})
+
+    def test_unconfirmed_read_is_replaced_by_any_next_read(self):
+        # Кадр перехода (один снимок) не должен запирать слот, даже если совпал «лучше» настоящего героя.
+        screen = self.reader()
+        self.assertEqual(self.feed(screen, [({0: "transition"}, {0: 684.0})]), {})
+        self.assertEqual(self.feed(screen, [({0: "shredder"}, {0: 891.0})] * 2), {0: "shredder"})
+
+    def test_heroes_swapped_between_slots_follow_the_swap(self):
+        screen = self.reader()
+        self.feed(screen, [({0: "a", 1: "b"}, {0: 300.0, 1: 300.0})] * 2)
+        swapped = ({0: "b", 1: "a"}, {0: 500.0, 1: 500.0})
+        self.assertEqual(self.feed(screen, [swapped] * 2), {0: "b", 1: "a"})
+
     def test_low_contrast_portrait_requires_a_clear_match(self):
         # A dim portrait can have as little contrast as a textured empty slot.
         hero = self.refs["hero09"]

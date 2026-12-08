@@ -45,6 +45,8 @@ CAPTURE_SEC = 2.0       # не чаще одного снимка в 2 с
 CAPTURE_MIN_GAP = 1.0   # даже если распознавание затянулось, между снимками не меньше секунды
 MAX_CAPTURES = 150      # жёсткий потолок снимков за матч (~5 минут драфта при 2 с)
 PREGAME_CAPTURES = 3    # до горна, если составы не подтверждены на драфте: максимум 3 снимка
+WEAK_DISTANCE = 1000.0  # дальше этого совпадение принимается только с большим отрывом (WEAK_MARGIN): на живых снимках
+WEAK_MARGIN = 400.0     # 07–08.12 все верные чтения были не дальше 972, а все чтения 1014–1147 с отрывом 88–213 — ложные
 CONFIRM = 2             # столько снимков подряд с полными составами — и съёмка для матча закончена
 REGION_MARGIN = 0.01    # запас вокруг слотов при съёмке части полосы, доля ширины
 MAX_PORTRAIT_BYTES = 512 * 1024
@@ -338,6 +340,8 @@ def _scan(strip, references, layout, sides=("radiant", "dire"), with_slots=False
             verdict = "dark"
         elif key is None or distance > MAX_DISTANCE:
             verdict = "far"
+        elif distance > WEAK_DISTANCE and margin < WEAK_MARGIN:
+            verdict = "weak"
         elif margin < MARGIN:
             verdict = "close"
         else:
@@ -345,8 +349,9 @@ def _scan(strip, references, layout, sides=("radiant", "dire"), with_slots=False
             picks[side].append((index % 5, key, distance))
         if rows is not None:
             rows.append([side, index % 5, verdict, key, _round(distance), _round(margin), _round(deviation)])
-    slots = {}
+    slots, found_by_side = {}, {}
     for side, found in picks.items():
+        found_by_side[side] = found
         # один герой в двух слотах одной стороны — это не пик, а ложное совпадение пустых слотов: выкидываем все копии
         keys = [key for _pos, key, _distance in found]
         kept = [item for item in found if keys.count(item[1]) == 1]
@@ -360,6 +365,8 @@ def _scan(strip, references, layout, sides=("radiant", "dire"), with_slots=False
     result = {"radiant": picks["radiant"], "dire": picks["dire"], "confident": count > 0}
     if with_slots:
         result["slots"] = slots  # номер слота 0–4 → герой: ScreenDraft копит пики между снимками
+        result["distances"] = {side: {pos: distance for pos, key, distance in found if slots[side].get(pos) == key}
+                               for side, found in found_by_side.items()}
     return result, count, total
 
 
@@ -874,6 +881,7 @@ class ScreenDraft:
         self.limit = MAX_CAPTURES
         self.pregame = False
         self.memory = {"radiant": {}, "dire": {}}
+        self.evidence = {"radiant": {}, "dire": {}}  # слот → лучшее (наименьшее) расстояние героя из memory
         self.last_slots = {"radiant": {}, "dire": {}}
         self.last_image = None
         self.deadline = None
@@ -1021,7 +1029,7 @@ class ScreenDraft:
             complete = tuple(tuple(sorted(slots.items())) for slots in observed.values()) if full else None
             self.complete_count = (self.complete_count + 1 if complete == self.last_complete else 1) if full else 0
             self.last_complete = complete
-            merged = self._merge(observed, counts)
+            merged = self._merge(observed, counts, result.get("distances"))
             if merged != self.result:
                 self.result = merged
                 self.version += 1
@@ -1034,20 +1042,31 @@ class ScreenDraft:
                                    "исчерпан лимит снимков (%d)" % self.limit)
             return self._allowed()
 
-    def _merge(self, slots, counts):
+    def _merge(self, slots, counts, distances=None):
         """Копим пики по слотам между снимками: верный герой, распознанный раньше, не теряется, если в следующем
-        снимке слот не прочитался (переход экранов, анимация). Новый уверенный герой в слоте заменяет старого;
-        если герой переехал в другой слот, старая запись удаляется. Под self.lock."""
+        снимке слот не прочитался (переход экранов, анимация). Если герой переехал в другой слот (обмен героями),
+        старая запись удаляется. Пик в Dota не меняется, поэтому подтверждённого героя в слоте другой герой заменяет,
+        только когда прочитан увереннее (расстояние меньше): после выбора Dota подгружает косметику, портрет в слоте
+        становится другим и читается как чужой герой (матч 08.12: Oracle 680 → «Warlock» 1147). Под self.lock."""
         confirmed = {}
         for side in ("radiant", "dire"):
-            memory = self.memory[side]
-            current = slots[side]
-            for pos, key in current.items():
+            memory, evidence = self.memory[side], self.evidence[side]
+            known = self.result["confirmed_slots"][side]
+            current = dict(slots[side])
+            measured = (distances or {}).get(side) or {}
+            for pos, key in list(current.items()):
+                distance = measured.get(pos, math.inf)
+                held = memory.get(pos)
+                if (held is not None and held != key and known.get(pos) == held and key not in memory.values()
+                        and distance >= evidence.get(pos, math.inf)):
+                    del current[pos]
+                    continue
                 for old_pos in [p for p, k in memory.items() if k == key and p != pos]:
                     del memory[old_pos]
+                    evidence.pop(old_pos, None)
+                evidence[pos] = min(distance, evidence[pos]) if held == key and pos in evidence else distance
                 memory[pos] = key
             previous = self.last_slots[side]
-            known = self.result["confirmed_slots"][side]
             self.last_slots[side] = {pos: key for pos, key in current.items() if counts[key] == 1}
             confirmed[side] = {pos: key for pos, key in memory.items() if counts[key] <= 1
                                and (known.get(pos) == key

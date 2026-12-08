@@ -170,17 +170,30 @@ class OverlayChanceTest(unittest.TestCase):
     def test_visible_objectives_update_between_minutes(self):
         name = "dota_badguys_tower1_mid"
         started = state(overlay.IN_GAME, 600, own=12, enemy=9)
-        started["buildings"] = {"dire": {name: {"health": 80}}}
+        own = {"dota_goodguys_tower1_mid": {"health": 1800}}
+        started["buildings"] = {"radiant": own, "dire": {name: {"health": 80}}}
         before = self.line(started)
         self.assertEqual(before, self.line(state(overlay.IN_GAME, 610, own=12, enemy=9)))
         death = state(overlay.IN_GAME, 613, own=12, enemy=9)
-        death["buildings"] = {"dire": {name: {"health": 0}}}
+        death["buildings"] = {"radiant": own, "dire": {name: {"health": 0}}}
         self.assertIn("башня врага", self.line(death))
         self.assertIsNotNone(self.m.frame()["chance"]["event"])
         repeat = state(overlay.IN_GAME, 626, own=12, enemy=9)
         repeat["buildings"] = death["buildings"]
         self.assertNotIn("башня врага", self.line(repeat))
         self.assertIn("карта", self.line(repeat))
+
+    def test_buildings_of_one_team_only_do_not_move_the_chance(self):
+        # Матч 08.12: игроку Dota отдаёт только свои здания. За 45 минут победы пришло четыре «башня команды»
+        # и ни одной вражеской — поправка «карта» только занижала шанс.
+        name = "dota_goodguys_tower1_mid"
+        started = state(overlay.IN_GAME, 600, own=12, enemy=9)
+        started["buildings"] = {"radiant": {name: {"health": 80}}}
+        before = self.line(started)
+        death = state(overlay.IN_GAME, 613, own=12, enemy=9)
+        death["buildings"] = {"radiant": {name: {"health": 0}}}
+        self.assertEqual(self.line(death), before)
+        self.assertNotIn("карта", self.line(state(overlay.IN_GAME, 660, own=12, enemy=9)))
 
     def test_roshan_packet_is_deduplicated_and_old_events_do_not_trigger(self):
         self.line(state(overlay.IN_GAME, 600))

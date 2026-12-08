@@ -68,7 +68,10 @@ class Objectives:
     def feed(self, state, clock, side):
         events = []
         buildings = state.get("buildings")
-        if isinstance(buildings, dict):
+        # Игроку Dota отдаёт только здания своей команды (матч 08.12: за 45 минут победы — четыре «башня команды»
+        # и ни одной вражеской). Счёт по одной стороне лишь занижал бы шанс, поэтому здания учитываются,
+        # когда в пакете есть обе команды (наблюдатель, реплей).
+        if isinstance(buildings, dict) and all(isinstance(buildings.get(owner), dict) for owner in ("radiant", "dire")):
             for owner in ("radiant", "dire"):
                 team = buildings.get(owner)
                 if not isinstance(team, dict):
