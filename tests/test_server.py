@@ -1,4 +1,5 @@
 """Тесты server/: база, вход через Steam, сессии, статика, очередь. Без сети (кроме 127.0.0.1)."""
+import gzip
 import http.client
 import io
 import json
@@ -270,6 +271,31 @@ class TestRobust(ServerCase):
         status, _, _ = self.callback(openid_params(self.base), state="ы", cookie_state="s1")
         self.assertEqual(status, 403)
         self.assertEqual((self.count("users"), self.count("sessions")), (0, 0))
+
+    def test_text_is_gzipped_tagged_and_versioned_static_is_cached(self):
+        with open(os.path.join(str(self.srv.cfg.site), "app.js"), "rb") as f:
+            source = f.read()
+        status, r, data = self.req("/app.js")
+        self.assertEqual((status, data, r.getheader("Content-Encoding")), (200, source, None))
+        self.assertEqual(r.getheader("Cache-Control"), "no-cache")
+        tag = r.getheader("ETag")
+        status, r, data = self.req("/app.js?v=1", headers={"Accept-Encoding": "gzip, br"})
+        self.assertEqual((status, r.getheader("Content-Encoding")), (200, "gzip"))
+        self.assertEqual(gzip.decompress(data), source)
+        self.assertLess(len(data), len(source) // 2)
+        self.assertEqual(r.getheader("ETag"), tag)
+        self.assertIn("immutable", r.getheader("Cache-Control"))
+        status, r, data = self.req("/app.js", headers={"If-None-Match": tag, "Accept-Encoding": "gzip"})
+        self.assertEqual((status, data, r.getheader("ETag")), (304, b"", tag))
+        self.assertEqual(self.req("/app.js", headers={"If-None-Match": '"other"'})[0], 200)
+        self.assertEqual(self.req("/app.js", headers={"If-None-Match": '"other", ' + tag.removeprefix("W/")})[0], 304)
+        self.assertTrue(tag.startswith('W/"'))
+        # данные игрока тоже с меткой: снимок не перекачивается, пока не изменился
+        self.assertEqual(app.etag_matches("*", 'W/"a"'), True)
+        self.assertEqual(app.etag_matches('W/"a", "b"', 'W/"b"'), True)
+        self.assertEqual(app.etag_matches("", 'W/"a"'), False)
+        status, r, data = self.req("/healthz", headers={"Accept-Encoding": "gzip"})  # короткий ответ не сжимается
+        self.assertEqual((r.getheader("Content-Encoding"), data[:2]), (None, b"ok"))
 
     def test_static_other_drive_and_bad_length(self):
         self.assertEqual(self.req("/Q:/windows/win.ini")[0], 404)
