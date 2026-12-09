@@ -17,6 +17,8 @@ RU = {
     # ---- окно клиента ----
     "win.waiting": "Ждём данные игры",
     "win.restart_note": "Сохранено. Изменения применятся после перезапуска DotaImprove.",
+    "win.tip.overlay": "Счётчик FPS поверх полосы героев закрывает портреты — перенесите его вниз экрана "
+                       "(MSI Afterburner / RivaTuner, Steam, NVIDIA).",
     "win.update.wait": "Новая версия проверяется после запуска. Подожди минуту.",
     "win.steam.linked": "Привязан · {name}",
     "win.steam.login": "Войди — матчи и цель на игру появятся на сайте.",
@@ -83,6 +85,7 @@ RU = {
     "ov.draft.wait": "Пики врагов 0/5 · {why}",
     "ov.draft.wait.data": "ждём данные",
     "ov.draft.enemies": "ВРАГИ {n}/5",
+    "ov.draft.covered": "ВРАГИ {n}/5 · портрет закрыт оверлеем",
     "ov.pick": "Бери {first}",
     "ov.pick.or": "Бери {first} или {second}",
     "ov.threat": "Главная угроза — {name}",
@@ -203,6 +206,8 @@ EN = {
     # ---- window ----
     "win.waiting": "Waiting for game data",
     "win.restart_note": "Saved. The changes apply after DotaImprove restarts.",
+    "win.tip.overlay": "An FPS counter over the hero bar covers the portraits — move it to the bottom of the screen "
+                       "(MSI Afterburner / RivaTuner, Steam, NVIDIA).",
     "win.update.wait": "The new version is checked after launch. Wait a minute.",
     "win.steam.linked": "Linked · {name}",
     "win.steam.login": "Sign in — your matches and game goal will show up on the site.",
@@ -269,6 +274,7 @@ EN = {
     "ov.draft.wait": "Enemy picks 0/5 · {why}",
     "ov.draft.wait.data": "waiting for data",
     "ov.draft.enemies": "ENEMIES {n}/5",
+    "ov.draft.covered": "ENEMIES {n}/5 · a portrait is covered by an overlay",
     "ov.pick": "Pick {first}",
     "ov.pick.or": "Pick {first} or {second}",
     "ov.threat": "Main threat — {name}",

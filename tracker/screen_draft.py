@@ -21,8 +21,10 @@ import threading
 import time
 import urllib.request
 import zlib
+import operator
 from collections import Counter
 from dataclasses import dataclass
+from itertools import compress
 
 try:
     from icons import CDN, CONST_PATH, TIMEOUT_SEC, load_const, lower_thread_priority
@@ -221,36 +223,44 @@ def decode_png(data):
 
 
 def resize_rgb(image, width=SAMPLE_W, height=SAMPLE_H):
-    """Усреднение исходных пикселей по прямоугольным блокам."""
+    """Усреднение исходных пикселей по прямоугольным блокам. Суммы по каналам — срезами байтов с шагом 3 (в C):
+    в ~4 раза быстрее попиксельного цикла, результат тот же."""
     if width <= 0 or height <= 0 or not image.width or not image.height:
         raise ValueError("размер изображения")
     out = bytearray(width * height * 3)
     src, sw, sh = image.rgb, image.width, image.height
+    columns = []
+    for ox in range(width):
+        x0 = ox * sw // width
+        x1 = min(sw, max(x0 + 1, (ox + 1) * sw // width))
+        columns.append((x0 * 3, (x1 - x0) * 3, x1 - x0))
     for oy in range(height):
         y0 = oy * sh // height
         y1 = max(y0 + 1, (oy + 1) * sh // height)
         y1 = min(sh, y1)
-        for ox in range(width):
-            x0 = ox * sw // width
-            x1 = max(x0 + 1, (ox + 1) * sw // width)
-            x1 = min(sw, x1)
-            count = (x1 - x0) * (y1 - y0)
-            sums = [0, 0, 0]
-            for y in range(y0, y1):
-                pos = (y * sw + x0) * 3
-                for _ in range(x0, x1):
-                    sums[0] += src[pos]
-                    sums[1] += src[pos + 1]
-                    sums[2] += src[pos + 2]
-                    pos += 3
-            dst = (oy * width + ox) * 3
-            out[dst:dst + 3] = bytes(round(v / count) for v in sums)
+        starts = [y * sw * 3 for y in range(y0, y1)]
+        dst = oy * width * 3
+        for start, length, count in columns:
+            r = g = b = 0
+            for base in starts:
+                segment = src[base + start:base + start + length]
+                r += sum(segment[0::3])
+                g += sum(segment[1::3])
+                b += sum(segment[2::3])
+            count *= y1 - y0
+            out[dst] = round(r / count)
+            out[dst + 1] = round(g / count)
+            out[dst + 2] = round(b / count)
+            dst += 3
     return Image(width, height, bytes(out))
 
 
-def _signature(image):
-    """(разброс яркости, признаки) по одному уменьшению картинки."""
-    small = resize_rgb(image)
+def _signature(image, small=None):
+    """(разброс яркости, признаки) по одному уменьшению картинки (small — уже уменьшенная, если есть)."""
+    return _signature_small(small if small is not None else resize_rgb(image))
+
+
+def _signature_small(small):
     rgb = small.rgb
     lumas = [0.299 * rgb[i] + 0.587 * rgb[i + 1] + 0.114 * rgb[i + 2] for i in range(0, len(rgb), 3)]
     mean = sum(lumas) / len(lumas)
@@ -266,13 +276,22 @@ def features(image):
     return _signature(image)[1]
 
 
-def crop(image, slot):
+def _box(image, slot):
+    """Слот (доли полной полосы) -> (x0, y0, x1, y1) в пикселях этой картинки или None, если слот не влез."""
     x, y, w, h = slot
     full_w, full_h = image.fw or image.width, image.fh or image.height
     x0, y0 = round(x * full_w) - image.ox, round(y * full_h)
     x1, y1 = round((x + w) * full_w) - image.ox, round((y + h) * full_h)
     if x0 < 0 or y0 < 0 or x1 > image.width or y1 > image.height or x1 <= x0 or y1 <= y0:
         return None
+    return x0, y0, x1, y1
+
+
+def crop(image, slot):
+    box = _box(image, slot)
+    if box is None:
+        return None
+    x0, y0, x1, y1 = box
     stride = image.width * 3
     row_len = (x1 - x0) * 3
     data = b"".join(image.rgb[y * stride + x0 * 3:y * stride + x0 * 3 + row_len] for y in range(y0, y1))
@@ -317,40 +336,313 @@ def _round(value):
     return round(value, 1) if isinstance(value, (int, float)) and math.isfinite(value) else None
 
 
-def _scan(strip, references, layout, sides=("radiant", "dire"), with_slots=False, rows=None):
-    """rows — список для журнала: по строке на слот [сторона, слот, вердикт, лучший герой, расстояние, отрыв, контраст]."""
+# --- Оверлеи внутри кадра ---
+# Счётчик FPS RivaTuner/Afterburner, Steam FPS, статистика NVIDIA, внедряемые Discord и Overwolf рисуются в сам кадр
+# Dota: их не убирает ни PrintWindow, ни снимок экрана. Матч 09.12 (2560×1440, 125 %): плашка RTSS — тёмная полоса
+# с текстом на строках 9–32 полосы поверх верхней трети пяти портретов Radiant; Razor не читался (1230, «far»),
+# Juggernaut — «close». В каждом кадре ищем такую плашку (и клетки, где мигают цифры), портрет сравниваем только по
+# незакрытым клеткам образца 20×11, а пороги для частичного совпадения строже.
+BAND_FLAT = 0.35      # строка слота с текстом плашки: доля пикселей самого частого цвета (фон) не меньше этой...
+BAND_EDGE = 12.0      # ...и средний перепад соседних пикселей (буквы) не меньше этого; у портретов 5–11, у плашки 16–31
+BAND_PAD_FLAT = 0.6   # гладкие строки фона плашки над и под текстом (у плашки 0.6–1.0, у портретов до 0.35)
+BAND_MIN_ROWS = 3     # меньше строк с текстом в слоте — не плашка
+BAND_SINGLE_ROWS = 3  # плашка над одним слотом: столько чётных строк с текстом (у портретов матчей 07–09.12 — 0–1)
+BAND_QUANT = 32       # цвета сравниваются с точностью до 32 уровней на канал (8 ступеней): полупрозрачный фон над
+#                       ярким портретом (Razor) при 24 рассыпался на два-три цвета
+MIN_VISIBLE = 0.35    # видно меньше этой доли портрета — слот «закрыт», не угадываем
+PARTIAL_DISTANCE = 900.0  # частичное совпадение: на живой полосе 09.12 верные — 161–387, у пустых слотов — 1135+
+PARTIAL_MARGIN = 150.0    # нужный отрыв = PARTIAL_MARGIN / доля видимого (при 64 % — 234; у верных было 534–980)
+FLICKER_DELTA = 10.0  # клетка «мигает», если яркость сменилась больше чем на это при том же герое в слоте
+#                       (кадры PrintWindow неподвижного портрета совпадают до бита: Dire 09.12 — 379.1 все 20 кадров)...
+FLICKER_SHARE = 0.25  # ...и сменилось не больше этой доли клеток (иначе сменился сам портрет)
+FLICKER_HITS = 2      # клетка закрывается после стольких миганий за драфт
+CELLS = SAMPLE_W * SAMPLE_H
+
+_QUANT = bytes(v // BAND_QUANT for v in range(256))
+_sumprod = getattr(math, "sumprod", None) or (lambda a, b: sum(map(operator.mul, a, b)))
+_LUMAS = {}  # герой -> (признаки, яркость по клеткам): для частичного сравнения, считается один раз на эталон
+
+
+def _row_stats(image, y, x0, x1):
+    """(доля самого частого цвета, средний перепад зелёного канала соседних пикселей) одной строки слота."""
+    start = (y * image.width + x0) * 3
+    row = image.rgb[start:start + (x1 - x0) * 3]
+    q = row.translate(_QUANT)
+    colours = Counter(zip(q[0::6], q[1::6], q[2::6]))  # каждый второй пиксель — цвет фона виден и так
+    flat = colours.most_common(1)[0][1] / max(1, sum(colours.values()))
+    green = row[1::3]
+    edge = sum(map(abs, map(operator.sub, green[1:], green[:-1]))) / max(1, len(green) - 1)
+    return flat, edge
+
+
+def overlay_band(strip, layout):
+    """Плашка оверлея поверх слотов раскладки: {номер слота: (верх, низ)} — закрытые строки полосы, низ не входит.
+    Плашка — прямоугольник: строки с текстом на одной высоте минимум в двух слотах (внутри — в большинстве слотов) или
+    много строк текста в одном слоте. Ради скорости текст ищется по чётным строкам, а края плашки уточняются
+    построчно. Половины строк отдельно не проверяем: на настоящих чистых полосах 07–09.12 половины портретов давали
+    до 8 «строк текста» и ложные плашки."""
+    boxes = [_box(strip, slot) for slot in layout]
+    cache = {}
+
+    def stats(i, y):
+        """(доля фона, перепад) строки y слота i или None за пределами слота."""
+        box = boxes[i]
+        if box is None or not box[1] <= y < box[3]:
+            return None
+        if (i, y) not in cache:
+            cache[i, y] = _row_stats(strip, y, box[0], box[2])
+        return cache[i, y]
+
+    def is_text(i, y):
+        row = stats(i, y)
+        return row is not None and row[0] >= BAND_FLAT and row[1] >= BAND_EDGE
+
+    def is_smooth(i, y):
+        row = stats(i, y)
+        return row is not None and row[0] >= BAND_PAD_FLAT
+
+    text = [set() if box is None else {y for y in range(box[1] + (box[1] & 1), box[3], 2) if is_text(i, y)}
+            for i, box in enumerate(boxes)]
+    has = [i for i, rows in enumerate(text) if 2 * len(rows) >= BAND_MIN_ROWS]
+    # Плашка — один кусок: соседние слоты с текстом (между ними не больше одного слота без текста). Берём кусок, где
+    # больше всего строк с текстом, — случайная строка в далёком портрете не растягивает плашку на всю полосу.
+    groups = []
+    for i in has:
+        if groups and i - groups[-1][-1] <= 2:
+            groups[-1].append(i)
+        else:
+            groups.append([i])
+    has = max(groups, key=lambda group: sum(len(text[i]) for i in group)) if groups else []
+    if len(has) == 1 and len(text[has[0]]) >= BAND_SINGLE_ROWS:
+        core = sorted(text[has[0]])  # счётчик над одним портретом: у настоящих портретов таких строк 0–1
+    elif len(has) >= 2:
+        counts = Counter(y for i in has for y in text[i])
+        core = sorted(y for y, n in counts.items() if n >= 2)
+    else:
+        return {}
+    if 2 * len(core) < BAND_MIN_ROWS:
+        return {}
+    top, bottom = core[0], core[-1]
+    span = [i for i in range(has[0], has[-1] + 1) if boxes[i] is not None]
+    touched = [i for i in span if any(top <= y <= bottom for y in text[i])]
+    if 3 * len(touched) < 2 * len(span):
+        return {}
+
+    def edge(y):
+        flags = [is_text(i, y) for i in span if stats(i, y) is not None]
+        smooth = [is_smooth(i, y) for i in span if stats(i, y) is not None]
+        return bool(flags) and (sum(flags) >= min(2, len(span)) or 2 * sum(smooth) > len(smooth))
+
+    while edge(top - 1):
+        top -= 1
+    while edge(bottom + 1):
+        bottom += 1
+    # Край плашки посреди соседнего слота: текст лишь в части слота, а без маски такой слот на синтетике читался
+    # чужим героем (Crystal Maiden -> Queen of Pain). Смотрим четверть соседа со стороны плашки.
+    for i, facing_left in ((span[0] - 1, False), (span[-1] + 1, True)):
+        box = boxes[i] if 0 <= i < len(boxes) else None
+        if box is None:
+            continue
+        quarter = max(2, (box[2] - box[0]) // 4)
+        x0, x1 = (box[0], box[0] + quarter) if facing_left else (box[2] - quarter, box[2])
+        rows = range(max(top, box[1]), min(bottom + 1, box[3]))
+        hits = 0
+        for y in rows:
+            flat, edge_value = _row_stats(strip, y, x0, x1)
+            hits += flat >= BAND_FLAT and edge_value >= BAND_EDGE
+        if rows and hits >= max(BAND_MIN_ROWS, len(rows) / 3):
+            span.append(i)
+    return {i: (top - 1, bottom + 2) for i in span}  # строка запаса сверху и снизу: края букв и сглаживание
+
+
+def _visible_cells(y0, y1, band=None, hidden=()):
+    """Видимые клетки образца 20×11 слота со строками полосы y0..y1: клетку закрывает любая задевшая её строка
+    плашки (разбиение то же, что в resize_rgb) и мигающие клетки hidden."""
+    visible = [True] * CELLS
+    height = y1 - y0
+    if band:
+        top, bottom = band
+        for oy in range(SAMPLE_H):
+            a = oy * height // SAMPLE_H
+            b = min(height, max(a + 1, (oy + 1) * height // SAMPLE_H))
+            if y0 + a < bottom and y0 + b > top:
+                visible[oy * SAMPLE_W:(oy + 1) * SAMPLE_W] = [False] * SAMPLE_W
+    for cell in hidden:
+        visible[cell] = False
+    return visible
+
+
+def _cell_lumas(rgb):
+    return [0.299 * rgb[i] + 0.587 * rgb[i + 1] + 0.114 * rgb[i + 2] for i in range(0, len(rgb), 3)]
+
+
+def _ref_lumas(key, features):
+    held = _LUMAS.get(key)
+    if held is None or held[0] is not features:
+        held = (features, _cell_lumas(features))
+        _LUMAS[key] = held
+    return held[1]
+
+
+def _masked_references(visible, channels, references, cache=None):
+    """Эталоны, заново нормированные по видимым клеткам: [(герой, видимые признаки, средняя, 1/разброс, константа)].
+    У соседних слотов под одной плашкой маска одна — готовим один раз на кадр (cache)."""
+    token = (tuple(visible), id(references))
+    if cache is not None and token in cache:
+        return cache[token]
+    n, k = sum(visible), sum(channels)
+    out = []
+    for key, features in references.items():
+        lumas = list(compress(_ref_lumas(key, features), visible))
+        mean = sum(lumas) / n
+        var = _sumprod(lumas, lumas) / n - mean * mean
+        if var <= 1e-9:
+            continue
+        part = list(compress(features, channels))
+        out.append((key, part, mean, 1 / math.sqrt(var),
+                    (_sumprod(part, part) - 2 * mean * sum(part) + k * mean * mean) / var))
+    if cache is not None:
+        cache[token] = out
+    return out
+
+
+def _best_partial(needle, visible, channels, references, exclude=(), cache=None):
+    """Лучший герой по видимым клеткам: эталон заново нормируется по тем же клеткам, что и портрет (иначе тёмная
+    плашка сдвигает среднюю яркость). Расстояние приведено к полному образцу (× все клетки / видимые), чтобы его
+    можно было сравнивать с обычными порогами. Сумма квадратов разности раскрыта через суммы и скалярное
+    произведение — на эталон одно произведение в C."""
+    scale = CELLS / sum(visible)
+    sn, sn2 = sum(needle), _sumprod(needle, needle)
+    best = second = math.inf
+    best_key = None
+    for key, part, mean, inv, const in _masked_references(visible, channels, references, cache):
+        if key in exclude:
+            continue
+        distance = scale * (sn2 - 2 * (_sumprod(needle, part) - mean * sn) * inv + const)
+        if distance < best:
+            best, second, best_key = distance, best, key
+        elif distance < second:
+            second = distance
+    if best_key is None:
+        return None, math.inf, 0.0
+    return best_key, best, second - best
+
+
+def _judge_partial(small, visible, references, exclude, cache=None):
+    """Вердикт по незакрытой части слота: (вердикт, герой, расстояние, отрыв, контраст)."""
+    share = sum(visible) / CELLS
+    if share < MIN_VISIBLE:
+        return "covered", None, None, None, None
+    lumas = list(compress(_cell_lumas(small.rgb), visible))
+    mean = sum(lumas) / len(lumas)
+    deviation = math.sqrt(sum((v - mean) ** 2 for v in lumas) / len(lumas))
+    if mean < EMPTY_BRIGHTNESS or deviation < EMPTY_DEVIATION:
+        return "empty", None, None, None, deviation
+    channels = [v for v in visible for _ in range(3)]
+    needle = [(c - mean) / deviation for c in compress(small.rgb, channels)]
+    key, distance, margin = _best_partial(needle, visible, channels, references, exclude, cache)
+    if deviation < LOW_CONTRAST_DEVIATION and (
+            distance > LOW_CONTRAST_DISTANCE or not LOW_CONTRAST_MARGIN <= margin < math.inf):
+        verdict = "dark"
+    elif key is None or distance > PARTIAL_DISTANCE:
+        verdict = "far"
+    elif margin < PARTIAL_MARGIN / share:
+        verdict = "close"
+    else:
+        verdict = "ok"
+    return verdict, key, distance, margin, deviation
+
+
+def _excluded(hints, side, pos):
+    """Кого не предлагать слоту при частичном сравнении: героев, подтверждённых в других слотах, и своего героя из
+    GSI — для слотов чужой команды. Обычное (полное) сравнение не сужаем: обмен героями должен читаться как раньше."""
+    if not hints:
+        return frozenset()
+    out = {key for team, slots in (hints.get("confirmed") or {}).items() for p, key in slots.items()
+           if (team, p) != (side, pos)}
+    team, hero = hints.get("own") or (None, None)
+    if hero and team in ("radiant", "dire") and side != team:
+        out.add(hero)
+    return out
+
+
+def _flicker_cells(memory, index):
+    held = (memory or {}).get(index)
+    return [cell for cell, hits in enumerate(held["hits"]) if hits >= FLICKER_HITS] if held else []
+
+
+def _remember(memory, index, key, small):
+    """Клетки, где яркость меняется от кадра к кадру при том же герое в слоте (цифры FPS, температуры), копятся
+    за драфт и потом закрываются, как плашка."""
+    if memory is None:
+        return
+    lumas = _cell_lumas(small.rgb)
+    held = memory.get(index)
+    if held is not None and held["key"] == key:
+        changed = [cell for cell, (a, b) in enumerate(zip(held["lumas"], lumas)) if abs(a - b) > FLICKER_DELTA]
+        if 0 < len(changed) <= FLICKER_SHARE * CELLS:
+            for cell in changed:
+                held["hits"][cell] += 1
+        held["lumas"] = lumas
+    else:
+        memory[index] = {"key": key, "lumas": lumas, "hits": held["hits"] if held else [0] * CELLS}
+
+
+def _scan(strip, references, layout, sides=("radiant", "dire"), with_slots=False, rows=None, hints=None, memory=None,
+          bands=None, cache=None):
+    """rows — список для журнала: по строке на слот [сторона, слот, вердикт, лучший герой, расстояние, отрыв, контраст]
+    и доля видимого, если слот частично закрыт оверлеем. memory — копилка мигающих клеток раскладки за драфт."""
     prepared = _prepare(references)
+    band = overlay_band(strip, layout)
+    if bands is not None and band:
+        bands.append(next(iter(band.values())))
     picks = {"radiant": [], "dire": []}
+    masked = {"radiant": {}, "dire": {}}
     count, total = 0, 0.0
     for index, slot in enumerate(layout):
         side = "radiant" if index < 5 else "dire"
         if side not in sides:
             continue
-        candidate = crop(strip, slot)
-        if candidate is None:
+        box = _box(strip, slot)
+        if box is None:
             if rows is not None:
                 rows.append([side, index % 5, "out", None, None, None, None])
             continue
-        deviation, needle = _signature(candidate)
-        if deviation < EMPTY_DEVIATION:
-            if rows is not None:
-                rows.append([side, index % 5, "empty", None, None, None, _round(deviation)])
-            continue
-        key, distance, margin = _best_by_features(needle, prepared)
-        if deviation < LOW_CONTRAST_DEVIATION and (
-                distance > LOW_CONTRAST_DISTANCE or not LOW_CONTRAST_MARGIN <= margin < math.inf):
-            verdict = "dark"
-        elif key is None or distance > MAX_DISTANCE:
-            verdict = "far"
-        elif distance > WEAK_DISTANCE and margin < WEAK_MARGIN:
-            verdict = "weak"
-        elif margin < MARGIN:
-            verdict = "close"
+        candidate = crop(strip, slot)
+        small = resize_rgb(candidate)
+        hidden = _flicker_cells(memory, index)
+        visible = _visible_cells(box[1], box[3], band.get(index), hidden) if index in band or hidden else None
+        share = None
+        if visible is not None and not all(visible):
+            share = sum(visible) / CELLS
+            verdict, key, distance, margin, deviation = _judge_partial(small, visible, prepared,
+                                                                       _excluded(hints, side, index % 5), cache)
+            if verdict != "empty":
+                masked[side][index % 5] = round(share, 2)
         else:
-            verdict = "ok"
+            deviation, needle = _signature(candidate, small)
+            key = distance = margin = None
+            if deviation < EMPTY_DEVIATION:
+                verdict = "empty"
+            else:
+                key, distance, margin = _best_by_features(needle, prepared)
+                if deviation < LOW_CONTRAST_DEVIATION and (
+                        distance > LOW_CONTRAST_DISTANCE or not LOW_CONTRAST_MARGIN <= margin < math.inf):
+                    verdict = "dark"
+                elif key is None or distance > MAX_DISTANCE:
+                    verdict = "far"
+                elif distance > WEAK_DISTANCE and margin < WEAK_MARGIN:
+                    verdict = "weak"
+                elif margin < MARGIN:
+                    verdict = "close"
+                else:
+                    verdict = "ok"
+        _remember(memory, index, key, small)
+        if verdict == "ok":
             picks[side].append((index % 5, key, distance))
         if rows is not None:
-            rows.append([side, index % 5, verdict, key, _round(distance), _round(margin), _round(deviation)])
+            row = [side, index % 5, verdict, key, _round(distance), _round(margin), _round(deviation)]
+            rows.append(row + [round(share, 2)] if share is not None else row)
     slots, found_by_side = {}, {}
     for side, found in picks.items():
         found_by_side[side] = found
@@ -369,19 +661,28 @@ def _scan(strip, references, layout, sides=("radiant", "dire"), with_slots=False
         result["slots"] = slots  # номер слота 0–4 → герой: ScreenDraft копит пики между снимками
         result["distances"] = {side: {pos: distance for pos, key, distance in found if slots[side].get(pos) == key}
                                for side, found in found_by_side.items()}
+        result["masked"] = masked  # непустой слот → доля видимого, если его частично закрывает оверлей
     return result, count, total
 
 
-def recognize(strip, references, sides=("radiant", "dire"), with_slots=False, report=None):
+def recognize(strip, references, sides=("radiant", "dire"), with_slots=False, report=None, hints=None, state=None):
     """Пробует обе раскладки (экран выбора и игра); побеждает больше уверенных слотов.
-    report — список для журнала: в него попадает разбор каждого слота обеих раскладок."""
+    report — список для журнала: в него попадает разбор каждого слота обеих раскладок.
+    hints — {"confirmed": {сторона: {слот: герой}}, "own": (своя сторона, свой герой)} для частично закрытых слотов;
+    state — словарь, живущий весь драфт (мигающие клетки по раскладкам)."""
     prepared = _prepare(references)
     best = None
+    cache = {}
     for name, layout in LAYOUTS.items():
         rows = None if report is None else []
-        result, count, total = _scan(strip, prepared, layout, sides, with_slots, rows)
+        bands = []
+        memory = None if state is None else state.setdefault(name, {})
+        result, count, total = _scan(strip, prepared, layout, sides, with_slots, rows, hints, memory, bands, cache)
         if report is not None:
-            report.append({"name": name, "slots": rows})
+            entry = {"name": name, "slots": rows}
+            if bands:
+                entry["band"] = list(bands[0])
+            report.append(entry)
         if best is None or (-count, total) < best[0]:
             best = ((-count, total), result)
     return best[1]
@@ -962,6 +1263,7 @@ class ScreenDraft:
         self.lock = threading.Lock()
         self.thread = self.stop_event = self._retiring = None
         self.version = self.generation = 0
+        self.overlay_seen = False
         self._new_match(None)
 
     def _new_match(self, match_id):
@@ -981,13 +1283,17 @@ class ScreenDraft:
         self.last_image = None
         self.deadline = None
         self.trouble = None  # короткая причина для игрока, почему полосу пиков не удаётся снять
+        self.occlusion = {}  # мигающие клетки по раскладкам за драфт (recognize, state)
+        self.masked = {"radiant": {}, "dire": {}}  # слоты последнего снимка, частично закрытые оверлеем в кадре
+        self.masked_streak = 0
+        self.own = (None, None)  # (своя сторона, свой герой) из GSI — сужают кандидатов закрытых слотов
         self.done = self.closed = False
 
     def reset(self, match_id=None):
         with self.lock:
             self._new_match(match_id)
 
-    def start(self, match_id=None, own_team=None, *, pregame=False, deadline=None):
+    def start(self, match_id=None, own_team=None, *, pregame=False, deadline=None, own_hero=None):
         """Обновить разрешение на захват, фазу и лимит до запуска потока."""
         match_id = str(match_id or "")
         with self.lock:
@@ -996,6 +1302,8 @@ class ScreenDraft:
                     self.match_id = match_id
                 else:
                     self._new_match(match_id)
+            team = str(own_team or "").casefold()
+            self.own = (team if team in ("radiant", "dire") else None, own_hero or None)
             if self.closed or (self.pregame and not pregame):
                 return
             if pregame and not self.pregame:
@@ -1040,9 +1348,14 @@ class ScreenDraft:
             self._debug(image, "%s_last" % (match_id or "unknown"))
 
     def picks(self):
+        """occluded — слоты без героя, закрытые оверлеем внутри кадра (счётчик FPS и т. п.) на последнем снимке;
+        overlay — оверлей поверх полосы героев замечен хоть раз за этот запуск (для совета в окне клиента)."""
         with self.lock:
+            occluded = {side: sorted(pos for pos in self.masked[side] if pos not in self.memory[side])
+                        for side in ("radiant", "dire")}
             return {"radiant": list(self.result["radiant"]), "dire": list(self.result["dire"]),
-                    "confident": self.result["confident"], "trouble": self.trouble,
+                    "confident": self.result["confident"], "trouble": self.trouble, "occluded": occluded,
+                    "overlay": self.overlay_seen,
                     **{field: {side: dict(slots) for side, slots in self.result[field].items()}
                        for field in ("slots", "confirmed_slots")}}
 
@@ -1062,13 +1375,13 @@ class ScreenDraft:
             self._prepared = (len(references), _prepare(references))
         return self._prepared[1]
 
-    def _process(self, image, report=None):
+    def _process(self, image, report=None, hints=None):
         references = self._references()
         if report is not None:
             report.append(len(references))
         if not references:
             return _empty()
-        return recognize(image, references, with_slots=True, report=report)
+        return recognize(image, references, with_slots=True, report=report, hints=hints, state=self.occlusion)
 
     def _allowed(self):
         return (self.running and not self.done
@@ -1083,14 +1396,18 @@ class ScreenDraft:
             self.captures += 1
             generation = self.generation
             shot = {"n": self.captures, "limit": self.limit, "pregame": self.pregame, "match": self.match_id}
+            hints = {"confirmed": {side: dict(slots) for side, slots in self.result["confirmed_slots"].items()},
+                     "own": self.own}
         image, result = None, _empty()
         report = [] if overlay_trace.enabled() else None
+        masked = {}
         try:
             _tls.info = None
             image = self.capture(region=self.region)
             info = last_capture_info()
             if image is not None:
-                result = self._process(image, report)
+                result = self._process(image, report, hints)
+                masked = result.get("masked") or {}
         except Exception as exc:  # noqa: BLE001 — сбой захвата не должен останавливать поток
             info = {"failed": "ошибка: %s: %s" % (type(exc).__name__, exc)}
             if self.on_error is not None:
@@ -1103,7 +1420,8 @@ class ScreenDraft:
                                    method=info.get("method"), ms=info.get("ms"), window_failed=info.get("window_failed"),
                                    strip=[image.fw or image.width, image.fh or image.height],
                                    references=report[0] if report else 0, layouts=report[1:],
-                                   picks={side: result[side] for side in ("radiant", "dire")})
+                                   picks={side: result[side] for side in ("radiant", "dire")},
+                                   **({"masked": masked} if any(masked.values()) else {}))
         with self.lock:
             if generation != self.generation or not self._allowed():
                 return self._allowed()
@@ -1111,6 +1429,14 @@ class ScreenDraft:
             if trouble != self.trouble:
                 self.trouble = trouble
                 self.version += 1
+            masked = {side: dict(masked.get(side) or {}) for side in ("radiant", "dire")}
+            if masked != self.masked:
+                self.masked = masked
+                self.version += 1
+            # Совет в окне клиента — после двух снимков подряд с оверлеем (один кадр мог ошибиться) и на весь запуск.
+            self.masked_streak = self.masked_streak + 1 if any(masked.values()) else 0
+            if self.masked_streak >= CONFIRM:
+                self.overlay_seen = True
             if self.debug and image is not None:
                 self.last_image = image
                 if not self.debug_first:

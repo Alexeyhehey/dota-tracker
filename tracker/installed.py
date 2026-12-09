@@ -199,7 +199,8 @@ def panel_view(st):
         restart = {"key": "restart", "text": i18n.t("win.restart" if ready else "win.restart.later"), "enabled": ready,
                    "primary": False}
     return {"summary": summary, "ready": not todo, "steps": steps, "rows": rows,
-            "overlay_note": notes.get("overlay") or (i18n.t("win.restart_note") if st["restart"] else ""),
+            "overlay_note": notes.get("overlay") or (i18n.t("win.restart_note") if st["restart"] else "")
+            or (i18n.t("win.tip.overlay") if st.get("overlay_tip") else ""),
             "restart": restart,
             "version": i18n.t("win.version", v=st["version"], note=notes.get("update") or i18n.t("win.channel")),
             "check": {"key": "check", "text": i18n.t("win.check"), "primary": False,
@@ -230,7 +231,7 @@ class Panel:
     """Окно клиента на одном Canvas: три шага подключения, настройки панели, версия. Состояние -> panel_view ->
     draw; нажатия ловит один обработчик по списку областей self.hits. Настройки сохраняются сразу."""
 
-    def __init__(self, root, client, idle, *, gsi_status=None, matchend=None):
+    def __init__(self, root, client, idle, *, gsi_status=None, matchend=None, overlay_seen=None):
         import tkinter as tk
         from tkinter import font as tkfont
 
@@ -238,6 +239,8 @@ class Panel:
         self.root, self.client, self.idle = root, client, idle
         self.gsi_status = gsi_status
         self.matchend = matchend   # отправитель конца матча (matchend.Reporter) или None
+        self.overlay_seen = overlay_seen  # () -> True, если счётчик FPS и т. п. закрывает полосу героев в кадре игры
+        self.overlay_tip = False   # совет «перенесите счётчик FPS» — один раз за запуск, дальше висит до перезапуска
         self.profile = None
         self.busy = False
         self.close_requested = False
@@ -277,7 +280,7 @@ class Panel:
                 "notes": self.notes, "form": self.form, "restart": self.form != self.at_start,
                 "idle": self.idle(), "checking": self.client.checking, "pending": self.client.pending,
                 "version": VERSION, "matchend": self.matchend.status() if self.matchend else None,
-                "lang": i18n.lang()}
+                "lang": i18n.lang(), "overlay_tip": getattr(self, "overlay_tip", False)}
 
     def refresh(self):
         view = panel_view(self.state())
@@ -453,6 +456,12 @@ class Panel:
             self.gsi_text = self.gsi_status() or i18n.t("win.waiting")
         if self.matchend and self.profile:
             self.matchend.retry()
+        seen = getattr(self, "overlay_seen", None)
+        if seen is not None and not self.overlay_tip:
+            try:
+                self.overlay_tip = bool(seen())
+            except Exception:  # noqa: BLE001 — сбой съёмки не должен ломать окно
+                pass
         self.client.tick(self.idle() and not self.busy)
         if self.client.exit_code:
             self.root.destroy()

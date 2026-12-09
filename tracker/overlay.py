@@ -221,6 +221,16 @@ def screen_enemy_picks(enemy, screen_draft):
         return {}
 
 
+def screen_occluded(enemy, screen_draft):
+    """Сколько слотов врагов без героя закрыто оверлеем внутри кадра игры (счётчик FPS и т. п.)."""
+    if screen_draft is None or enemy is None:
+        return 0
+    try:
+        return len((screen_draft.picks().get("occluded") or {}).get(enemy) or ())
+    except Exception:  # noqa: BLE001 — сбой захвата не должен ломать оверлей
+        return 0
+
+
 def screen_trouble(screen_draft):
     """Короткая причина, почему полосу пиков не удаётся снять (например, мешает чужое окно), или None."""
     try:
@@ -547,8 +557,9 @@ class OverlayModel:
                 horn = now - clock_time
                 self._horn_deadline = horn if self._horn_deadline is None else min(self._horn_deadline, horn)
                 deadline = min(deadline, self._horn_deadline)
+            own_hero = str((state.get("hero") or {}).get("name") or "").removeprefix("npc_dota_hero_")
             self.screen_draft.start(match_id=str(match_id or ""), own_team=(state.get("player") or {}).get("team_name"),
-                                    pregame=pregame, deadline=deadline)
+                                    pregame=pregame, deadline=deadline, own_hero=own_hero or None)
             self._trace_capture("разрешена", "фаза %s%s" % (game_state, ", до горна" if before_horn else ""), match_id)  # i18n-ok: журнал
         else:
             self.screen_draft.stop()
@@ -755,6 +766,8 @@ class OverlayModel:
             status = (i18n.t("ov.draft.enemies", n=len(enemies)) if enemies else
                       i18n.t("ov.draft.wait", why=screen_trouble(self.screen_draft) or i18n.t("ov.draft.wait.data"))
                       if self.screen_draft is not None else no_draft_text())
+            if len(enemies) < 5 and screen_occluded(side, self.screen_draft):
+                status = i18n.t("ov.draft.covered", n=len(enemies))
             f["draft"] = {"known": bool(enemies), "source": source, "status": status,
                           "pick": extras.get("pick"), "threat": extras.get("threat"),
                           "tips": self._tips(enemies, hero_id) if enemies else [],
@@ -2005,7 +2018,10 @@ def main():
                     return i18n.t("gsi.match")
                 return i18n.t("gsi.connected")
 
-        Panel(win.root, client, idle, gsi_status=gsi_status, matchend=reporter)
+        def overlay_seen():
+            return bool(screen_draft is not None and screen_draft.picks().get("overlay"))
+
+        Panel(win.root, client, idle, gsi_status=gsi_status, matchend=reporter, overlay_seen=overlay_seen)
     try:
         win.run()
     finally:

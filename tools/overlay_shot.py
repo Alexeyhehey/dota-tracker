@@ -5,8 +5,8 @@ Segoe UI из Windows, иконки — те же файлы с CDN Valve, чт�
 
     python tools/overlay_shot.py <папка> [--font 12] [--only часть-имени] [--lang ru|en|both]
 
-Оверлей: выбор героев, стратегия с пятью врагами, цель до горна, матч на 25-й минуте, плашка «нет выкупа», конец
-игры. Окно клиента: первый запуск, всё настроено, настройки изменены во время матча.
+Оверлей: выбор героев, стратегия с пятью врагами, стратегия с портретами под счётчиком FPS, цель до горна, матч на 25-й минуте, плашка «нет выкупа», конец
+игры. Окно клиента: первый запуск, всё настроено, настройки изменены во время матча, совет про счётчик FPS.
 Нет иконки или шрифта — скрипт падает: заглушки вместо настоящих картинок не рисуются.
 """
 import argparse
@@ -36,11 +36,13 @@ class Picks:
     """Готовые пики вместо съёмки экрана: составы матча 9127214273."""
     version = 1
 
-    def __init__(self, dire=5):
+    def __init__(self, dire=5, covered=()):
         self.slots = {"radiant": dict(enumerate(RADIANT)), "dire": dict(enumerate(DIRE[:dire]))}
+        self.covered = list(covered)  # слоты врагов, закрытые счётчиком FPS внутри кадра игры
 
     def picks(self):
-        return {"confirmed_slots": self.slots, "trouble": None}
+        return {"confirmed_slots": self.slots, "trouble": None,
+                "occluded": {"radiant": [], "dire": self.covered}, "overlay": bool(self.covered)}
 
     def start(self, *_, **__):
         pass
@@ -64,6 +66,7 @@ def scenes():
                 gold_from_hero_kills=2975, gold_from_creep_kills=5475, radiant=26, dire=24)
     yield "1-выбор-героев", Picks(dire=3), [state(overlay.HERO_SELECTION, -80)]
     yield "2-стратегия", Picks(), [state(overlay.STRATEGY_TIME, -60)]
+    yield "2б-стратегия-счётчик-fps", Picks(dire=3, covered=[3, 4]), [state(overlay.STRATEGY_TIME, -60)]
     yield "3-до-горна-цель", None, [state(overlay.PRE_GAME, -40)]
     yield "4-матч-25-минута", Picks(), [state(overlay.IN_GAME, 1440, gold=2100, **live),
                                        state(overlay.IN_GAME, 1500, gold=2100, **live)]
@@ -196,6 +199,8 @@ def panel_scenes(name):
                                    gsi=i18n.t("gsi.first"))
     yield "9-окно-в-матче", dict(dota_ok=True, profile=linked, gsi=i18n.t("gsi.match"), idle=False,
                                 form={"capture": True, "font": 15})
+    yield "10-окно-счётчик-fps", dict(dota_ok=True, profile=linked, gsi=i18n.t("gsi.draft"), idle=False,
+                                     form={}, overlay_tip=True, client={"capture": True})
 
 
 def shoot_panel(name, scene, out, folder):
@@ -205,9 +210,10 @@ def shoot_panel(name, scene, out, folder):
     try:
         installed.dota_configured = lambda *_a, **_k: scene["dota_ok"]
         installed.Panel.run_account = lambda self, action: None  # без сети: привязку задаёт сцена
-        panel = installed.Panel(root, Client(), lambda: scene["idle"])
+        panel = installed.Panel(root, Client(**scene.get("client", {})), lambda: scene["idle"])
         panel.profile, panel.gsi_text, panel.notes = scene["profile"], scene["gsi"], {}
         panel.form.update(scene["form"])
+        panel.overlay_tip = scene.get("overlay_tip", False)
         panel.refresh()
         render(panel.canvas, root, panel.tkfont, folder, backdrop=installed.BG).save(os.path.join(out, name + ".png"))
         print(name, "·", panel.drawn["summary"])
