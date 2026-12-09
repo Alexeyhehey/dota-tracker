@@ -473,14 +473,17 @@ const RU = {
   "privacy.collect.h": "Что мы храним",
   "privacy.collect.p1": "Аккаунт Steam: SteamID, имя и аватар из публичного профиля. Вход идёт через Steam, пароль Steam нам не передаётся.",
   "privacy.collect.p2": "Публичные данные твоих матчей из OpenDota и наши расчёты по ним: разборы, цели, графики.",
-  "privacy.collect.p3": "Твои настройки: язык, видимость профиля, герои и сборки, привязанные устройства клиента.",
-  "privacy.collect.p4": "Обезличенные события: какие разделы открыты, показана ли цель, версия клиента и коды ошибок. Если в браузере включено «Не отслеживать», сайт их не отправляет; в клиенте их можно выключить.",
+  "privacy.collect.p3": "Твои настройки: язык, видимость профиля, герои и сборки, привязанные устройства клиента (название, версия и когда устройство было на связи в последний раз).",
+  "privacy.collect.p4": "События по твоему аккаунту: в какие дни и в какие разделы сайта ты заходишь, какая версия клиента стоит и когда он выходил на связь, какие матчи прошли с оверлеем, какие цели тебе показаны и какие выполнены, коды ошибок. Они нужны, чтобы помогать игрокам и улучшать сервис. Видит их только администратор — автор проекта. Если в браузере включено «Не отслеживать», сайт не отправляет события о разделах и целях; в клиенте их можно выключить.",
+  "privacy.collect.p5": "Заметки администратора: если мы с тобой переписывались, администратор может записать короткую заметку и пометить статус («новый», «на связи», «тестер»). Заметки видишь и ты — они попадают в выгрузку данных.",
+  "privacy.guests.h": "Гости сайта",
+  "privacy.guests.p1": "Пока ты не вошёл, мы не ставим cookie и считаем визиты без привязки к человеку: из адреса и браузера получается суточный ключ, по нему нельзя узнать, кто это, и через 48 часов он стирается. Остаются только общие числа по дням: сколько визитов, какие разделы и с какого сайта пришли. Сами адрес и браузер не хранятся. Если включено «Не отслеживать» или Global Privacy Control, мы тебя не считаем вовсе.",
   "privacy.never.h": "Чего мы не собираем",
-  "privacy.never.p1": "IP-адреса (только счётчик запросов на короткое время, чтобы сервер не перегружали), данные о железе, список программ, снимки экрана, чат и то, что ты печатаешь.",
-  "privacy.never.p2": "Рекламы, сторонней аналитики и продажи данных нет. Cookie только рабочие: вход и выбранный язык.",
+  "privacy.never.p1": "IP-адреса: они нужны только на лету — для короткого счётчика запросов, чтобы сервер не перегружали, и для суточного ключа гостя, который стирается через 48 часов. Также не собираем данные о железе, список программ, снимки экрана, чат и то, что ты печатаешь.",
+  "privacy.never.p2": "Рекламы, сторонней аналитики и продажи данных нет. Cookie только рабочие: вход и выбранный язык; гостям при визите они не ставятся.",
   "privacy.keep.h": "Хранение и удаление",
-  "privacy.keep.p1": "Данные хранятся, пока у тебя есть аккаунт. В кабинете, в блоке «Данные», можно выгрузить всё архивом или удалить аккаунт: данные сотрутся насовсем через 7 дней, до этого удаление можно отменить.",
-  "privacy.keep.p2": "Сырые события статистики хранятся до 90 дней, потом остаются только общие сводки без привязки к человеку.",
+  "privacy.keep.p1": "Данные хранятся, пока у тебя есть аккаунт. В кабинете, в блоке «Данные», можно выгрузить всё о себе архивом — включая события и заметки администратора — или удалить аккаунт: всё это сотрётся насовсем через 7 дней, до этого удаление можно отменить.",
+  "privacy.keep.p2": "События по аккаунту хранятся 90 дней, потом остаются только общие сводки без привязки к человеку. Суточный ключ гостя живёт 48 часов.",
   "privacy.public.h": "Открытый профиль",
   "privacy.public.p1": "По умолчанию страница с твоими матчами и разборами открыта всем. В кабинете её можно оставить только по ссылке или закрыть совсем — тогда её видишь только ты.",
   "privacy.third.h": "Кто ещё видит данные",
@@ -1028,14 +1031,17 @@ const EN = {
   "privacy.collect.h": "What we keep",
   "privacy.collect.p1": "Your Steam account: SteamID, name and avatar from your public profile. Sign-in goes through Steam; your Steam password never reaches us.",
   "privacy.collect.p2": "Your public match data from OpenDota and what we compute from it: reviews, goals, charts.",
-  "privacy.collect.p3": "Your settings: language, profile visibility, heroes and builds, linked client devices.",
-  "privacy.collect.p4": "Anonymous events: which sections were opened, whether a goal was shown, the client version and error codes. If your browser has “Do Not Track” on, the site doesn't send them; in the client you can turn them off.",
+  "privacy.collect.p3": "Your settings: language, profile visibility, heroes and builds, linked client devices (name, version and when the device was last online).",
+  "privacy.collect.p4": "Events on your account: which days and which sections of the site you visit, which client version you run and when it was last online, which matches were played with the overlay, which goals were shown to you and which were met, error codes. We need them to help players and improve the service. Only the administrator, the author of the project, can see them. If your browser has “Do Not Track” on, the site doesn't send events about sections and goals; in the client you can turn them off.",
+  "privacy.collect.p5": "Administrator's notes: if we have talked, the administrator may write a short note and set a status (“new”, “in touch”, “tester”). You can see the notes too: they are part of your data export.",
+  "privacy.guests.h": "Site visitors",
+  "privacy.guests.p1": "While you are signed out, we set no cookies and count visits without tying them to a person: your address and browser are turned into a one-day key that can't tell who you are and is erased after 48 hours. Only overall numbers per day remain: how many visits, which sections and which site people came from. The address and browser themselves are not stored. If “Do Not Track” or Global Privacy Control is on, we don't count you at all.",
   "privacy.never.h": "What we never collect",
-  "privacy.never.p1": "IP addresses (only a short-lived request counter so the server isn't overloaded), hardware details, the list of your programs, screenshots, chat and what you type.",
-  "privacy.never.p2": "There are no ads, no third-party analytics and no selling of data. Cookies are functional only: sign-in and the chosen language.",
+  "privacy.never.p1": "IP addresses: they are used only on the fly, for a short request counter so the server isn't overloaded and for the visitor's one-day key, which is erased after 48 hours. We also never collect hardware details, the list of your programs, screenshots, chat and what you type.",
+  "privacy.never.p2": "There are no ads, no third-party analytics and no selling of data. Cookies are functional only: sign-in and the chosen language; visitors who aren't signed in get none.",
   "privacy.keep.h": "Storage and deletion",
-  "privacy.keep.p1": "Your data is kept while you have an account. In your account page, in the “Your data” block, you can export everything as an archive or delete the account: the data is erased for good after 7 days, and until then you can undo the deletion.",
-  "privacy.keep.p2": "Raw statistics events are kept for up to 90 days; after that only overall totals remain, not tied to a person.",
+  "privacy.keep.p1": "Your data is kept while you have an account. In your account page, in the “Your data” block, you can export everything about you as an archive, including events and the administrator's notes, or delete the account: all of it is erased for good after 7 days, and until then you can undo the deletion.",
+  "privacy.keep.p2": "Account events are kept for 90 days; after that only overall totals remain, not tied to a person. A visitor's one-day key lives for 48 hours.",
   "privacy.public.h": "Public profile",
   "privacy.public.p1": "By default the page with your matches and reviews is open to everyone. In your account page you can limit it to people with the link, or close it so that only you can see it.",
   "privacy.third.h": "Who else sees data",
@@ -2896,13 +2902,13 @@ function viewDraft(q) {
 
 /* ---------- Открытая бета: условия, согласие, очередь, импорт, «Начало» ---------- */
 // Версия условий: то же значение сервер хранит в consent_version. Поменял тексты — подними дату здесь и на сервере.
-const TERMS_VERSION = "2026-12-09";
+const TERMS_VERSION = "2026-12-10";
 const ISSUES = "https://github.com/" + REPO + "/issues";
 // Разделы документов: [префикс ключей словаря, число абзацев]; заголовок — .h, абзацы — .p1…
 const LEGAL = {
   terms: [["terms.what", 2], ["terms.beta", 2], ["terms.rules", 2], ["terms.valve", 2], ["terms.liability", 1],
     ["terms.change", 1], ["terms.contact", 1]],
-  privacy: [["privacy.collect", 4], ["privacy.never", 2], ["privacy.keep", 2], ["privacy.public", 1],
+  privacy: [["privacy.collect", 5], ["privacy.guests", 1], ["privacy.never", 2], ["privacy.keep", 2], ["privacy.public", 1],
     ["privacy.third", 1], ["terms.contact", 1]],
 };
 // Ключ раздела вида «terms.what» + «.h» / «.p1»: ветки с буквальными префиксами, чтобы сторож словаря видел их использование.
