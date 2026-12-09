@@ -318,10 +318,10 @@ class DraftPanelTest(unittest.TestCase):
         self.m.handle(st)
         f = self.m.frame()
         self.assertEqual(f["header"]["clock"], "выбор героев")
-        self.assertEqual(f["draft"], {"known": False, "source": "screen", "status": overlay.NO_DRAFT_TEXT, "pick": None, "threat": None,
+        self.assertEqual(f["draft"], {"known": False, "source": "screen", "status": overlay.no_draft_text(), "pick": None, "threat": None,
                                       "tips": [], "enemies": []})
         self.assertEqual(f["note"]["text"], "Не умирай")
-        self.assertIn((overlay.NO_DRAFT_TEXT, overlay.MUTED), f["lines"])
+        self.assertIn((overlay.no_draft_text(), overlay.MUTED), f["lines"])
 
     def test_panel_stays_in_pre_game_and_goes_with_horn(self):
         self.m.handle(draft_state(overlay.PRE_GAME, ["sven"]))
@@ -778,7 +778,7 @@ class WindowDrawTest(unittest.TestCase):
         yield "до горна", {**base, "header": dict(head, clock="до горна"),
                            "note": {"kind": "goal", "label": "Цель на игру",
                                     "text": "До 30‑й минуты держи ритм: после каждой волны сразу переходи к следующему лагерю."},
-                           "draft": {"known": False, "source": None, "status": overlay.NO_DRAFT_TEXT, "enemies": [],
+                           "draft": {"known": False, "source": None, "status": overlay.no_draft_text(), "enemies": [],
                                      "pick": None, "threat": None, "tips": []}}
         yield "конец", {**base, "header": dict(head, clock="45:17"),
                         "end": {"results": [{"minute": 10, "last_hits": 53, "target": 48, "color": overlay.GOOD},

@@ -60,6 +60,8 @@ def write_config(cfg, user, pool=None):
     player = {"account_id": user["account_id"], "name": user["name"] or "Игрок", "anchor_time": user["created"]}
     player.update({k: own[k] for k in ANCHOR if k in own})
     conf["players"] = [player]
+    lang = user["lang"] if "lang" in user.keys() else "ru"
+    conf["lang"] = lang if lang in ("ru", "en") else "ru"  # язык разбора ai.py
     root = os.path.join(cfg.data, "_catalog")
     if os.path.exists(os.path.join(root, "current.json")):  # героев и эталоны collect.py берёт из каталога
         conf["heroes"] = {}

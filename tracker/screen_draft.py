@@ -30,10 +30,11 @@ except ImportError:
     from .icons import CDN, CONST_PATH, TIMEOUT_SEC, load_const, lower_thread_priority
 
 try:
+    import i18n
     import overlay_trace
     import paths
 except ImportError:
-    from . import overlay_trace, paths
+    from . import i18n, overlay_trace, paths
 
 ROOT = paths.ROOT
 CACHE_DIR = paths.CACHE_DIR
@@ -880,7 +881,7 @@ def _capture_screen(user32, gdi32, RECT, BITMAPINFOHEADER, hwnd, origin, client,
                     continue
                 name = (window.get("title") or window.get("class") or "").strip()[:24]
                 return _fail("полосу пиков перекрывает другое окно поверх Dota 2", client=client,
-                             hint="мешает окно «%s»" % name if name else "мешает окно поверх игры",
+                             hint=i18n.t("ov.trouble.window", name=name) if name else i18n.t("ov.trouble.over"),
                              area=[left, top, left + width, top + height], window=window)
     else:
         return _fail("слишком много окон поверх Dota 2", client=client)

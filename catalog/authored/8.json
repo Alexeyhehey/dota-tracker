@@ -18,7 +18,9 @@
     {
       "until": 16,
       "mode": "пассивно",
+      "mode_en": "passive",
       "goal": "Фарм линии и леса, Blade Fury от ганков; добивание по цели",
+      "goal_en": "Farm lane and jungle, Blade Fury against ganks; last hit on target",
       "items": [
         "power_treads|phase_boots",
         "bfury|maelstrom|mjollnir|gleipnir"
@@ -27,7 +29,9 @@
     {
       "until": 28,
       "mode": "агрессивно",
+      "mode_en": "aggressive",
       "goal": "Сносим вышки сплитом, Omnislash в драку, когда враг прожал контроль",
+      "goal_en": "Split-push towers, Omnislash into fights once the enemy has used control",
       "items": [
         "manta"
       ]
@@ -35,7 +39,9 @@
     {
       "until": null,
       "mode": "агрессивно",
+      "mode_en": "aggressive",
       "goal": "Играем вокруг Рошана и драк, BKB до входа",
+      "goal_en": "Play around Roshan and fights, BKB before you go in",
       "items": [
         "skadi",
         "black_king_bar",

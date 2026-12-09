@@ -16,7 +16,9 @@
     {
       "until": 18,
       "mode": "пассивно",
+      "mode_en": "passive",
       "goal": "Фарм линии без смертей, добивание по цели; Haunt только на верное убийство",
+      "goal_en": "Farm the lane without dying, last hit on target; Haunt only for a sure kill",
       "items": [
         "power_treads",
         "radiance"
@@ -25,7 +27,9 @@
     {
       "until": 30,
       "mode": "пассивно",
+      "mode_en": "passive",
       "goal": "Иллюзии Манты фармят линии, сам — безопасные леса; в драку после контроля врага",
+      "goal_en": "Manta illusions farm the lanes, you farm the safe jungle; fight after the enemy's control is used",
       "items": [
         "manta",
         "black_king_bar"
@@ -34,7 +38,9 @@
     {
       "until": null,
       "mode": "агрессивно",
+      "mode_en": "aggressive",
       "goal": "Haunt на каждую драку, давим вышки командой, Рошан",
+      "goal_en": "Haunt every fight, push towers as a team, Roshan",
       "items": [
         "skadi",
         "butterfly",
