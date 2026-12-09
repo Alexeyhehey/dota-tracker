@@ -4,6 +4,7 @@ python tracker/gsi_setup.py --check | --install [--port N] | --uninstall | --pri
 
 Пишем только свой файл с маркером; localconfig.vdf, чужие cfg и legacy gamestate_integration_tracker.cfg не трогаем.
 Токен в --print не показывается. Только стандартная библиотека."""
+import glob
 import os
 import re
 import secrets
@@ -44,6 +45,47 @@ def steam_roots(read_registry=winreg_read):
         if value and os.path.normpath(value) not in roots:
             roots.append(os.path.normpath(value))
     return roots
+
+
+STEAM_PERF_TOP = (1, 2)  # углы монитора производительности Steam: 1 — левый верхний, 2 — правый верхний (3, 4 — низ)
+STEAM_PERF_WIDE = 3      # с этой подробности полоса монитора широкая и заходит на портреты героев
+
+
+def steam_perf_monitor(account=None, roots=None):
+    """Монитор производительности Steam: {"corner", "level", "hotkey"} или None (выключен, не нашли).
+
+    Steam рисует его ВНУТРИ кадра игры (оверлей встраивается в Dota), поэтому никакая съёмка окна его не убирает:
+    если он сверху, он закрывает портреты врагов. Настройка — userdata/<account>/config/localconfig.vdf;
+    без account берём самый свежий файл (обычно текущий пользователь)."""
+    roots = steam_roots() if roots is None else roots
+    who = str(account) if account and str(account).isdigit() else "*"
+    files = [f for r in roots for f in glob.glob(os.path.join(r, "userdata", who, "config", "localconfig.vdf"))]
+    if not files:
+        return None
+    try:
+        path = max(files, key=os.path.getmtime)
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return None
+
+    def value(name):
+        m = re.search(r'"%s"\s+"([^"]*)"' % name, text)
+        return m.group(1) if m else ""
+
+    try:
+        corner, level = int(value("InGameOverlayShowFPSCorner") or 0), int(value("InGameOverlayShowFPSDetailLevel") or 0)
+    except ValueError:
+        return None
+    if not corner:
+        return None
+    hotkey = value("InGameOverlayShowFPSHotKey")
+    return {"corner": corner, "level": level, "hotkey": hotkey[4:] if hotkey.startswith("KEY_") else hotkey}
+
+
+def steam_perf_over_heroes(perf):
+    """True — монитор Steam сверху и широкий: закроет полосу героев."""
+    return bool(perf) and perf["corner"] in STEAM_PERF_TOP and perf["level"] >= STEAM_PERF_WIDE
 
 
 def parse_kv(text):

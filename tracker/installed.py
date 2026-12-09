@@ -127,6 +127,23 @@ class Installed:
             self.exit_code = launcher.RESTART
 
 
+def overlay_tip_text(tip):
+    """Совет про оверлей внутри кадра: {"steam": "F1"} — точный про монитор Steam, True — общий, пусто — нет."""
+    if isinstance(tip, dict) and "steam" in tip:
+        return i18n.t("win.tip.steam_perf", hotkey=tip["steam"] or "F1")
+    return i18n.t("win.tip.overlay") if tip else ""
+
+
+def steam_perf_tip(account, saw_overlay, perf_monitor=None):
+    """Какой совет показать. Монитор Steam широкий и сверху — советуем сразу, ещё до драфта; перекрытие замечено —
+    точный совет, если монитор Steam сверху, иначе общий; иначе None."""
+    perf = (perf_monitor or gsi_setup.steam_perf_monitor)(account)
+    top = bool(perf) and perf["corner"] in gsi_setup.STEAM_PERF_TOP
+    if gsi_setup.steam_perf_over_heroes(perf) or (saw_overlay and top):
+        return {"steam": perf["hotkey"]}
+    return True if saw_overlay else None
+
+
 def update_events(before, seen):
     """Итоги обновлений для статистики: [(старая, новая, успех)] и обновлённый список уже отправленных провалов.
     Успех — эта версия была кандидатом и прожила минуту; провал — версия попала в bad (лаунчер откатил)."""
@@ -238,7 +255,7 @@ def panel_view(st):
                    "primary": False}
     return {"summary": summary, "ready": not todo, "steps": steps, "rows": rows,
             "overlay_note": notes.get("overlay") or (i18n.t("win.restart_note") if st["restart"] else "")
-            or (i18n.t("win.tip.overlay") if st.get("overlay_tip") else ""),
+            or overlay_tip_text(st.get("overlay_tip")),
             "restart": restart,
             "version": i18n.t("win.version", v=st["version"], note=notes.get("update") or i18n.t("win.channel")),
             "check": {"key": "check", "text": i18n.t("win.check"), "primary": False,
@@ -498,8 +515,12 @@ class Panel:
         seen = getattr(self, "overlay_seen", None)
         if seen is not None and not self.overlay_tip:
             try:
-                self.overlay_tip = bool(seen())
-            except Exception:  # noqa: BLE001 — сбой съёмки не должен ломать окно
+                saw = bool(seen())
+                account = self.profile and self.profile.get("account_id")
+                if saw or account != getattr(self, "perf_checked", 0):  # настройку Steam читаем раз на аккаунт
+                    self.perf_checked = account
+                    self.overlay_tip = steam_perf_tip(account, saw) or False
+            except Exception:  # noqa: BLE001 — сбой съёмки или чтения настроек Steam не должен ломать окно
                 pass
         self.client.tick(self.idle() and not self.busy)
         if self.client.exit_code:

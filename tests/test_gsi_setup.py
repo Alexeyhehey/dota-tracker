@@ -89,6 +89,45 @@ class SteamTest(unittest.TestCase):
             self.assertEqual(gsi_setup.steam_roots(lambda *a: None), [])
 
 
+LOCALCONFIG = """"UserLocalConfigStore"
+{
+	"system"
+	{
+		"InGameOverlayShowFPSCorner"		"%s"
+		"InGameOverlayShowFPSScaling"		"1.000000"
+		"InGameOverlayShowFPSDetailLevel"		"4"
+		"InGameOverlayShowFPSHotKey"		"KEY_F1"
+	}
+}
+"""
+
+
+class SteamPerfMonitorTest(unittest.TestCase):
+    """Монитор производительности Steam рисуется внутри кадра Dota: читаем его место из localconfig.vdf."""
+
+    def make(self, root, account, corner):
+        folder = os.path.join(root, "userdata", account, "config")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "localconfig.vdf"), "w", encoding="utf-8") as f:
+            f.write(LOCALCONFIG % corner)
+
+    def test_reads_corner_level_and_hotkey(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertIsNone(gsi_setup.steam_perf_monitor("149662075", [root]))  # Steam без userdata
+            self.make(root, "149662075", 1)
+            self.make(root, "277334988", 0)
+            perf = gsi_setup.steam_perf_monitor("149662075", [root])
+            self.assertEqual(perf, {"corner": 1, "level": 4, "hotkey": "F1"})
+            self.assertTrue(gsi_setup.steam_perf_over_heroes(perf))
+            self.assertIsNone(gsi_setup.steam_perf_monitor("277334988", [root]))  # выключен
+            self.assertIsNone(gsi_setup.steam_perf_monitor("1", [root]))          # чужого аккаунта нет
+            old = os.path.join(root, "userdata", "277334988", "config", "localconfig.vdf")
+            os.utime(old, (1, 1))
+            self.assertEqual(gsi_setup.steam_perf_monitor(None, [root])["corner"], 1)  # без аккаунта — свежий файл
+            self.assertFalse(gsi_setup.steam_perf_over_heroes({"corner": 3, "level": 4, "hotkey": ""}))
+            self.assertFalse(gsi_setup.steam_perf_over_heroes(None))
+
+
 class InstallTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
