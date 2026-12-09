@@ -43,7 +43,8 @@ class Element {
     };
   }
   addEventListener(event, fn) { this.events[event] = fn; }
-  focus(options) { this.focusOptions = options; }
+  focus(options) { this.focusOptions = options; this.focused = (this.focused || 0) + 1; }
+  contains(node) { return [...this.walk()].includes(node); }
   *walk() {
     yield this;
     for (const node of this.childNodes) if (node instanceof Element) yield* node.walk();
@@ -64,7 +65,7 @@ function setup(responses = [], api = {}) {
   const foot = new Element("footer");
   const byId = { foot };
   const document = { createElement: (tag) => new Element(tag), createElementNS: (_, tag) => new Element(tag),
-    title: "", getElementById: (id) => id.startsWith("match-filter-")
+    title: "", handlers: {}, addEventListener(type, fn) { this.handlers[type] = fn; }, getElementById: (id) => id.startsWith("match-filter-")
       ? find(byId.app, (node) => node.id === id) : (byId[id] ??= new Element(id)) };
   const location = { hash: "", assigned: [], assign(url) { this.assigned.push(url); } };
   const requests = [], calls = [];
@@ -1078,22 +1079,28 @@ function spectre(t) {
   return "9129679117";
 }
 
-test("Чистая победа 9129679117: цель «закрепи лучшее» с парой «твоя норма → цель», а не «сравни смерти»", async () => {
+test("Чистая победа 9129679117: цель «закрепи» по числам страницы героя, а не «сравни смерти»", async () => {
   const t = setup();
   t.stored.delete("dt_detail");
   const id = spectre(t);
+  // крипы к 10-й: сейчас 57 при цели 57 — уже норма; крипы к 20-й: 142,2 при цели 152 — берётся она
   const goal = find(t.viewMatch(id), (n) => n.className === "match-next-goal");
-  assert.match(goal.textContent, /Закрепи уровень лучшей четверти профи: 57\+ крипов к 10-й минуте\./);
+  assert.match(goal.textContent, /Закрепи: 152\+ крипов к 20‑й минуте, как в этой игре\./);
   assert.doesNotMatch(goal.textContent, /сравни/);
-  assert.equal(find(goal, (n) => n.className === "goal-pair num").textContent, "50твоя норма→57цель");
+  assert.equal(find(goal, (n) => n.className === "goal-pair num").textContent, "142твоя норма→152цель");
   assert.ok(find(goal, (n) => /goal-bar/.test(n.className || "")));
-  // норма уже на уровне крипов к 10-й — берётся следующий хороший флаг (крипы к 20-й: 126 → 152)
-  t.S.p.heroes[67].avg.last10.lh10 = 60;
-  assert.match(t.viewMatch(id).textContent, /152\+ крипов к 20-й минуте.*126твоя норма→152цель/);
-  // без нормы на герое — та же цель словами, без пары
+  // все крипы и предмет на цели — смерти по личной цели героя (как в ветке bad/warn), не по своему порогу
+  const goals = t.S.p.heroes[67].goals;
+  goals.find((g) => g.key === "lh20").value = 160;
+  goals.find((g) => g.key === "lh30").value = 290;
+  assert.match(t.viewMatch(id).textContent, /Закрепи: не больше 4 смертей за игру\..*5,2твоя норма→4цель/);
+  // без целей героя — avg.last10 и уровень из флага
+  delete t.S.p.heroes[67].goals;
+  assert.match(t.viewMatch(id).textContent, /57\+ крипов к 10‑й минуте.*50твоя норма→57цель/);
+  // без нормы вовсе — та же цель словами, без пары
   delete t.S.p.heroes[67].avg;
   const bare = t.viewMatch(id);
-  assert.match(bare.textContent, /Закрепи уровень лучшей четверти профи: 57\+ крипов к 10-й/);
+  assert.match(bare.textContent, /Закрепи: 57\+ крипов к 10‑й/);
   assert.equal(find(bare, (n) => n.className === "goal-pair num"), undefined);
   // хороших флагов нет — прежний запасной текст
   t.S.p.matches[0].flags = [];
@@ -1101,7 +1108,18 @@ test("Чистая победа 9129679117: цель «закрепи лучше
   t.useLang("en");
   t.S.p.heroes[67] = structuredClone(SPECTRE.hero);
   t.S.p.matches = [structuredClone(SPECTRE.match)];
-  assert.match(t.viewMatch(id).textContent, /Make it your usual: 57\+ last hits by minute 10.*50your usual→57goal/);
+  assert.match(t.viewMatch(id).textContent, /Make it your usual: 152\+ last hits by minute 20.*142your usual→152goal/);
+});
+
+test("«Закрепи» — только на чистой катке: предупреждение, которого разбор не показывает, его отменяет", () => {
+  const t = setup();
+  const id = spectre(t);
+  t.S.p.matches[0].flags.push({ id: "R-EVASION", sev: "warn", text: "У врага уклонение (Phantom Assassin), а MKB не было.", ev: {} });
+  const text = t.viewMatch(id).textContent;
+  assert.doesNotMatch(text, /Закрепи/);
+  assert.match(text, /сравни число смертей с этой игрой \(1\)/);
+  t.S.p.matches[0].flags.at(-1).id = "R-CSTOTAL";
+  assert.doesNotMatch(t.viewMatch(id).textContent, /Закрепи/);
 });
 
 test("Цель «закрепи» не шлёт goal_shown: сервер (usage.goal_of) её пока не проверяет", async () => {
@@ -1166,6 +1184,20 @@ test("Шапка на телефоне: «Подробно» и «Меню» в 
   assert.ok(t.byId.top.classList.contains("open"));
   t.setNav("home");  // смена страницы закрывает меню
   assert.equal(t.byId.top.classList.contains("open"), false);
+  // Escape закрывает и возвращает фокус на кнопку; клик вне шапки закрывает, клик внутри — нет
+  const again = button(t.byId.tools, "Меню");
+  again.events.click();
+  t.document.handlers.keydown({ key: "Escape" });
+  assert.equal(t.byId.top.classList.contains("open"), false);
+  assert.equal(again.attrs["aria-expanded"], "false");
+  assert.equal(again.focused, 1);
+  again.events.click();
+  t.byId.top.append(t.byId.nav);
+  t.document.handlers.click({ target: t.byId.nav });
+  assert.ok(t.byId.top.classList.contains("open"));
+  t.document.handlers.click({ target: t.byId.app });
+  assert.equal(t.byId.top.classList.contains("open"), false);
+  assert.equal(again.focused, 1);
 });
 
 /* ---------- язык: русский и английский ---------- */

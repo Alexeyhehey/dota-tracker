@@ -121,12 +121,12 @@ const RU = {
   "mu.few": "Пока мало игр: нужно минимум 2 против одного героя.",
   "th.hero": "Герой",
   "matches.title": "Матчи",
-  "matches.none": "Матчей пока нет. Проверьте, что общедоступная история матчей включена в Dota 2.",
+  "matches.none": "Матчей пока нет. Проверь, что общедоступная история матчей включена в Dota 2.",
   "filters.aria": "Фильтры матчей",
   "filter.all": "Все герои",
   "filter.ranked": "Только рейтинг",
   "matches.shown": "Показано {a} из {b}",
-  "matches.empty": "Под фильтр ничего не подошло. Сбросьте фильтр: «Все герои».",
+  "matches.empty": "Под фильтр ничего не подошло. Сбрось фильтр: «Все герои».",
   "matches.legend": "Флаги: красный — плохо, оранжевый — внимание, зелёный — хорошо, синий — справка.",
   "th.date": "Дата",
   "th.result": "Итог",
@@ -164,13 +164,13 @@ const RU = {
   "wait.limit": "Лимит запросов {name}, жду {n} с…",
   "wait.down": "{name} временно недоступен ({s}), жду {n} с…",
   "key.ph.saved": "можно использовать сохранённый ключ",
-  "key.ph.new": "вставьте API-ключ",
+  "key.ph.new": "вставь API-ключ",
   "key.run": "Разобрать",
   "key.save": "Сохранить ключ",
   "key.forget": "Забыть ключ",
   "key.help.pre": "Бесплатный ключ: ",
   "key.help.post": ". Ключ уходит только в выбранный сервис прямо из твоего браузера; на наш сайт и в репозиторий он не попадает.",
-  "key.need": "Вставьте ключ.",
+  "key.need": "Вставь ключ.",
   "key.saved.local": "Ключ сохранён в этом браузере.",
   "key.saved.session": "Ключ сохранён до закрытия страницы.",
   "key.intro.run": "Разбери катку своим ключом прямо здесь:",
@@ -194,7 +194,7 @@ const RU = {
   "ng.gpm": "В следующей игре на этом герое попробуй вернуться к своей норме — {n} GPM.",
   "ng.cmp": "После следующей игры на этом герое сравни число смертей с этой игрой ({n}).",
   "ng.fallback": "Отметь в следующей игре число добитых крипов к 10-й минуте.",
-  "ng.keep.farm": "Закрепи уровень лучшей четверти профи: {n}+ крипов к {m}-й минуте.",
+  "ng.keep.farm": "Закрепи: {n}+ крипов к {m}‑й минуте, как в этой игре.",
   "ng.keep.item": "Закрепи тайминг: {item} не позднее {n} мин.",
   "ng.keep.deaths": "Закрепи: не больше {n} смертей за игру.",
   "goalcard.usual": "твоя норма",
@@ -240,7 +240,7 @@ const RU = {
   "ab.extra": "Разбор ИИ (два варианта)",
   "draft.title": "Драфт",
   "draft.nodata": "Данных драфта пока нет: файл draft.json появится после ближайшего обновления.",
-  "draft.nopool": "Добавьте героев в пул, чтобы получить рекомендации.",
+  "draft.nopool": "Добавь героев в пул, чтобы получить рекомендации.",
   "draft.lead": "Отметь героев врага — скажу, кого из твоих брать и что собрать.",
   "draft.enemies.aria": "Герои врага",
   "draft.add": "Добавить врага",
@@ -334,12 +334,12 @@ const RU = {
   "vis.link": "По ссылке",
   "vis.private": "Только я",
   "vis.public.hint": "Страницу с твоими матчами может открыть любой.",
-  "vis.link.hint": "Страницу видишь ты и те, кому ты дал ссылку.",
+  "vis.link.hint": "Страницу видишь ты и те, у кого есть ссылка.",
   "vis.private.hint": "Страницу видишь только ты и твоё приложение.",
   "vis.share": "Ссылка: ",
   "vis.fail": "Не получилось сохранить, попробуй ещё раз.",
   "pool.manual": "Свой список: ",
-  "pool.auto": "Подбираем сами — до 5 героев, на которых ты чаще играл за 60 дней: ",
+  "pool.auto": "Подбираем сами — до 5 твоих самых частых героев за 60 дней: ",
   "pool.empty": "появятся после импорта матчей.",
   "pool.edit": "Выбрать своих",
   "pool.reset": "Вернуть автоподбор",
@@ -375,7 +375,7 @@ const RU = {
   "ab.mine": "Твои голоса",
   "ab.all": "Все игроки",
   "ab.minemat": "Твои голоса по матчам",
-  "ab.novotes": "Ты ещё не голосовал. Открой катку с предупреждениями, нажми «Разобрать» и выбери лучший вариант.",
+  "ab.novotes": "Голосов пока нет. Открой катку с предупреждениями, нажми «Разобрать» и выбери лучший вариант.",
   "ab.th.match": "Матч",
   "ab.th.vote": "Голос",
   "ab.title": "A/B-эксперимент разборов",
@@ -416,7 +416,7 @@ const RU = {
   "foot.dev": "Для разработчиков",
   "foot.bench": "; эталоны профи: {s}",
   "foot.rules": "Версия правил: {v}",
-  "init.fail.pre": "Не удалось загрузить статистику матчей. Проверьте соединение и ",
+  "init.fail.pre": "Не удалось загрузить статистику матчей. Проверь соединение и ",
   "init.fail.link": "обнови страницу",
 };
 /* i18n:ru:end */
@@ -596,7 +596,7 @@ const EN = {
   "ng.gpm": "In your next game on this hero, try to get back to your usual {n} GPM.",
   "ng.cmp": "After your next game on this hero, compare your deaths with this one ({n}).",
   "ng.fallback": "In your next game, note your last hits at minute 10.",
-  "ng.keep.farm": "Make it your usual: {n}+ last hits by minute {m}, the pro top-quarter level.",
+  "ng.keep.farm": "Make it your usual: {n}+ last hits by minute {m}, like in this game.",
   "ng.keep.item": "Make this timing your usual: {item} by minute {n}.",
   "ng.keep.deaths": "Make it your usual: {n} deaths or fewer per game.",
   "goalcard.usual": "your usual",
@@ -916,7 +916,7 @@ function goldFact(m) {
   return fact(`${Math.round(g.kill / min)} / ${Math.round(g.farm / min)}`, t("fact.gold"));
 }
 // Иконка предмета; если подпись — не его имя, имя видно по наведению, фокусу и касанию (data-name в style.css).
-function iconFig(key, label) {
+function iconFig(key, label, focusable = true) {
   const f = h("figure");
   const name = itemName(key), icon = img("items", key, "iimg");
   add(f, icon);
@@ -925,7 +925,17 @@ function iconFig(key, label) {
   if (label !== name && S.c.items[key]) {
     icon.title = "";
     f.setAttribute("data-name", name);
-    f.setAttribute("tabindex", "0");
+    if (focusable) f.setAttribute("tabindex", "0");
+    // у края экрана подсказка прижимается к иконке, а не выезжает за край
+    const edge = () => {
+      const box = f.getBoundingClientRect?.(), width = document.documentElement?.clientWidth;
+      if (!box || !width) return;
+      const half = (name.length * 7 + 18) / 2, mid = (box.left + box.right) / 2;
+      f.classList.toggle("tip-start", mid - half < 12);
+      f.classList.toggle("tip-end", mid + half > width - 12);
+    };
+    f.addEventListener("mouseenter", edge);
+    f.addEventListener("focus", edge);
   }
   return f;
 }
@@ -1736,7 +1746,7 @@ function matchAi(as, m, id) {
 
 const FARM_CHECKPOINT = /^R-CS(10|20|30)$/;
 
-function nextMatchGoal(m, concerns, good = []) {
+function nextMatchGoal(m, concerns, good = [], clean = false) {
   for (const { id, ev } of concerns) {
     if (id === "R-DEATHS" && Number.isFinite(m.d) && m.d > 0) {
       const personal = S.p.heroes?.[m.hero]?.goals?.find((g) => g.key === "d")?.target;
@@ -1757,31 +1767,42 @@ function nextMatchGoal(m, concerns, good = []) {
       return { rule: id, now: m.gpm, target, text: t("ng.gpm", { n: target }) };
     }
   }
-  return keepGoal(m, good) || (Number.isFinite(m.d) ? { text: t("ng.cmp", { n: fmt(m.d) }) } : { text: t("ng.fallback") });
+  return (clean && keepGoal(m, good)) || (Number.isFinite(m.d) ? { text: t("ng.cmp", { n: fmt(m.d) }) } : { text: t("ng.fallback") });
 }
 
-// Порог «хорошо» у R-DEATHS в tracker/rules.py: не больше 3 смертей за игру от 20 минут.
-const KEEP_DEATHS = 3;
-// Чистая катка (bad и warn нет): цель — сделать лучшее из неё нормой. Пара «сейчас → цель» — твоя норма на герое
-// за последние 10 игр против уровня из хорошего флага. Порядок флагов из rules.py (крипы 10/20/30, предметы, смерти):
-// первым идёт то, что меньше зависит от исхода; берётся первое, до чего норма ещё не дотягивает.
-// Цель без rule: сервер (usage.goal_of) такие цели пока не проверяет, поэтому и goal_shown о них не шлётся.
+// Чистая катка (в исходных флагах ни bad, ни warn): цель — сделать лучшее из неё нормой. Числа — те же, что на
+// странице героя: «сейчас» — goals[key].value (среднее за последние игры), цель — goals[key].norm ?? target
+// (у смертей — личная цель, как в ветке concerns); без целей героя — avg.last10 и уровень из флага.
+// Порядок флагов из rules.py (крипы 10/20/30, предметы, смерти): берётся первая метрика, хорошая в этой катке,
+// до цели которой игрок обычно не дотягивает. Цель без rule: сервер (usage.goal_of) такие цели пока не проверяет,
+// поэтому и goal_shown о них не шлётся.
 function keepGoal(m, good) {
-  const norm = S.p.heroes?.[m.hero]?.avg?.last10 || {};
+  const hero = S.p.heroes?.[m.hero] || {};
+  const goals = Object.fromEntries((hero.goals || []).filter((g) => g?.key).map((g) => [g.key, g]));
+  const avg = hero.avg?.last10 || {};
+  const pick = (key, fallbackTarget) => {
+    const g = goals[key];
+    const target = Number.isFinite(g?.norm) ? g.norm : Number.isFinite(g?.target) ? g.target : fallbackTarget;
+    const now = Number.isFinite(g?.value) ? g.value : avg[key];
+    return { now: Number.isFinite(now) ? now : null, target };
+  };
   const options = [];
   for (const { id, ev } of good) {
     const minute = FARM_CHECKPOINT.exec(id)?.[1];
     if (minute && Number.isFinite(ev?.pro_p75)) {
-      const target = Math.ceil(ev.pro_p75), usual = norm["lh" + minute];
-      options.push({ keep: id, now: Number.isFinite(usual) ? Math.round(usual) : null, target, more: true,
-        text: t("ng.keep.farm", { n: target, m: minute }) });
+      const { now, target } = pick("lh" + minute, ev.pro_p75);
+      const n = Math.ceil(target);
+      options.push({ keep: id, now: now == null ? null : Math.round(now), target: n, more: true,
+        text: t("ng.keep.farm", { n, m: minute }) });
     } else if ((id === "R-CORE" || id === "R-BOOTS") && ev?.item && Number.isFinite(ev.pro_median)) {
-      const usual = norm[id === "R-CORE" ? "core" : "boots"];
-      options.push({ keep: id, now: Number.isFinite(usual) ? usual : null, target: ev.pro_median, more: false,
-        text: t("ng.keep.item", { item: itemName(ev.item), n: fmt(ev.pro_median) }) });
+      const { now, target } = pick(id === "R-CORE" ? "core" : "boots", ev.pro_median);
+      options.push({ keep: id, now, target, more: false, text: t("ng.keep.item", { item: itemName(ev.item), n: fmt(target) }) });
     } else if (id === "R-DEATHS" && Number.isFinite(m.d)) {
-      options.push({ keep: id, now: Number.isFinite(norm.d) ? Math.round(norm.d) : null, target: KEEP_DEATHS, more: false,
-        text: t("ng.keep.deaths", { n: KEEP_DEATHS }) });
+      const personal = goals.d?.target;
+      if (!Number.isInteger(personal) || personal < 0) continue;  // без личной цели по смертям не придумываем свою
+      const now = Number.isFinite(goals.d.value) ? goals.d.value : avg.d;
+      options.push({ keep: id, now: Number.isFinite(now) ? now : null, target: personal, more: false,
+        text: t("ng.keep.deaths", { n: personal }) });
     }
   }
   const best = options.find((o) => o.now != null && (o.more ? o.now < o.target : o.now > o.target));
@@ -1803,6 +1824,8 @@ function reviewOf(m) {
   });
   const concerns = [...flags.filter((f) => f.sev === "bad"), ...flags.filter((f) => f.sev === "warn")];
   const good = flags.filter((f) => f.sev === "good");
+  // «закрепи» — только если правила вообще ничего не нашли (и среди флагов, которых разбор не показывает: R-CSTOTAL, R-EVASION…)
+  const clean = !(m.flags || []).some((f) => f.sev === "bad" || f.sev === "warn");
   const findings = [...concerns, ...good];
   // наблюдение: текст и оценка (точка цвета + слово для диктора); итоги матча без оценки
   const observed = findings.map((f) => ({ flag: f, sev: f.sev, text: f.id === "R-DEATHS" && Number.isFinite(m.d)
@@ -1815,7 +1838,7 @@ function reviewOf(m) {
     observed.push({ text: t("obs.gpm", { n: fmt(m.gpm) }) });
   }
   if (Number.isFinite(m.lh)) observed.push({ text: t("obs.lh", { n: fmt(m.lh) }) });
-  return { farm, purchases, observed: observed.slice(0, 3), goal: nextMatchGoal(m, concerns, good) };
+  return { farm, purchases, observed: observed.slice(0, 3), goal: nextMatchGoal(m, concerns, good, clean) };
 }
 
 // Знак продукта: одна цель, число «сейчас → цель» и полоска, насколько до неё близко.
@@ -1873,9 +1896,6 @@ function matchHead(m, full) {
       add(h("p", "mhead-meta"), h("span", "res " + (m.win == null ? "muted" : m.win ? "win" : "loss"), outcomeText(m.win)),
         h("span", "muted num", dt(m.t, true)), m.ranked ? h("span", "badge rk", t("badge.ranked")) : h("span", "badge", t("badge.normal")),
         full ? h("span", "muted replay-label", replayLabel(m)) : null)));
-  // у портрета пустой alt: имя героя уже в заголовке
-  const portrait = hd.childNodes[0];
-  if (portrait) { portrait.alt = ""; portrait.title = ""; }
   return hd;
 }
 
@@ -1959,7 +1979,7 @@ function viewMatch(id) {
     m.en.forEach((e) => {
       const r = h("div", "enemy");
       const icons = h("div", "icons");
-      ((m.eni || {})[e] || []).forEach((k) => icons.append(iconFig(k)));
+      ((m.eni || {})[e] || []).forEach((k) => icons.append(iconFig(k, undefined, false)));
       add(r, heroCell(e), icons);
       es.append(r);
     });
@@ -2702,6 +2722,24 @@ function setLang(code) {
   footer();
   render(false, true);
 }
+// Меню шапки на телефоне: Escape закрывает и возвращает фокус на кнопку, клик вне шапки — просто закрывает.
+let menuButton = null, menuWired = false;
+function closeMenu(refocus) {
+  const top = document.getElementById("top");
+  if (!top.classList?.contains("open")) return false;
+  top.classList.remove("open");
+  menuButton?.setAttribute("aria-expanded", "false");
+  if (refocus) menuButton?.focus();
+  return true;
+}
+function wireMenu() {
+  if (menuWired || !document.addEventListener) return;
+  menuWired = true;
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeMenu(true); });
+  document.addEventListener("click", (event) => {
+    if (!document.getElementById("top").contains?.(event.target)) closeMenu(false);
+  });
+}
 function setNav(route) {
   const nav = document.getElementById("nav");
   nav.textContent = "";
@@ -2745,7 +2783,9 @@ function setNav(route) {
     const open = top.classList?.toggle("open");
     menu.setAttribute("aria-expanded", String(!!open));
   });
+  menuButton = menu;
   tools.append(toggle, menu);
+  wireMenu();
   const acct = document.getElementById("acct");
   acct.textContent = "";
   acct.append(langSwitch());
