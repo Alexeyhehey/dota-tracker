@@ -943,7 +943,8 @@ test("Кабинет — герои: авто-пул, свой список из
   assert.equal(boxes[2].checked, false);  // третий не влез в предел 2
   assert.match(root.textContent, /не больше 2 героев/);
   await click(root, "Сохранить");
-  assert.deepEqual(t.calls.at(-1), { url: "/api/me/heroes", method: "PUT", body: { heroes: [{ hero_id: 1 }, { hero_id: 8 }] } });
+  assert.deepEqual(t.calls.at(-1), { url: "/api/me/heroes", method: "PUT",
+    body: { heroes: [{ hero_id: 1, pos: null }, { hero_id: 8, pos: null }] } });
   assert.match(root.textContent, /Свой список: Juggernaut, Anti-Mage/);
   await click(root, "Вернуть автоподбор");
   assert.deepEqual(t.calls.at(-1).body, { heroes: [] });
@@ -1373,4 +1374,188 @@ test("Английский — разбор своим ключом просит
   assert.equal(bad.c.result, 1);
   const wrong = t.checkReply(JSON.stringify({ summaryRu: "You won the game.", goals: [{ ruleId: "R-DEATHS", actionRu: "Wait.", whyRu: "Ok." }], abstain: false }), facts);
   assert.equal(wrong.c.result, 0, "исход «поражение» нельзя назвать победой по-английски");
+});
+
+/* ---------- позиции 1–5 (design/roles-contract.md) ---------- */
+const SUPPORT_HERO = () => ({
+  pos: 5, pos_source: "manual", support: true, games: 14, wins: 8, decided: 14, last10: [6, 10],
+  goals: [
+    { key: "d", label: "Смертей за игру", label_en: "Deaths per game", target: 4, target_note: "личная цель",
+      target_note_en: "personal goal", norm: null, value: 2.4, more: false, ok: true },
+    { key: "kp", label: "Участие в убийствах, %", label_en: "Kill participation, %", target: 61.5,
+      target_note: "личная норма, 12 игр", target_note_en: "personal norm, 12 games", norm: null, value: 55.2, n: 5, more: true, ok: false },
+    { key: "wards", label: "Вардов за игру", label_en: "Wards per game", target: 7.2, target_note: "личная норма, 6 игр",
+      target_note_en: "personal norm, 6 games", norm: null, value: 9, n: 5, more: true, ok: true },
+    // старый снимок мог прислать кор-цель — на 4–5 её не показываем
+    { key: "lh10", label: "Крипы к 10-й минуте", target: 51, target_note: "медиана профи", norm: 60, value: 12, more: true, ok: false },
+  ],
+  series: [{ t: 1, d: 3, gpm: 300, kp: 60, wards: 8 }, { t: 2, d: 2, gpm: 280, kp: 50, wards: 10 }],
+  avg: { last10: { gpm: 290, d: 2.5 } }, items: [], matchups: [],
+});
+
+test("Позиции — герой: позиция и её источник под именем; у поддержки цели kp/варды, без крипов и «профи»", () => {
+  const t = setup();
+  t.S.c.heroes[86] = ["Rubick"];
+  t.S.p.heroes[86] = SUPPORT_HERO();
+  t.S.bench = { heroes: { 86: { gpm: [520], lh: { 10: [51], 20: [120], 30: [160] }, timing: {} } } };
+  const root = t.viewHero("86");
+  const head = find(root, (n) => n.className === "hero-pos");
+  assert.equal(head.textContent, "Позиция 5 · полная поддержка · выбрано вручную");
+  const goals = [...root.walk()].filter((n) => /^goal( focus)?$/.test(n.className || ""));
+  assert.deepEqual(goals.map((g) => g.childNodes[0].textContent), ["Смертей за игру", "Участие в убийствах, %", "Вардов за игру"]);
+  assert.match(goals[1].textContent, /не меньше 61,5 \(личная норма, 12 игр\)/);
+  assert.doesNotMatch(root.textContent, /профи|Крипы к|Phylactery|ключевой/);
+  // смертей 2,4 при цели ≤ 4, варды 9 при цели 7,2 — цель выполнена, полоска полная (направление учтено)
+  const bar = (g) => find(g, (n) => /goal-bar/.test(n.className || "")).childNodes[0].style.width;
+  assert.equal(bar(goals[0]), "100%");
+  assert.equal(bar(goals[2]), "100%");
+  assert.equal(bar(goals[1]), "90%");
+  // графики подробного вида: участие и варды вместо крипов и минуты предмета
+  const charts = [...root.walk()].filter((n) => n.className === "panel chart-box").map((n) => n.textContent);
+  assert.deepEqual(charts.map((c) => c.split("среднее")[0]), ["GPM", "Смерти за игру", "Участие в убийствах, %", "Варды за игру"]);
+  assert.match(charts[2], /личная норма, 12 игр 61,5/);
+  // кор-герой: позиция по своим играм, крипы на месте
+  t.S.p.heroes[67] = { goals: [{ key: "lh10", label: "Крипы к 10-й минуте", target: 51, value: 40, more: true }],
+    last10: [1, 1], series: [{ t: 0, d: 5 }], items: [], matchups: [], pos: 1, pos_source: "auto", pos_counts: { 1: 9 } };
+  const core = t.viewHero("67");
+  assert.equal(find(core, (n) => n.className === "hero-pos").textContent, "Позиция 1 · керри · чаще всего в твоих играх");
+  assert.match(core.textContent, /Крипы к 10-й минуте/);
+  // старые данные без позиции — строки нет; позиция из каталога (const.json) — с подписью «по каталогу героя»
+  delete t.S.p.heroes[67].pos;
+  assert.equal(find(t.viewHero("67"), (n) => n.className === "hero-pos"), undefined);
+  t.S.c.cfg_heroes[67] = { pos: 1, pos_source: "catalog" };
+  assert.match(find(t.viewHero("67"), (n) => n.className === "hero-pos").textContent, /по каталогу героя/);
+  t.useLang("en");
+  const en = t.viewHero("86");
+  assert.equal(find(en, (n) => n.className === "hero-pos").textContent, "Position 5 · hard support · set manually");
+  assert.match(en.textContent, /personal norm, 12 games/);
+});
+
+test("Позиции — «Сменить позицию» на своей странице героя шлёт пул {hero_id, pos}; на чужой кнопки нет", async () => {
+  const user = { ...me, pool: [{ hero_id: 67, role: 1, pos: 1, source: "auto" }, { hero_id: 86, role: 2, pos: 2, source: "auto" }] };
+  const t = await server(user, { "PUT /api/me/heroes": { json: { ok: true, user: { ...user,
+    pool: [{ hero_id: 67, role: null, pos: null, source: "manual" }, { hero_id: 86, role: 4, pos: 4, source: "manual" }] } } } });
+  t.S.c.heroes[86] = ["Rubick"];
+  t.S.p.heroes[86] = SUPPORT_HERO();
+  const root = t.viewHero("86");
+  await click(root, "Сменить позицию");
+  const sel = find(root, (n) => n.tag === "select");
+  assert.equal(sel.value, "");  // авто-пул: роль из каталога — не выбор игрока, стоит «Авто»
+  assert.deepEqual(sel.childNodes.map((o) => o.textContent), ["Авто", "Позиция 1 · керри", "Позиция 2 · мид",
+    "Позиция 3 · сложная линия", "Позиция 4 · частичная поддержка", "Позиция 5 · полная поддержка"]);
+  sel.value = "4";
+  await click(root, "Сохранить позицию");
+  assert.deepEqual(t.calls.at(-1), { url: "/api/me/heroes", method: "PUT",
+    body: { heroes: [{ hero_id: 67, pos: null }, { hero_id: 86, pos: 4 }] } });
+  assert.match(root.textContent, /Цели пересчитаются после следующего импорта/);
+  // снова: теперь выбрано вручную 4 — оно и стоит в списке; «Авто» снимает выбор
+  await click(root, "Сменить позицию");
+  const sel2 = find(root, (n) => n.tag === "select");
+  assert.equal(sel2.value, "4");
+  sel2.value = "";
+  await click(root, "Сохранить позицию");
+  assert.deepEqual(t.calls.at(-1).body.heroes[1], { hero_id: 86, pos: null });
+  // чужая страница и гость — без кнопки
+  t.S.player = { account_id: 8 };
+  assert.equal(button(t.viewHero("86"), "Сменить позицию"), undefined);
+  const g = await server(null);
+  g.S.p.heroes[86] = SUPPORT_HERO();
+  assert.equal(button(g.viewHero("86"), "Сменить позицию"), undefined);
+});
+
+test("Позиции — «Мои герои»: у каждого героя выбор позиции, сохранение шлёт весь пул {hero_id, pos}", async () => {
+  const user = { ...me, pool: [{ hero_id: 67, role: 1, pos: 1, source: "auto" }, { hero_id: 86, role: 2, pos: 2, source: "auto" }],
+    limits: { pool_size: 3 } };
+  const saved = { ...user, pool: [{ hero_id: 67, role: null, pos: null, source: "manual" }, { hero_id: 86, role: 5, pos: 5, source: "manual" }] };
+  const t = await server(user, {
+    "GET /api/catalog": { json: { version: "v2", heroes: { 67: { name: "Spectre" }, 86: { name: "Rubick" }, 1: { name: "Anti-Mage" } } } },
+    "PUT /api/me/heroes": { json: { ok: true, user: saved } } });
+  t.S.c.heroes[86] = ["Rubick"];
+  const root = t.viewAccount();
+  const selects = () => [...find(root, (n) => n.className === "pool-pos").walk()].filter((n) => n.tag === "select");
+  assert.deepEqual(selects().map((s) => [s.attrs["aria-label"], s.value]), [["Позиция: Spectre", ""], ["Позиция: Rubick", ""]]);
+  const rubick = selects()[1];
+  rubick.value = "5";
+  await rubick.events.change();
+  assert.deepEqual(t.calls.at(-1), { url: "/api/me/heroes", method: "PUT",
+    body: { heroes: [{ hero_id: 67, pos: null }, { hero_id: 86, pos: 5 }] } });
+  assert.match(root.textContent, /Свой список: Spectre, Rubick/);
+  assert.match(root.textContent, /Цели пересчитаются после следующего импорта/);
+  assert.equal(selects()[1].value, "5");
+  // «Выбрать своих»: у оставшегося героя выбранная позиция сохраняется, новый — «Авто»
+  await click(root, "Выбрать своих");
+  const boxes = [...find(root, (n) => n.className === "hero-pick").walk()].filter((n) => n.type === "checkbox");
+  const am = boxes.find((b) => b.parent.textContent.trim() === "Anti-Mage");
+  am.checked = true; am.events.change();
+  await click(root, "Сохранить");
+  assert.deepEqual(t.calls.at(-1).body, { heroes: [{ hero_id: 67, pos: null }, { hero_id: 86, pos: 5 }, { hero_id: 1, pos: null }] });
+});
+
+test("Позиции — матч поддержки: позиция в шапке, цель на следующую игру по R-KP / R-WARDS / R-STACKS", () => {
+  const t = setup();
+  t.stored.delete("dt_detail");
+  t.S.c.heroes[86] = ["Rubick"];
+  t.S.p.heroes[86] = SUPPORT_HERO();
+  const m = { id: 5, hero: 86, win: false, parsed: false, pos: 5, k: 2, d: 3, a: 6, kp: 32, gpm: 280, dur: 2400,
+    flags: [{ id: "R-KP", sev: "warn", text: "Участие в убийствах 32 % при твоей норме 61 %.", ev: { kp: 32, baseline: 61.5 } }] };
+  t.S.p.matches = [m];
+  const root = t.viewMatch("5");
+  assert.equal(find(root, (n) => n.className === "badge pos").textContent, "позиция 5");
+  const goal = () => find(t.viewMatch("5"), (n) => n.className === "match-next-goal");
+  assert.match(goal().textContent, /цель — 62 % участия в убийствах/);
+  assert.equal(find(goal(), (n) => n.className === "goal-pair num").textContent, "32в этой игре→62цель");
+  // без личной нормы — общий порог 50
+  delete m.flags[0].ev.baseline;
+  assert.match(goal().textContent, /цель — 50 % участия/);
+  m.flags = [{ id: "R-WARDS", sev: "warn", text: "Ни одного варда.", ev: { wards: 0, obs: 0, sen: 0 } }];
+  assert.match(goal().textContent, /Поставь хотя бы 4 варда за игру\..*0в этой игре→4цель/);
+  m.flags[0].ev.baseline = 6.2;
+  assert.match(goal().textContent, /хотя бы 7 вардов/);
+  m.flags = [{ id: "R-STACKS", sev: "warn", text: "Ни одного стака.", ev: { stacks: 0 } }];
+  assert.match(goal().textContent, /Застакай хотя бы 3 лагеря за игру/);
+  // старый матч без позиции — бейджа нет
+  delete m.pos;
+  assert.equal(find(t.viewMatch("5"), (n) => n.className === "badge pos"), undefined);
+  t.useLang("en");
+  m.flags = [{ id: "R-KP", sev: "warn", text: "x", text_en: "Kill participation 32%.", ev: { kp: 32, baseline: 61.5 } }];
+  assert.match(goal().textContent, /aim for 62% kill participation/);
+});
+
+test("Позиции — «Закрепи» на 4–5 берёт цели поддержки героя, а не крипы и предметы", () => {
+  const t = setup();
+  t.stored.delete("dt_detail");
+  t.S.c.heroes[86] = ["Rubick"];
+  t.S.p.heroes[86] = SUPPORT_HERO();
+  t.S.c.items.phylactery = ["Phylactery"];
+  const m = { id: 6, hero: 86, win: true, parsed: true, pos: 5, k: 5, d: 1, a: 20, kp: 70, lh5: [5, 10, 15, 20, 25, 30],
+    buys: { phylactery: 14 }, flags: [
+      { id: "R-CS10", sev: "good", text: "Крипы к 10-й.", ev: { pro_p75: 60 } },
+      { id: "R-CORE", sev: "good", text: "Phylactery вовремя.", ev: { item: "phylactery", pro_median: 15 } },
+      { id: "R-KP", sev: "good", text: "Участие 70 %.", ev: { kp: 70, baseline: 61.5 } },
+    ] };
+  t.S.p.matches = [m];
+  const goal = find(t.viewMatch("6"), (n) => n.className === "match-next-goal");
+  assert.match(goal.textContent, /Закрепи: 62 %\+ участия в убийствах/);
+  assert.equal(find(goal, (n) => n.className === "goal-pair num").textContent, "55,2твоя норма→62цель");
+  assert.doesNotMatch(goal.textContent, /крипов|Phylactery/);
+  // цели участия у героя нет — кор-метрики всё равно не берутся, остаются смерти по личной цели
+  t.S.p.heroes[86].goals = t.S.p.heroes[86].goals.filter((g) => g.key !== "kp");
+  m.flags.push({ id: "R-DEATHS", sev: "good", text: "Одна смерть." });
+  t.S.p.heroes[86].goals[0].value = 5;
+  assert.match(t.viewMatch("6").textContent, /Закрепи: не больше 4 смертей/);
+});
+
+test("Позиции — обзор: «Твои позиции» из overview.pos_counts, самые частые, редкие не в счёт", () => {
+  const t = setup();
+  t.S.p.overview.pos_counts = { 5: 6, 1: 9, 3: 1 };
+  assert.equal(find(t.viewHome(), (n) => /home-pos/.test(n.className || "")).textContent, "Твои позиции: 1 · 5");
+  t.stored.delete("dt_detail");
+  assert.match(t.viewHome().textContent, /Твои позиции: 1 · 5/);
+  delete t.S.p.overview.pos_counts;
+  assert.equal(find(t.viewHome(), (n) => /home-pos/.test(n.className || "")), undefined);
+  t.useLang("en");
+  t.S.p.overview.pos_counts = { 2: 4 };
+  assert.match(t.viewHome().textContent, /Your positions: 2/);
+  t.S.p.overview.pos_counts = { 1: 9, 5: 2, null: 6 };  // игры без позиции — в знаменателе: 2 из 17 < 15 %
+  assert.match(t.viewHome().textContent, /Your positions: 1(?! ·)/);
 });

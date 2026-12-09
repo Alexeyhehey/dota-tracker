@@ -70,6 +70,8 @@ def record(db, user_id, kind, props, now=None):
 # ---------- цель на следующую игру: та же логика, что nextMatchGoal/reviewOf в docs/app.js ----------
 
 FARM = re.compile(r"^R-CS(10|20|30)$")
+# флаги поддержки (позиции 4–5): правило -> (вид цели, поле ev с числом матча, порог без личной нормы); SUPPORT_GOAL в app.js
+SUPPORT = {"R-KP": ("kp", "kp", 50), "R-WARDS": ("wards", "wards", 4), "R-STACKS": ("stacks", "stacks", 3)}
 
 
 def _num(v):
@@ -96,6 +98,10 @@ def goal_of(m, personal_deaths=None):
             return _num(m.get("d"))
         if rid == "R-GPM":
             return _num(m.get("gpm"))
+        if rid == "R-KP":
+            return _num(m.get("kp"))
+        if rid in SUPPORT:
+            return _num(ev.get(SUPPORT[rid][1]))
         minute = FARM.fullmatch(rid or "")
         if minute:
             return farm and _lh_at(m, minute.group(1)) is not None
@@ -108,6 +114,11 @@ def goal_of(m, personal_deaths=None):
         if rid == "R-DEATHS" and _num(m.get("d")) and m["d"] > 0:
             ok = type(personal_deaths) is int and 0 <= personal_deaths < m["d"]
             return {"rule_id": rid, "kind": "d", "target": personal_deaths if ok else m["d"] - 1}
+        if rid in SUPPORT:
+            kind, field, default = SUPPORT[rid]
+            if _num(m.get("kp") if rid == "R-KP" else ev.get(field)):
+                return {"rule_id": rid, "kind": kind,
+                        "target": math.ceil(ev["baseline"] if _num(ev.get("baseline")) else default)}
         minute = FARM.fullmatch(rid)
         if minute and _num(ev.get("pro_p50")):
             return {"rule_id": rid, "kind": "lh", "minute": int(minute.group(1)), "target": math.ceil(ev["pro_p50"])}
@@ -125,6 +136,16 @@ def goal_met(goal, nxt):
         return nxt["d"] <= target if _num(nxt.get("d")) else None
     if kind == "gpm":
         return nxt["gpm"] >= target if _num(nxt.get("gpm")) else None
+    if kind == "kp":
+        return nxt["kp"] >= target if _num(nxt.get("kp")) else None
+    if kind in ("wards", "stacks"):  # только разобранный реплей: obs/sen/stk (как wards_of/stacks_of в collect.py)
+        if nxt.get("parsed") is not True:
+            return None
+        if kind == "stacks":
+            return nxt["stk"] >= target if _num(nxt.get("stk")) else None
+        if not (_num(nxt.get("obs")) or _num(nxt.get("sen"))):
+            return None
+        return (nxt.get("obs") or 0) + (nxt.get("sen") or 0) >= target
     if kind == "lh":
         if nxt.get("parsed") is not True:
             return None
@@ -163,7 +184,7 @@ def goal_check(cfg, db, account_id, run=None, now=None):
                          if isinstance(g, dict) and g.get("key") == "d"), None)
         goal = goal_of(m, personal)
         met = goal_met(goal, nxt) if goal else None
-        if goal and met is None and nxt.get("parsed") is not True and goal["kind"] in ("lh", "item"):
+        if goal and met is None and nxt.get("parsed") is not True and goal["kind"] in ("lh", "item", "wards", "stacks"):
             continue  # реплей следующего матча ещё может разобраться: проверим при следующем сборе
         if goal and met is not None:
             record(db, user["id"], "goal_result", {"match_id": m["id"], "rule_id": goal["rule_id"], "met": bool(met)},

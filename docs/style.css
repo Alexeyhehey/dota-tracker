@@ -520,3 +520,13 @@ button.ghost { color: var(--muted); }
 .choice button[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: var(--bg); }
 .hero-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 6px 16px; margin-top: 12px; }
 .hero-pick .btn { justify-self: start; margin-top: 8px; }
+/* позиция героя 1–5: строка под именем, смена своей позиции, выбор в «Моих героях» */
+.hero-pos { font-size: 14px; }
+.hero-pos b { font-weight: 600; }
+.home-pos { margin: -4px 0 12px; }
+.pos-edit { margin-top: 8px; }
+.pos-edit .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pos-edit p:empty { margin: 0; }
+select.pos-select { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--text); max-width: 100%; }
+.pool-pos .row > span { flex: 0 0 140px; }

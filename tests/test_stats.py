@@ -125,6 +125,31 @@ class TestGoal(DbCase):
         self.assertEqual(usage.goal_of(m)["target"], 18.2)
         self.assertIsNone(usage.goal_of({"gpm": 400, "flags": [flag("R-GPM", "good", baseline=500)]}))
 
+    def test_goal_of_support_same_as_site(self):
+        # позиции 4–5: R-KP → kp матча и личная норма (без неё 50), варды/стаки — из ev (без нормы 4 и 3)
+        m = {"kp": 32, "d": 3, "flags": [flag("R-KP", kp=32, baseline=61.5)]}
+        self.assertEqual(usage.goal_of(m), {"rule_id": "R-KP", "kind": "kp", "target": 62})
+        m["flags"] = [flag("R-KP", kp=32)]
+        self.assertEqual(usage.goal_of(m)["target"], 50)
+        self.assertIsNone(usage.goal_of({"flags": [flag("R-KP", kp=32)]}))  # у матча нет kp — сайт цель не показывает
+        m = {"flags": [flag("R-WARDS", wards=0, obs=0, sen=0)]}
+        self.assertEqual(usage.goal_of(m), {"rule_id": "R-WARDS", "kind": "wards", "target": 4})
+        m = {"flags": [flag("R-STACKS", stacks=0, baseline=4.2)]}
+        self.assertEqual(usage.goal_of(m), {"rule_id": "R-STACKS", "kind": "stacks", "target": 5})
+        # порядок как на сайте: первый показанный флаг (warn R-KP раньше warn R-DEATHS в списке)
+        m = {"kp": 20, "d": 9, "flags": [flag("R-KP", kp=20), flag("R-DEATHS")]}
+        self.assertEqual(usage.goal_of(m)["rule_id"], "R-KP")
+
+    def test_goal_met_support(self):
+        kp, wards, stacks = ({"kind": k, "target": n} for k, n in (("kp", 50), ("wards", 4), ("stacks", 3)))
+        self.assertEqual((usage.goal_met(kp, {"kp": 55}), usage.goal_met(kp, {"kp": 40}), usage.goal_met(kp, {})),
+                         (True, False, None))
+        self.assertTrue(usage.goal_met(wards, {"parsed": True, "obs": 3, "sen": 2}))
+        self.assertFalse(usage.goal_met(wards, {"parsed": True, "obs": 1, "sen": None}))
+        self.assertIsNone(usage.goal_met(wards, {"parsed": False, "obs": 9}))
+        self.assertTrue(usage.goal_met(stacks, {"parsed": True, "stk": 3}))
+        self.assertIsNone(usage.goal_met(stacks, {"parsed": True}))
+
     def test_goal_met(self):
         d = {"kind": "d", "target": 4}
         self.assertEqual((usage.goal_met(d, {"d": 4}), usage.goal_met(d, {"d": 5}), usage.goal_met(d, {})),
