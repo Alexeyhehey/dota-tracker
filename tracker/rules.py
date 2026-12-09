@@ -39,8 +39,9 @@ SINGLE_TARGET_DISABLES = {  # стан или хекс точно в цель: L
 BAD, WARN, GOOD, INFO = "bad", "warn", "good", "info"
 
 
-def fmt(x):
-    return ("%.1f" % x).replace(".", ",") if isinstance(x, float) else str(x)
+def fmt(x, lang="ru"):
+    text = "%.1f" % x if isinstance(x, float) else str(x)
+    return text.replace(".", ",") if lang == "ru" else text
 
 
 def kfmt(x):
@@ -54,6 +55,10 @@ def deaths_word(n):
     if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
         return "смерти"
     return "смертей"
+
+
+def deaths_word_en(n):
+    return "death" if n == 1 else "deaths"
 
 
 def pro_lh_at(lh, minute, col):
@@ -71,6 +76,7 @@ def pro_lh_at(lh, minute, col):
 
 GOAL_STREAK = 5
 GOAL_LEVELS = ("медиана профи", "лучшая четверть профи")
+GOAL_LEVELS_EN = ("pro median", "pro top quarter")
 
 
 def cs_goal(values, p50, n=GOAL_STREAK):
@@ -98,20 +104,28 @@ def lh_at(m, minute):
     return s[i] if 0 <= i < len(s) else None
 
 
-def bench_role_note(bench, hcfg):
+ROLE_NAMES = {1: "лёгкая линия", 2: "мид", 3: "сложная линия", 4: "лес"}
+ROLE_NAMES_EN = {1: "safe lane", 2: "mid", 3: "offlane", 4: "jungle"}
+
+
+def bench_role_note(bench, hcfg, lang="ru"):
     if "lane_role" not in bench or bench["lane_role"] == hcfg.get("lane_role"):
         return ""
-    role = {1: "лёгкая линия", 2: "мид", 3: "сложная линия", 4: "лес"}.get(bench["lane_role"], "роль неизвестна")
-    return " (эталон: %s)" % role
+    if lang == "en":
+        return " (benchmark: %s)" % ROLE_NAMES_EN.get(bench["lane_role"], "role unknown")
+    return " (эталон: %s)" % ROLE_NAMES.get(bench["lane_role"], "роль неизвестна")
 
 
 def flags(m, hcfg, bench, baseline_gpm, hname, iname):
     """m — компактная запись матча; hcfg — настройки героя; bench — эталоны профи по герою (или None);
-    baseline_gpm — медиана GPM прошлых игр на герое (или None); hname/iname — имена для текста."""
+    baseline_gpm — медиана GPM прошлых игр на герое (или None); hname/iname — имена для текста.
+    Текст флага — русский в text и английский в text_en (язык игрока выбирает сайт); старые данные без text_en
+    показываются по-русски."""
     out = []
 
     def add(rid, sev, text, **ev):
-        out.append({"id": rid, "sev": sev, "text": text, "ev": ev})
+        ru, en = text
+        out.append({"id": rid, "sev": sev, "text": ru, "text_en": en, "ev": ev})
 
     mine = set(m.get("items") or []) | set((m.get("buys") or {}).keys())
     enemies = m.get("en_names") or []
@@ -119,9 +133,11 @@ def flags(m, hcfg, bench, baseline_gpm, hname, iname):
     dur_min = (m.get("dur") or 0) / 60
 
     if not m.get("parsed"):
-        add("R-NODATA", INFO, "Реплей не разобран: нет крипов по минутам и таймингов предметов.")
+        add("R-NODATA", INFO, ("Реплей не разобран: нет крипов по минутам и таймингов предметов.",
+                               "Replay not parsed: no per-minute last hits or item timings."))
 
     role = bench_role_note(bench or {}, hcfg)
+    role_en = bench_role_note(bench or {}, hcfg, "en")
     if bench:
         for minute in (10, 20, 30):
             v = lh_at(m, minute)
@@ -130,12 +146,14 @@ def flags(m, hcfg, bench, baseline_gpm, hname, iname):
                 continue
             p50, p75 = p[0], p[1]
             if v < p50:
-                add("R-CS%d" % minute, WARN, "Крипы к %d-й: %d (медиана профи %d, лучшая четверть профи %d)%s."
-                    % (minute, v, p50, p75, role),
+                add("R-CS%d" % minute, WARN, (
+                    "Крипы к %d-й: %d (медиана профи %d, лучшая четверть профи %d)%s." % (minute, v, p50, p75, role),
+                    "Last hits at %d min: %d (pro median %d, pro top quarter %d)%s." % (minute, v, p50, p75, role_en)),
                     **{"lh%d" % minute: v, "pro_p50": p50, "pro_p75": p75})
             elif v >= p75:
-                add("R-CS%d" % minute, GOOD, "Крипы к %d-й: %d — уровень лучшей четверти профи (%d)%s."
-                    % (minute, v, p75, role),
+                add("R-CS%d" % minute, GOOD, (
+                    "Крипы к %d-й: %d — уровень лучшей четверти профи (%d)%s." % (minute, v, p75, role),
+                    "Last hits at %d min: %d — pro top-quarter level (%d)%s." % (minute, v, p75, role_en)),
                     **{"lh%d" % minute: v, "pro_p75": p75})
 
         lh = bench.get("lh") or {}
@@ -145,15 +163,21 @@ def flags(m, hcfg, bench, baseline_gpm, hname, iname):
             p50, p75 = round(pro_lh_at(lh, dur_min, 0)), round(pro_lh_at(lh, dur_min, 1))
             mins = round(dur_min)
             estimate = "оценка по темпу 20–30 минут: " if dur_min > 30 else ""
+            estimate_en = "estimated from the 20–30 min pace: " if dur_min > 30 else ""
             header = "Крипы за всю игру: %d за %d мин" % (m["lh"], mins)
+            header_en = "Total last hits: %d in %d min" % (m["lh"], mins)
             if m["lh"] < p50:
                 label = ("оценка по темпу 20–30 минут: %d по медиане профи, %d по лучшей четверти"
                          if estimate else "медиана профи %d, лучшая четверть профи %d") % (p50, p75)
-                add("R-CSTOTAL", WARN, "%s (%s)%s." % (header, label, role),
+                label_en = ("estimated from the 20–30 min pace: %d at pro median, %d at pro top quarter"
+                            if estimate else "pro median %d, pro top quarter %d") % (p50, p75)
+                add("R-CSTOTAL", WARN, ("%s (%s)%s." % (header, label, role),
+                                        "%s (%s)%s." % (header_en, label_en, role_en)),
                     lh=m["lh"], minutes=mins, pro_p50=p50, pro_p75=p75)
             elif m["lh"] >= p75:
-                add("R-CSTOTAL", GOOD, "%s — уровень лучшей четверти профи (%s%d)%s."
-                    % (header, estimate, p75, role), lh=m["lh"], minutes=mins, pro_p75=p75)
+                add("R-CSTOTAL", GOOD, ("%s — уровень лучшей четверти профи (%s%d)%s." % (header, estimate, p75, role),
+                                        "%s — pro top-quarter level (%s%d)%s." % (header_en, estimate_en, p75, role_en)),
+                    lh=m["lh"], minutes=mins, pro_p75=p75)
 
         timing = bench.get("timing") or {}
         buys = m.get("buys") or {}
@@ -162,11 +186,15 @@ def flags(m, hcfg, bench, baseline_gpm, hname, iname):
             if t is None or med is None:
                 continue
             if t > med + 2:
-                add(rid, WARN, "%s на %s-й минуте (у профи %s)%s." % (iname(key), fmt(t), fmt(med), role),
+                add(rid, WARN, ("%s на %s-й минуте (у профи %s)%s." % (iname(key), fmt(t), fmt(med), role),
+                                "%s at min %s (pros: %s)%s." % (iname(key), fmt(t, "en"), fmt(med, "en"), role_en)),
                     item=key, minute=t, pro_median=med)
             elif t <= med:
                 label = "быстрее профи" if t < med else "на уровне медианы профи"
-                add(rid, GOOD, "%s на %s-й минуте — %s (%s)%s." % (iname(key), fmt(t), label, fmt(med), role),
+                label_en = "faster than pros" if t < med else "on the pro median"
+                add(rid, GOOD, ("%s на %s-й минуте — %s (%s)%s." % (iname(key), fmt(t), label, fmt(med), role),
+                                "%s at min %s — %s (%s)%s." % (iname(key), fmt(t, "en"), label_en, fmt(med, "en"),
+                                                               role_en)),
                     item=key, minute=t, pro_median=med)
 
     d = m.get("d")
@@ -174,37 +202,47 @@ def flags(m, hcfg, bench, baseline_gpm, hname, iname):
     if d is not None and d >= 7:
         known = {k: dw[k] for k in ("win", "loss") if dw.get(k) is not None}
         parts = [fmt(v) + (" в победах" if k == "win" else " в поражениях") for k, v in known.items()]
+        parts_en = [fmt(v, "en") + (" in wins" if k == "win" else " in losses") for k, v in known.items()]
         tail = " У профи на этом герое: %s%s." % (", ".join(parts), role) if parts else ""
-        add("R-DEATHS", BAD, "%d %s.%s" % (d, deaths_word(d), tail), deaths=d,
-            **{"pro_" + k: v for k, v in known.items()})
+        tail_en = " Pros on this hero: %s%s." % (", ".join(parts_en), role_en) if parts_en else ""
+        add("R-DEATHS", BAD, ("%d %s.%s" % (d, deaths_word(d), tail), "%d %s.%s" % (d, deaths_word_en(d), tail_en)),
+            deaths=d, **{"pro_" + k: v for k, v in known.items()})
     elif d is not None and d <= 3 and dur_min >= 20:
-        add("R-DEATHS", GOOD, "Всего %d %s — так и выигрываются игры." % (d, deaths_word(d)), deaths=d)
+        add("R-DEATHS", GOOD, ("Всего %d %s — так и выигрываются игры." % (d, deaths_word(d)),
+                               "Only %d %s — that's how games get won." % (d, deaths_word_en(d))), deaths=d)
 
     if baseline_gpm and m.get("gpm") is not None:
         diff = (m["gpm"] - baseline_gpm) / baseline_gpm
         if diff >= 0.10:
-            add("R-GPM", GOOD, "GPM %d — на %d %% выше твоей нормы (%d)." % (m["gpm"], round(diff * 100), baseline_gpm),
+            add("R-GPM", GOOD, ("GPM %d — на %d %% выше твоей нормы (%d)." % (m["gpm"], round(diff * 100), baseline_gpm),
+                                "GPM %d — %d%% above your usual (%d)." % (m["gpm"], round(diff * 100), baseline_gpm)),
                 gpm=m["gpm"], baseline=baseline_gpm)
         elif diff <= -0.15:
-            add("R-GPM", WARN, "GPM %d — на %d %% ниже твоей нормы (%d)." % (m["gpm"], round(-diff * 100), baseline_gpm),
+            add("R-GPM", WARN, ("GPM %d — на %d %% ниже твоей нормы (%d)." % (m["gpm"], round(-diff * 100), baseline_gpm),
+                                "GPM %d — %d%% below your usual (%d)." % (m["gpm"], round(-diff * 100), baseline_gpm)),
                 gpm=m["gpm"], baseline=baseline_gpm)
 
     ev_names = [hname(h) for h in enemies if h in EVASION_HEROES]
     if (ev_names or enemy_items & EVASION_ITEMS) and not mine & TRUE_STRIKE and dur_min > 25:
         who = ", ".join(ev_names) or "Butterfly у врага"
-        add("R-EVASION", WARN, "У врага уклонение (%s), а MKB или Bloodthorn не было." % who, threat=who)
+        who_en = ", ".join(ev_names) or "enemy Butterfly"
+        add("R-EVASION", WARN, ("У врага уклонение (%s), а MKB или Bloodthorn не было." % who,
+                                "The enemy has evasion (%s) and you had no MKB or Bloodthorn." % who_en), threat=who)
 
     inv_names = [hname(h) for h in enemies if h in INVIS_HEROES]
     inv_items = enemy_items & INVIS_ITEMS
     if (inv_names or inv_items) and m.get("parsed"):  # без реплея покупки Dust не видны
         if not mine & DETECTION:
             who = ", ".join(inv_names + [iname(i) for i in sorted(inv_items)])
-            add("R-INVIS", WARN, "У врага невидимость (%s), а Dust или Gem не покупал." % who, threat=who)
+            add("R-INVIS", WARN, ("У врага невидимость (%s), а Dust или Gem не покупал." % who,
+                                  "The enemy has invisibility (%s) and you didn't buy Dust or Gem." % who), threat=who)
 
     dis = [hname(h) for h in enemies if h in DISABLERS]
     if len(dis) >= 3 and "black_king_bar" not in mine and d is not None and d >= 6:
-        add("R-CONTROL", WARN, "У врага %d героев с сильным контролем (%s), BKB не было, смертей %d."
-            % (len(dis), ", ".join(dis), d), disablers=len(dis), deaths=d)
+        add("R-CONTROL", WARN, (
+            "У врага %d героев с сильным контролем (%s), BKB не было, смертей %d." % (len(dis), ", ".join(dis), d),
+            "The enemy has %d heroes with heavy control (%s), no BKB, %d deaths." % (len(dis), ", ".join(dis), d)),
+            disablers=len(dis), deaths=d)
 
     gs = m.get("gsrc")
     if gs and dur_min >= 10:
@@ -214,7 +252,9 @@ def flags(m, hcfg, bench, baseline_gpm, hname, iname):
             kill_gpm, farm_gpm = round(gs["kill"] / dur_min), round(gs["farm"] / dur_min)
             text = "Золото: %d %% от убийств героев (%d GPM), фарм крипов и леса — %d GPM." % (
                 round(share * 100), kill_gpm, farm_gpm)
-            add("R-GOLDSRC", INFO, text,
+            text_en = "Gold: %d%% from hero kills (%d GPM), creep and jungle farm — %d GPM." % (
+                round(share * 100), kill_gpm, farm_gpm)
+            add("R-GOLDSRC", INFO, (text, text_en),
                 kill_gpm=kill_gpm, farm_gpm=farm_gpm, kill_share=round(share * 100))
 
     ec = m.get("ec")
@@ -222,24 +262,33 @@ def flags(m, hcfg, bench, baseline_gpm, hname, iname):
         name = hname(ec.get("key") or ec["hero"])
         text = "Лидер врагов по нетворсу, %s: %d крипов, нетворс %s — у тебя %d крипов, %s." % (
             name, ec["lh"], kfmt(ec["nw"]), m["lh"], kfmt(m["nw"]))
+        text_en = "Enemy net worth leader, %s: %d last hits, net worth %s — you had %d last hits, %s." % (
+            name, ec["lh"], kfmt(ec["nw"]), m["lh"], kfmt(m["nw"]))
         a, b = lh_at(m, 10), lh_at(ec, 10)
         if a is not None and b is not None:
             text += " К 10-й минуте: %d против %d." % (a, b)
-        add("R-CARRY", INFO, text, enemy=ec["hero"], enemy_lh=ec["lh"], enemy_nw=ec["nw"],
+            text_en += " At 10 min: %d vs %d." % (a, b)
+        add("R-CARRY", INFO, (text, text_en), enemy=ec["hero"], enemy_lh=ec["lh"], enemy_nw=ec["nw"],
             lh=m["lh"], nw=m["nw"])
 
     for x in m.get("dis") or []:
         if x.get("to"):
             text = "%s (куплен на %d-й): его компонент мог войти в %s на %d-й минуте." % (
                 iname(x["from"]), round(x["bought"]), iname(x["to"]), round(x["min"]))
+            text_en = "%s (bought at min %d): its component could have gone into %s at min %d." % (
+                iname(x["from"]), round(x["bought"]), iname(x["to"]), round(x["min"]))
         else:
             text = "%s (куплен на %d-й) отсутствует в итоговом инвентаре." % (iname(x["from"]), round(x["bought"]))
-        add("R-DISASSEMBLE", INFO, text, item=x["from"], into=x.get("to"), minute=x.get("min"))
+            text_en = "%s (bought at min %d) is missing from your final inventory." % (
+                iname(x["from"]), round(x["bought"]))
+        add("R-DISASSEMBLE", INFO, (text, text_en), item=x["from"], into=x.get("to"), minute=x.get("min"))
 
     heal = [h for h in enemies if h in HEALERS]
     if (set(heal) & HEALERS_STRONG or len(heal) >= 2) and not mine & ANTI_HEAL and dur_min > 30:
-        add("R-HEAL", INFO, "У врага сильное лечение (%s): против него Skadi, Spirit Vessel или Shiva's."
-            % ", ".join(hname(h) for h in heal), threat=len(heal))
+        who = ", ".join(hname(h) for h in heal)
+        add("R-HEAL", INFO, ("У врага сильное лечение (%s): против него Skadi, Spirit Vessel или Shiva's." % who,
+                             "The enemy has strong healing (%s): build Skadi, Spirit Vessel or Shiva's." % who),
+            threat=len(heal))
     return out
 
 
@@ -286,7 +335,49 @@ PLAYBOOK = {
     "R-LINKEN": {"*": ["Собери Linken's Sphere против одиночного контроля"]},
 }
 
+# Английские советы: тот же набор правил, героев и порядок подсказок, что в PLAYBOOK (тест следит за формой).
+PLAYBOOK_EN = {
+    "R-CS10": {"*": ["Last hit every ranged creep or deny it", "Hold the wave near your tower: only hit creeps to last hit",
+                     "Buy a Quelling Blade in your starting items", "Let the courier bring boots and consumables, don't walk to base"]},
+    "R-CS20": {"*": ["Keep a 30-second rhythm: wave → nearby camp → next wave, don't stand and wait for the wave",
+                     "Ask your support to stack the big camp at x:53–x:55 and stack it yourself when you pass by",
+                     "Don't chase a kill if it pulls you off your route for more than 20 seconds",
+                     "If three or more enemies are missing from the map, farm closer to your tower"],
+               "67": ["Don't walk to the fight: farm the far side of the map and join with Haunt"],
+               "8": ["Clear camps with Blade Fury while you wait for the wave"]},
+    "R-CS30": {"*": ["Farm in a loop: lane → camp → camp → lane near your towers",
+                     "Enemy jungle and waves at enemy towers only with vision and when the enemies are visible on the map"],
+               "67": ["After Radiance, pull two camps together and take the ancients", "Send Manta illusions to farm the next camp"],
+               "8": ["After Battle Fury, take ancients and two camps per trip"],
+               "44": ["After Battle Fury, clear camps and ancients between waves"]},
+    "R-CORE": {"*": ["Until your core item, buy nothing extra besides boots and Magic Wand",
+                     "Build the most expensive component of your core item first"],
+               "67": ["Get Radiance by minute 18: Sacred Relic first, nothing extra after Treads"],
+               "8": ["Battle Fury by minute 14: components right after Treads, no extra items"],
+               "104": ["Blink by minute 15: save up for it from the lane, no extra purchases"]},
+    "R-CSTOTAL": {"*": ["Keep a 30-second rhythm: wave → nearby camp → next wave, don't stand and wait for the wave",
+                        "Don't chase a kill if it pulls you off your route for more than 20 seconds",
+                        "Farm in a loop: lane → camp → camp → lane near your towers"],
+                  "67": ["After Radiance, pull two camps together and take the ancients"],
+                  "8": ["After Battle Fury, take ancients and two camps per trip"],
+                  "44": ["After Battle Fury, clear camps and ancients between waves"]},
+    "R-BOOTS": {"*": ["Boots by minute 6–7, delivered by the courier"]},
+    "R-DEATHS": {"*": ["Jump in after the enemy has used their control",
+                       "If three or more enemies are missing from the map, farm closer to your tower",
+                       "Before you go in, check which enemies have a stun or silence"],
+                 "67": ["Haunt only when the enemy's stuns are down or you have BKB"],
+                 "104": ["Duel only on a target without a save: check Linken's, Ghost, Glimmer, Eul's"],
+                 "44": ["Phantom Strike last: wait until the enemy has spent their control"]},
+    "R-GPM": {"*": ["Check your last hits every 5 minutes and don't idle between waves"]},
+    "R-EVASION": {"*": ["Build Monkey King Bar as your next item"]},
+    "R-INVIS": {"*": ["Keep Dust in your slot all game", "Buy Gem by minute 35"]},
+    "R-CONTROL": {"*": ["Build BKB as your next item"], "67": ["Build BKB right after Manta"]},
+    "R-HEAL": {"*": ["Build Skadi or Spirit Vessel against the healing"]},
+    "R-PHYS": {"*": ["Build Butterfly or Assault Cuirass against physical damage"]},
+    "R-LINKEN": {"*": ["Build Linken's Sphere against single-target control"]},
+}
 
-def playbook(rule_id, hero_id):
-    p = PLAYBOOK.get(rule_id) or {}
+
+def playbook(rule_id, hero_id, lang="ru"):
+    p = (PLAYBOOK_EN if lang == "en" else PLAYBOOK).get(rule_id) or {}
     return p.get("*", []) + p.get(str(hero_id), [])

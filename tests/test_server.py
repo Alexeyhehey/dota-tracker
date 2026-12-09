@@ -630,6 +630,51 @@ class TestAccount(ServerCase):
         self.db.execute("UPDATE users SET name=NULL")
         self.assertIn("Вы вошли как %d" % self.aid, self.req("/link", headers=self.h)[2].decode())
 
+    def test_landing_language_follows_cookie_then_browser(self):
+        ru = self.req("/", headers={})[2].decode()
+        self.assertIn('<html lang="ru">', ru)
+        self.assertIn("Что улучшить в следующем матче", ru)
+        en = self.req("/", headers={"Accept-Language": "en-US,en;q=0.9"})[2].decode()
+        self.assertIn('<html lang="en">', en)
+        self.assertIn("What to improve in your next Dota 2 match?", en)
+        self.assertNotRegex(en, "[а-яё]")
+        for accept in ("ru-RU,ru;q=0.9", "uk-UA", "be", "kk-KZ"):
+            self.assertIn('<html lang="ru">', self.req("/", headers={"Accept-Language": accept})[2].decode(), accept)
+        cookie = self.req("/", headers={"Accept-Language": "en-US", "Cookie": "lang=ru"})[2].decode()
+        self.assertIn('<html lang="ru">', cookie)  # выбор на сайте сильнее языка браузера
+        self.assertIn('<html lang="en">', self.req("/", headers={"Cookie": "lang=en"})[2].decode())
+
+    def test_server_pages_use_account_language(self):
+        self.db.execute("UPDATE users SET lang='en'")
+        page = self.req("/link", headers={**self.h, "Accept-Language": "ru"})[2].decode()
+        self.assertIn("Signed in as", page)
+        self.assertIn("Sign out", page)
+        self.assertIn("Code from the app:", page)
+        self.assertNotRegex(page, "[а-яё]")
+        waiting = self.req(f"/u/{self.aid}/", headers=self.h)[2].decode()
+        self.assertIn("Importing your matches from OpenDota", waiting)
+        self.assertNotRegex(waiting, "[а-яё]")
+
+    def test_new_account_gets_language_from_browser(self):
+        self.db.execute("DELETE FROM users")
+        q = urllib.parse.urlencode({**openid_params(self.base), "state": "s1"})
+        status, _, _ = self.req("/auth/steam/callback?" + q, headers={"Cookie": "login_state=s1", "Accept-Language": "en-GB"})
+        self.assertEqual(status, 302)
+        self.assertEqual(self.db.execute("SELECT lang FROM users").fetchone()[0], "en")
+        # повторный вход не перетирает выбор игрока
+        self.db.execute("UPDATE users SET lang='ru'")
+        app.login(self.db, STEAM_ID, int(time.time()), lang="en")
+        self.assertEqual(self.db.execute("SELECT lang FROM users").fetchone()[0], "ru")
+
+    def test_status_gives_error_code_for_the_site(self):
+        self.db.execute("UPDATE jobs SET error='RuntimeError: OpenDota не отвечает', attempts=1")
+        self.db.execute("UPDATE users SET lang='en'")
+        status = json.loads(self.req(f"/api/u/{self.aid}/status", headers=self.h)[2])
+        self.assertEqual((status["error_code"], status["retry"]), ("source", True))
+        self.assertIn("OpenDota", status["error"])  # русский текст остаётся для старых страниц
+        page = self.req(f"/u/{self.aid}/", headers=self.h)[2].decode()
+        self.assertIn("The OpenDota data source isn&#x27;t responding right now. We&#x27;ll retry on our own.", page)
+
     def test_first_import_refreshes_only_while_work_is_pending(self):
         path = f"/u/{self.aid}/"
         _, response, data = self.req(path, headers=self.h)

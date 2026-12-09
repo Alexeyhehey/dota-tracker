@@ -286,11 +286,13 @@ def mmr_block(p, matches, prof):
     w = sum(m["win"] for m in ranked)
     lo = len(ranked) - w
     raw = p["mmr_anchor"] + p["mmr_per_game"] * (w - lo)
-    est, note = raw, None
+    est, note, note_en = raw, None, None
     if floor is not None and raw < floor:
         est, note = floor, "оценка ниже медали %s — подняли до её нижней границы" % medal
+        note_en = "estimate was below the %s medal — raised to its lower bound" % medal
     elif ceil is not None and raw > ceil:
         est, note = ceil, "оценка выше медали %s — опустили до её верхней границы" % medal
+        note_en = "estimate was above the %s medal — lowered to its upper bound" % medal
     last = [m for m in sorted(matches, key=lambda m: -m["t"]) if m["ranked"] and m.get("win") is not None][:30]
     wr = sum(m["win"] for m in last) / len(last) if last else None
     remaining = max(0, p["mmr_target"] - est)
@@ -300,6 +302,7 @@ def mmr_block(p, matches, prof):
     last_ranked = [m for m in sorted(matches, key=lambda m: -m["t"]) if m["ranked"]][:10]
     lobby = [m["lobby_mmr"] for m in last_ranked if m.get("lobby_mmr") is not None]
     return {"anchor": p["mmr_anchor"], "anchor_time": p["anchor_time"], "est": est, "est_raw": raw, "note": note,
+            "note_en": note_en,
             "w": w, "l": lo, "unranked": sum(not m["ranked"] for m in since),
             "target": p["mmr_target"], "per_game": p["mmr_per_game"], "medal": medal, "medal_floor": floor,
             "medal_ceil": ceil, "lobby_mmr": round(sum(lobby) / len(lobby)) if lobby else None,
@@ -350,6 +353,7 @@ def hero_block(hid, hc, ms, bench_h, I, deaths_max=4):
     last5_all = series[-5:]
     if bench_h:
         role = rules.bench_role_note(bench_h, hc)
+        role_en = rules.bench_role_note(bench_h, hc, "en")
         for mm in (10, 20, 30):
             # bench lh = [p50, p75, p90]; цель ступенчатая: сначала медиана профи, потом лучшая четверть
             q = bench_h["lh"][str(mm)]
@@ -362,19 +366,29 @@ def hero_block(hid, hc, ms, bench_h, I, deaths_max=4):
             if level == 0:
                 step = "ступень 1 из 2: %d игр подряд не ниже %d — и цель станет %d (%s); засчитано %d" % (
                     rules.GOAL_STREAK, q[0], q[1], rules.GOAL_LEVELS[1], streak)
+                step_en = "step 1 of 2: %d games in a row at %d or above — then the goal becomes %d (%s); counted %d" % (
+                    rules.GOAL_STREAK, q[0], q[1], rules.GOAL_LEVELS_EN[1], streak)
             else:
                 step = "ступень 2 из 2: вернётся к %d (%s) после %d игр подряд ниже неё; подряд ниже %d" % (
                     q[0], rules.GOAL_LEVELS[0], rules.GOAL_STREAK, streak)
+                step_en = "step 2 of 2: goes back to %d (%s) after %d games in a row below it; in a row below: %d" % (
+                    q[0], rules.GOAL_LEVELS_EN[0], rules.GOAL_STREAK, streak)
             goals.append({"key": key, "label": "Крипы к %d-й минуте" % mm, "target": q[level],
                           "target_note": rules.GOAL_LEVELS[level] + role, "norm": q[other],
                           "norm_note": rules.GOAL_LEVELS[other], "level": level, "streak": streak, "step_note": step,
+                          "label_en": "Last hits by minute %d" % mm,
+                          "target_note_en": rules.GOAL_LEVELS_EN[level] + role_en,
+                          "norm_note_en": rules.GOAL_LEVELS_EN[other], "step_note_en": step_en,
                           "value": avg(values[-5:]), "n": min(len(values), 5), "more": True})
         med = bench_h["timing"].get(hc["core"])
         if med:
             goals.append({"key": "core", "label": "%s, минута" % I.get(hc["core"], {}).get("dname", hc["core"]),
                           "target": med, "target_note": "медиана профи" + role, "norm": None,
+                          "label_en": "%s, minute" % I.get(hc["core"], {}).get("dname", hc["core"]),
+                          "target_note_en": "pro median" + role_en,
                           "value": avg([s["core"] for s in last5_all]), "more": False})
     goals.append({"key": "d", "label": "Смертей за игру", "target": deaths_max, "target_note": "личная цель",
+                  "label_en": "Deaths per game", "target_note_en": "personal goal",
                   "norm": None, "value": avg([s["d"] for s in last5_all]), "more": False})
     for g in goals:
         g["ok"] = None if g["value"] is None else (g["value"] >= g["target"] if g["more"] else g["value"] <= g["target"])
