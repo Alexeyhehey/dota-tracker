@@ -1598,3 +1598,17 @@ test("Форматтеры Intl кэшируются, но вывод тот ж�
   assert.equal(t.tn("n.games", 1), t.EN["n.games"][0].replace("{n}", 1));
   assert.equal(t.tn("n.games", 2), t.EN["n.games"][1].replace("{n}", 2));
 });
+
+test("Шрифты в CSS просят адрес с ?v= (сервер отдаёт его на год), у страницы есть значок", () => {
+  const { existsSync } = require("node:fs");
+  const css = readFileSync(__dirname + "/../docs/style.css", "utf8");
+  const urls = [...css.matchAll(/url\(([^)]+)\)/g)].map((m) => m[1]);
+  assert.ok(urls.length >= 2, "шрифты Inter на месте");
+  for (const url of urls) {
+    assert.match(url, /^fonts\/[\w-]+\.woff2\?v=\d+$/, url);
+    assert.ok(existsSync(__dirname + "/../docs/" + url.split("?")[0]), url);
+  }
+  const html = readFileSync(__dirname + "/../docs/index.html", "utf8");
+  const icon = html.match(/<link rel="icon" href="([^"]+)"/);
+  assert.ok(icon && existsSync(__dirname + "/../docs/" + icon[1]), "<link rel=icon> ведёт на существующий файл");
+});
