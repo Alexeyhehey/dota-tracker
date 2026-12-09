@@ -657,7 +657,7 @@ class TestAccount(ServerCase):
 
     def test_new_account_gets_language_from_browser(self):
         self.db.execute("DELETE FROM users")
-        q = urllib.parse.urlencode({**openid_params(self.base), "state": "s1"})
+        q = urllib.parse.urlencode({**openid_params(self.base, **{"openid.response_nonce": nonce(tail="lang")}), "state": "s1"})
         status, _, _ = self.req("/auth/steam/callback?" + q, headers={"Cookie": "login_state=s1", "Accept-Language": "en-GB"})
         self.assertEqual(status, 302)
         self.assertEqual(self.db.execute("SELECT lang FROM users").fetchone()[0], "en")
