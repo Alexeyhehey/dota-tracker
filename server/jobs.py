@@ -57,6 +57,14 @@ def cleanup(db, now=None, stuck=STUCK):
     """Зависшие running возвращает в очередь, старые done удаляет."""
     now = int(now if now is not None else time.time())
     db.execute("UPDATE jobs SET state='queued' WHERE state='running' AND started <= ?", (now - stuck,))
+    prune(db, now)
+
+
+def prune(db, now=None):
+    """Удаляет done старше KEEP_DONE; running, queued и failed не трогает. Зовётся и планировщиком: на живом
+    сервере running не бывает «зависшим» (рабочий поток один, sync может идти дольше STUCK), а без этого done
+    копились до перезапуска (3 задачи на каждый sync)."""
+    now = int(now if now is not None else time.time())
     db.execute("DELETE FROM jobs WHERE state='done' AND finished < ?", (now - KEEP_DONE,))
 
 

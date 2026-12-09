@@ -246,6 +246,20 @@ class TestHandlers(PipelineCase):
         self.assertEqual(pipeline.schedule(self.db, now), 2)
         self.assertEqual(sorted(k for k, _ in self.queued("sync")), sorted([str(AID), "13"]))
 
+    def test_schedule_prunes_old_done_jobs_only(self):
+        """Планировщик удаляет done старше 7 дней; failed, свежие done и долгий running остаются как были."""
+        now = 10 ** 9
+        old = now - jobs.KEEP_DONE - 1
+        add = "INSERT INTO jobs(kind, key, state, run_at, created, started, finished) VALUES (?, ?, ?, 0, 0, ?, ?)"
+        self.db.executemany(add, [("analyze", "1", "done", old, old), ("analyze", "2", "done", now - 60, now - 60),
+                                  ("export", "3", "failed", old, old), ("catalog_refresh", "w", "running",
+                                                                        now - 3 * 3600, None)])
+        with patch.object(pipeline.accounts, "cleanup"):
+            pipeline.schedule(self.db, now, cfg=self.cfg)
+        left = {(r[0], r[1]) for r in self.db.execute("SELECT key, state FROM jobs WHERE kind != 'sync'")}
+        self.assertNotIn(("1", "done"), left)
+        self.assertLessEqual({("2", "done"), ("3", "failed"), ("w", "running")}, left)
+
 
 class TestRoutes(ServerCase):
     def setUp(self):
@@ -285,8 +299,19 @@ class TestRoutes(ServerCase):
                           "error_code": "source", "retry": True})
         self.put("p%d.json" % AID, '{"matches": []}')
         with open(os.path.join(app.ROOT, "docs", "index.html"), "rb") as f:
-            self.assertEqual(self.req("/u/%d/" % AID)[2], f.read())
-        self.assertEqual(self.req("/u/%d/app.js" % AID)[0], 200)
+            index = f.read()
+        # тот же index.html, только скрипт и стили по абсолютным адресам: один кэш браузера на все профили
+        want = index.replace(b'src="app.js?v=', b'src="/app.js?v=').replace(b'href="style.css?v=', b'href="/style.css?v=')
+        self.assertNotEqual(want, index)
+        self.assertEqual(self.req("/u/%d/" % AID)[2], want)
+        self.assertEqual(self.req("/u/%d/index.html" % AID)[2], want)
+        self.assertEqual(self.req("/index.html")[2], index)  # сам файл сайта (и GitHub Pages) — как был
+        self.assertEqual(self.req("/u/%d/app.js" % AID)[0], 200)  # старые страницы в кэше браузеров
+        self.db.execute("UPDATE users SET visibility='link', share_token='tok12345abc' WHERE account_id=?", (AID,))
+        status, r, body = self.req("/s/tok12345abc/")
+        self.assertEqual((status, body), (200, want))
+        self.assertEqual(r.getheader("Referrer-Policy"), "no-referrer")
+        self.assertEqual(self.req("/u/%d/" % AID)[0], 404)
 
     def test_status_after_success(self):
         self.login()
