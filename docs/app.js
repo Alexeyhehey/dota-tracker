@@ -194,6 +194,35 @@ const RU = {
   "ng.gpm": "В следующей игре на этом герое попробуй вернуться к своей норме — {n} GPM.",
   "ng.cmp": "После следующей игры на этом герое сравни число смертей с этой игрой ({n}).",
   "ng.fallback": "Отметь в следующей игре число добитых крипов к 10-й минуте.",
+  "ng.kp": "Держись рядом с командой и приходи в драки: цель — {n} % участия в убийствах.",
+  "ng.wards": ["Поставь хотя бы {n} вард за игру.", "Поставь хотя бы {n} варда за игру.", "Поставь хотя бы {n} вардов за игру."],
+  "ng.stacks": ["Застакай хотя бы {n} лагерь за игру.", "Застакай хотя бы {n} лагеря за игру.", "Застакай хотя бы {n} лагерей за игру."],
+  "ng.fallback.sup": "Отметь в следующей игре, сколько вардов удалось поставить.",
+  "ng.keep.kp": "Закрепи: {n} %+ участия в убийствах, как в этой игре.",
+  "ng.keep.wards": "Закрепи: {n}+ вардов за игру, как в этой игре.",
+  "ng.keep.stacks": "Закрепи: {n}+ стаков за игру, как в этой игре.",
+  "pos.1": "Позиция 1 · керри",
+  "pos.2": "Позиция 2 · мид",
+  "pos.3": "Позиция 3 · сложная линия",
+  "pos.4": "Позиция 4 · частичная поддержка",
+  "pos.5": "Позиция 5 · полная поддержка",
+  "pos.badge": "позиция {n}",
+  "pos.src.manual": "выбрано вручную",
+  "pos.src.auto": "чаще всего в твоих играх",
+  "pos.src.catalog": "по каталогу героя",
+  "pos.auto": "Авто",
+  "pos.label": "Позиция",
+  "pos.change": "Сменить позицию",
+  "pos.save": "Сохранить позицию",
+  "pos.cancel": "Отмена",
+  "pos.saved": "Сохранено. Цели пересчитаются после следующего импорта.",
+  "pos.fail": "Не получилось сохранить позицию.",
+  "pos.full": "В списке уже {n} героев — убери кого-то в кабинете, чтобы задать позицию этому.",
+  "home.pos": "Твои позиции: {list}",
+  "pool.poshint": "Позиция героя: «Авто» — по твоим играм. Цели поддержки (4–5) — варды, стаки и участие в драках вместо крипов.",
+  "chart.kp": "Участие в убийствах, %",
+  "chart.wards": "Варды за игру",
+  "chart.stacks": "Стаки за игру",
   "ng.keep.farm": "Закрепи: {n}+ крипов к {m}‑й минуте, как в этой игре.",
   "ng.keep.item": "Закрепи тайминг: {item} не позднее {n} мин.",
   "ng.keep.deaths": "Закрепи: не больше {n} смертей за игру.",
@@ -596,6 +625,35 @@ const EN = {
   "ng.gpm": "In your next game on this hero, try to get back to your usual {n} GPM.",
   "ng.cmp": "After your next game on this hero, compare your deaths with this one ({n}).",
   "ng.fallback": "In your next game, note your last hits at minute 10.",
+  "ng.kp": "Stay close to your team and show up for fights: aim for {n}% kill participation.",
+  "ng.wards": ["Place at least {n} ward per game.", "Place at least {n} wards per game."],
+  "ng.stacks": ["Stack at least {n} camp per game.", "Stack at least {n} camps per game."],
+  "ng.fallback.sup": "In your next game, note how many wards you placed.",
+  "ng.keep.kp": "Make it your usual: {n}%+ kill participation, like this game.",
+  "ng.keep.wards": "Make it your usual: {n}+ wards per game, like this game.",
+  "ng.keep.stacks": "Make it your usual: {n}+ stacks per game, like this game.",
+  "pos.1": "Position 1 · carry",
+  "pos.2": "Position 2 · mid",
+  "pos.3": "Position 3 · offlane",
+  "pos.4": "Position 4 · soft support",
+  "pos.5": "Position 5 · hard support",
+  "pos.badge": "pos {n}",
+  "pos.src.manual": "set manually",
+  "pos.src.auto": "most played in your games",
+  "pos.src.catalog": "from the hero catalog",
+  "pos.auto": "Auto",
+  "pos.label": "Position",
+  "pos.change": "Change position",
+  "pos.save": "Save position",
+  "pos.cancel": "Cancel",
+  "pos.saved": "Saved. Goals will be recalculated after the next import.",
+  "pos.fail": "Couldn't save the position.",
+  "pos.full": "Your list already has {n} heroes — remove one in your account to set a position for this hero.",
+  "home.pos": "Your positions: {list}",
+  "pool.poshint": "Hero position: “Auto” follows your games. Support goals (4–5) are wards, stacks and fight participation instead of last hits.",
+  "chart.kp": "Kill participation, %",
+  "chart.wards": "Wards per game",
+  "chart.stacks": "Stacks per game",
   "ng.keep.farm": "Make it your usual: {n}+ last hits by minute {m}, like in this game.",
   "ng.keep.item": "Make this timing your usual: {item} by minute {n}.",
   "ng.keep.deaths": "Make it your usual: {n} deaths or fewer per game.",
@@ -952,6 +1010,20 @@ const poolOrder = (pool, order) => [...new Set([...(order || LEGACY_HERO_ORDER),
   .filter((id) => Object.hasOwn(pool, id));
 const trackedHeroes = () => poolOrder(S.p.heroes, S.c.hero_order);
 const draftPool = () => poolOrder(S.draft.core || {}, S.draft.hero_order || S.c.hero_order);
+// Позиция 1–5: 1 керри, 2 мид, 3 сложная линия, 4 частичная поддержка, 5 полная поддержка (design/roles-contract.md).
+const validPos = (p) => Number.isInteger(p) && p >= 1 && p <= 5 ? p : null;
+const supportPos = (p) => p === 4 || p === 5;
+// Позиция героя у игрока: снимок игрока (heroes[h].pos), иначе конфиг героя (const.json cfg_heroes[h].pos).
+function heroPos(id) {
+  const d = S.p.heroes?.[id], cfg = S.c.cfg_heroes?.[id];
+  if (validPos(d?.pos)) return { pos: d.pos, source: d.pos_source };
+  if (validPos(cfg?.pos)) return { pos: cfg.pos, source: cfg.pos_source };
+  return { pos: null, source: null };
+}
+const heroSupport = (id) => S.p.heroes?.[id]?.support === true || supportPos(heroPos(id).pos);
+// Матч на поддержке: позиция матча, а без неё — позиция героя (так же решают правила тренера, rules.py).
+const matchSupport = (m) => validPos(m.pos) ? supportPos(m.pos) : heroSupport(m.hero);
+const CORE_GOALS = ["lh10", "lh20", "lh30", "core", "boots"];
 const state = (text, err) => h("div", "state" + (err ? " err" : ""), text);
 
 /* ---------- просто или подробно ---------- */
@@ -973,14 +1045,16 @@ function detailButton(text, cls) {
 }
 const detailInvite = (what) => add(h("p", "more"), detailButton(t("detail.show"), "more-btn"), h("span", "muted", what));
 // Доля пути до цели для полоски: 100 — цель достигнута, в какую бы сторону она ни была.
-function closeness(now, target) {
+// more: true — больше лучше (крипы, варды), false — меньше лучше (смерти, минута предмета); перевыполнение — 100.
+function closeness(now, target, more) {
   if (!Number.isFinite(now) || !Number.isFinite(target)) return 0;
+  if (more === true ? now >= target : more === false ? now <= target : false) return 100;
   const lo = Math.min(now, target), hi = Math.max(now, target);
   return hi > 0 ? Math.round(Math.max(0, lo) / hi * 100) : 100;
 }
-function track(now, target, cls) {
+function track(now, target, cls, more) {
   const bar = h("div", "bar " + cls), fill = h("i");
-  fill.style.width = closeness(now, target) + "%";
+  fill.style.width = closeness(now, target, more) + "%";
   bar.append(fill);
   bar.setAttribute("aria-hidden", "true");
   return bar;
@@ -1192,11 +1266,21 @@ function legend(keys) {
 }
 
 /* ---------- Обзор ---------- */
+// Самые частые позиции игрока по overview.pos_counts ({"1": n, "5": m}): до трёх, редкие (< 15 % игр) не в счёт.
+function topPositions(counts) {
+  if (!record(counts)) return [];
+  const list = Object.entries(counts).map(([p, n]) => [validPos(Number(p)), n])
+    .filter(([p, n]) => p && Number.isFinite(n) && n > 0);
+  const total = list.reduce((sum, [, n]) => sum + n, 0);
+  return list.filter(([, n]) => n >= total * 0.15).sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 3).map(([p]) => p);
+}
 function viewHome() {
   const o = S.p.overview, m = o.mmr, root = h("div");
   const pr = S.p.profile;
   if (pr?.name) root.append(add(h("h1", "who-name"), avatar(pr.avatar, 32), h("span", null, pr.name)));
   else root.append(h("h1", null, t("home.title")));
+  const posList = topPositions(o.pos_counts);
+  if (posList.length) root.append(h("p", "muted home-pos num", t("home.pos", { list: posList.join(" · ") })));
   const latest = S.p.matches[0];
   const full = detailed();
   if (latest?.id != null) {
@@ -1286,6 +1370,68 @@ function heroTabs(cur) {
   });
   return tabs;
 }
+// Позиция героя под именем: «Позиция 5 · полная поддержка · чаще всего в твоих играх».
+function heroPosLine(id) {
+  const { pos, source } = heroPos(id);
+  if (!pos) return null;
+  return add(h("p", "hero-pos"), h("b", null, t("pos." + pos)),
+    ["manual", "auto", "catalog"].includes(source) ? h("span", "muted", " · " + t("pos.src." + source)) : null);
+}
+// Позиция героя в своём пуле: выбранная вручную или null («Авто»). Авто-пул хранит в role линию из каталога —
+// это не выбор игрока, поэтому у авто-героев позиция не переносится.
+const manualPos = (p) => p?.source === "manual" ? validPos(p.pos ?? p.role) : null;
+// Пул для PUT /api/me/heroes с новой позицией героя: [{hero_id, pos}]; герой не в пуле — дописывается в конец.
+function poolWithPos(heroId, pos) {
+  const pool = Array.isArray(S.me?.pool) ? S.me.pool : [];
+  const items = pool.map((p) => ({ hero_id: Number(p.hero_id), pos: manualPos(p) }));
+  const it = items.find((x) => String(x.hero_id) === String(heroId));
+  if (it) it.pos = pos; else items.push({ hero_id: Number(heroId), pos });
+  return items;
+}
+function posSelect(value) {
+  const sel = h("select", "pos-select");
+  sel.setAttribute("aria-label", t("pos.label"));
+  [["", t("pos.auto")], ...[1, 2, 3, 4, 5].map((n) => [String(n), t("pos." + n)])].forEach(([v, label]) => {
+    const o = h("option", null, label);
+    o.value = v;
+    if (v === String(value ?? "")) o.selected = true;
+    sel.append(o);
+  });
+  sel.value = String(value ?? "");
+  return sel;
+}
+const selectedPos = (sel) => validPos(Number(sel.value));
+// Своему профилю на странице героя: «Сменить позицию» → список и «Сохранить позицию» (тот же PUT, что в кабинете).
+function heroPosEdit(id) {
+  const box = h("div", "pos-edit"), form = h("div", "row"), [line, msg] = note();
+  const change = h("button", "ghost", t("pos.change"));
+  change.type = "button";
+  change.addEventListener("click", () => {
+    msg("");
+    const pool = Array.isArray(S.me.pool) ? S.me.pool : [];
+    const mine = pool.find((p) => String(p.hero_id) === String(id));
+    const size = S.me.limits?.pool_size || 8;
+    if (!mine && pool.length >= size) return msg(t("pos.full", { n: size }));
+    const sel = posSelect(manualPos(mine));
+    const save = h("button", null, t("pos.save")), cancel = h("button", "ghost", t("pos.cancel"));
+    save.type = cancel.type = "button";
+    save.addEventListener("click", async () => {
+      save.disabled = true;
+      try {
+        await saveMe("/api/me/heroes", { heroes: poolWithPos(id, selectedPos(sel)) });
+        form.textContent = "";
+        change.hidden = false;
+        msg(t("pos.saved"));
+      } catch { msg(t("pos.fail")); }
+      save.disabled = false;
+    });
+    cancel.addEventListener("click", () => { form.textContent = ""; change.hidden = false; msg(""); });
+    form.textContent = "";
+    add(form, sel, save, cancel);
+    change.hidden = true;
+  });
+  return add(box, change, form, line);
+}
 function viewHero(id) {
   const d = S.p.heroes[id];
   const root = h("div");
@@ -1295,13 +1441,18 @@ function viewHero(id) {
   const body = h("div");
   body.style.marginTop = "16px";
   const full = detailed();
+  const sup = heroSupport(id);
   body.append(add(h("div", "hero-head"), img("heroes", id, "himg lg"), add(h("div"), h("h1", null, heroName(id)),
+    heroPosLine(id),
     h("p", "muted num", t("hero.sub", { games: tn("n.games", d.games), wr: pct(d.wins, d.decided ?? d.games), a: d.last10[0], b: d.last10[1] })))));
+  if (own() && S.server) body.append(heroPosEdit(id));
   const gp = h("section", "panel");
   gp.style.marginTop = "16px";
   gp.append(h("h2", null, t("goals.title")));
-  const deathsMax = d.goals.find((g) => g.key === "d")?.target ?? 4;
-  const rows = d.goals.map((g) => {
+  // на 4–5 крипы, ключевой предмет и сапоги — не цели поддержки, даже если старый снимок их ещё прислал
+  const goals = (d.goals || []).filter((g) => !(sup && CORE_GOALS.includes(g.key)));
+  const deathsMax = goals.find((g) => g.key === "d")?.target ?? 4;
+  const rows = goals.map((g) => {
     const target = g.key === "d" ? deathsMax : g.target;
     const gap = Number.isFinite(g.value) && Number.isFinite(target) ? Math.abs(g.value - target) : null;
     return { g, target, gap, rel: gap != null && target ? gap / Math.abs(target) : Infinity };
@@ -1321,7 +1472,7 @@ function viewHero(id) {
     const note = targetNote
       ? ` (${targetNote})` + (g.norm != null ? t("goal.normnote", { name: gtext(g, "norm_note") || t("pro.p50"), value: fmt(g.norm) }) : "")
       : "";
-    add(row, h("div", "goal-name", gtext(g, "label")), h("div", "goal-now num", fmt(g.value)), track(g.value, target, "goal-bar"),
+    add(row, h("div", "goal-name", gtext(g, "label")), h("div", "goal-now num", fmt(g.value)), track(g.value, target, "goal-bar", g.more),
       h("div", "goal-to num", fmt(target)), h("div", "st " + st[1], st[0]),
       full ? h("div", "sub num", t("goal.sub", { pre: targetNote ? t("goal.pre") : "", dir: t(g.more ? "goal.min" : "goal.max"),
         target: fmt(target), note, sample, value: fmt(g.value) })) : null,
@@ -1352,14 +1503,20 @@ function viewHero(id) {
     points: pts(k, unit), lines: line ? [line] : [], xTicks: ticksFor(k), label: title, yMin: k === "d" ? 0 : undefined,
   }), legend([["me", t("legend.avg5")], ...(line ? [["pro", line.label + " " + fmt(line.y)]] : []), ...(extra ? [extra] : [])])));
   const gpm = bn && bn.gpm;
-  mk("GPM", "gpm", gpm && { y: gpm[0], label: t("pro.p50") });
-  ["10", "20", "30"].forEach((m) => {
+  // эталоны профи в бенче — кор-роли героя: у поддержки ориентир на графике — её личная цель, а не медиана профи
+  mk("GPM", "gpm", !sup && gpm && { y: gpm[0], label: t("pro.p50") });
+  if (!sup) ["10", "20", "30"].forEach((m) => {
     const q = bn && bn.lh && bn.lh[m];
     mk(t("chart.lh", { m }), "lh" + m, q && { y: q[0], label: t("pro.p50") });
   });
   mk(t("chart.deaths"), "d", { y: deathsMax, label: t("goal.personal") }, t("lower.better"));
+  if (sup) ["kp", "wards", "stacks"].forEach((k) => {
+    if (!ser.some((s) => Number.isFinite(s[k]))) return;
+    const g = goals.find((x) => x.key === k);
+    mk(t("chart." + k), k, Number.isFinite(g?.target) && { y: g.target, label: gtext(g, "target_note") || t("goal.personal") });
+  });
   const ct = bn && bn.timing && bn.timing[cfg.core];
-  mk(t("chart.core", { item: cfg.core ? itemName(cfg.core) : t("chart.core.def") }), "core",
+  if (!sup) mk(t("chart.core", { item: cfg.core ? itemName(cfg.core) : t("chart.core.def") }), "core",
     ct && { y: ct, label: t("pro.p50") }, t("lower.better"), t("unit.min"));
   body.append(charts);
   // предметы
@@ -1746,28 +1903,42 @@ function matchAi(as, m, id) {
 
 const FARM_CHECKPOINT = /^R-CS(10|20|30)$/;
 
+// Флаги поддержки: где в ev число матча, общий порог без личной нормы, ключ цели героя и тексты.
+const SUPPORT_GOAL = {
+  "R-KP": { ev: "kp", target: 50, key: "kp", text: "ng.kp", keep: "ng.keep.kp" },
+  "R-WARDS": { ev: "wards", target: 4, key: "wards", text: "ng.wards", keep: "ng.keep.wards", plural: true },
+  "R-STACKS": { ev: "stacks", target: 3, key: "stacks", text: "ng.stacks", keep: "ng.keep.stacks", plural: true },
+};
 function nextMatchGoal(m, concerns, good = [], clean = false) {
   for (const { id, ev } of concerns) {
     if (id === "R-DEATHS" && Number.isFinite(m.d) && m.d > 0) {
       const personal = S.p.heroes?.[m.hero]?.goals?.find((g) => g.key === "d")?.target;
       const target = Number.isInteger(personal) && personal >= 0 && personal < m.d ? personal : m.d - 1;
-      return { rule: id, now: m.d, target, text: t("ng.deaths", { n: target }) };
+      return { rule: id, now: m.d, target, more: false, text: t("ng.deaths", { n: target }) };
+    }
+    // поддержка (позиции 4–5): цель — личная норма игрока из флага, без нормы — общий порог (roles-contract.md)
+    const sup = SUPPORT_GOAL[id];
+    if (sup) {
+      const now = id === "R-KP" ? m.kp : ev?.[sup.ev];
+      const target = Math.ceil(Number.isFinite(ev?.baseline) ? ev.baseline : sup.target);
+      if (Number.isFinite(now)) return { rule: id, now, target, more: true, text: sup.plural ? tn(sup.text, target) : t(sup.text, { n: target }) };
     }
     const minute = FARM_CHECKPOINT.exec(id)?.[1];
     if (minute && Number.isFinite(ev?.pro_p50)) {
       const target = Math.ceil(ev.pro_p50);
-      return { rule: id, now: m.lh5?.[minute / 5 - 1], target, text: t("ng.farm", { n: target, m: minute }) };
+      return { rule: id, now: m.lh5?.[minute / 5 - 1], target, more: true, text: t("ng.farm", { n: target, m: minute }) };
     }
     if ((id === "R-CORE" || id === "R-BOOTS") && ev?.item && Number.isFinite(ev.pro_median)) {
-      return { rule: id, now: m.buys?.[ev.item], target: ev.pro_median,
+      return { rule: id, now: m.buys?.[ev.item], target: ev.pro_median, more: false,
         text: t("ng.item", { item: itemName(ev.item), n: fmt(ev.pro_median) }) };
     }
     if (id === "R-GPM" && Number.isFinite(ev?.baseline)) {
       const target = Math.ceil(ev.baseline);
-      return { rule: id, now: m.gpm, target, text: t("ng.gpm", { n: target }) };
+      return { rule: id, now: m.gpm, target, more: true, text: t("ng.gpm", { n: target }) };
     }
   }
-  return (clean && keepGoal(m, good)) || (Number.isFinite(m.d) ? { text: t("ng.cmp", { n: fmt(m.d) }) } : { text: t("ng.fallback") });
+  return (clean && keepGoal(m, good)) || (Number.isFinite(m.d) ? { text: t("ng.cmp", { n: fmt(m.d) }) }
+    : { text: t(matchSupport(m) ? "ng.fallback.sup" : "ng.fallback") });
 }
 
 // Чистая катка (в исходных флагах ни bad, ни warn): цель — сделать лучшее из неё нормой. Числа — те же, что на
@@ -1787,9 +1958,18 @@ function keepGoal(m, good) {
     return { now: Number.isFinite(now) ? now : null, target };
   };
   const options = [];
+  const sup = matchSupport(m);  // на 4–5 кор-метрики (крипы, предметы) не закрепляем — только цели поддержки
   for (const { id, ev } of good) {
     const minute = FARM_CHECKPOINT.exec(id)?.[1];
-    if (minute && Number.isFinite(ev?.pro_p75)) {
+    if (SUPPORT_GOAL[id]) {
+      const g = goals[SUPPORT_GOAL[id].key];
+      if (!g || !Number.isFinite(g.target)) continue;  // цели героя нет (мало игр) — не придумываем свою
+      const n = Math.ceil(g.target);
+      options.push({ keep: id, now: Number.isFinite(g.value) ? g.value : null, target: n, more: true,
+        text: t(SUPPORT_GOAL[id].keep, { n }) });
+    } else if (sup && id !== "R-DEATHS") {
+      continue;
+    } else if (minute && Number.isFinite(ev?.pro_p75)) {
       const { now, target } = pick("lh" + minute, ev.pro_p75);
       const n = Math.ceil(target);
       options.push({ keep: id, now: now == null ? null : Math.round(now), target: n, more: true,
@@ -1818,6 +1998,8 @@ function reviewOf(m) {
     if (!text || !["bad", "warn", "good"].includes(sev)) return false;
     if (id === "R-DEATHS") return Number.isFinite(m.d);
     if (id === "R-GPM") return Number.isFinite(m.gpm);
+    if (id === "R-KP") return Number.isFinite(m.kp);
+    if (SUPPORT_GOAL[id]) return Number.isFinite(ev?.[SUPPORT_GOAL[id].ev]);
     const minute = FARM_CHECKPOINT.exec(id)?.[1];
     if (minute) return farm && Number.isFinite(m.lh5[minute / 5 - 1]);
     return purchases && (id === "R-CORE" || id === "R-BOOTS") && Number.isFinite(m.buys[ev?.item]);
@@ -1850,7 +2032,7 @@ function goalCard(goal, nowLabel, matchId) {
     box.append(add(h("div", "goal-pair num"),
       add(h("span"), h("b", null, fmt(goal.now)), h("small", null, goal.nowLabel || nowLabel)), h("span", "goal-arrow", "→"),
       add(h("span", "goal-target"), h("b", null, fmt(goal.target)), h("small", null, t("goalcard.goal")))),
-    track(goal.now, goal.target, "goal-bar"));
+    track(goal.now, goal.target, "goal-bar", goal.more));
   }
   return box;
 }
@@ -1883,6 +2065,11 @@ function guestInvite() {
     add(h("p", "match-cta-actions"), link("/auth/steam", t("nav.login"), "btn"), h("span", "muted", t("cta.need"))));
 }
 
+function posBadge(pos) {
+  const b = h("span", "badge pos", t("pos.badge", { n: pos }));
+  b.title = t("pos." + pos);
+  return b;
+}
 function matchHead(m, full) {
   const hd = h("section", "panel mhead");
   const pr = S.p.profile;
@@ -1895,6 +2082,7 @@ function matchHead(m, full) {
     add(h("div", "mhead-main"), who, h("h1", null, heroName(m.hero)),
       add(h("p", "mhead-meta"), h("span", "res " + (m.win == null ? "muted" : m.win ? "win" : "loss"), outcomeText(m.win)),
         h("span", "muted num", dt(m.t, true)), m.ranked ? h("span", "badge rk", t("badge.ranked")) : h("span", "badge", t("badge.normal")),
+        validPos(m.pos) ? posBadge(m.pos) : null,
         full ? h("span", "muted replay-label", replayLabel(m)) : null)));
   return hd;
 }
@@ -2464,6 +2652,7 @@ function visibilityPanel(box) {
 const heroLabel = (id, names) => names?.[id]?.name || S.c.heroes[id]?.[0] || "#" + id;
 function poolPanel(box) {
   const now = h("p"), actions = h("div", "links"), pick = h("div", "hero-pick"), [line, msg] = note();
+  const positions = h("div", "pool-pos");
   const size = S.me.limits?.pool_size || 8;
   let names = null;
   const paint = () => {
@@ -2471,6 +2660,23 @@ function poolPanel(box) {
     const manual = pool.some((p) => p.source === "manual");
     now.textContent = t(manual ? "pool.manual" : "pool.auto")
       + (pool.length ? pool.map((p) => heroLabel(p.hero_id, names)).join(", ") : t("pool.empty"));
+    // позиция каждого героя: выбор сразу сохраняет весь пул ({hero_id, pos}); авто-пул при этом становится своим
+    positions.textContent = "";
+    if (pool.length) positions.append(h("p", "muted", t("pool.poshint")));
+    for (const p of pool) {
+      const sel = posSelect(manualPos(p));
+      sel.setAttribute("aria-label", t("pos.label") + ": " + heroLabel(p.hero_id, names));
+      sel.addEventListener("change", async () => {
+        msg("");
+        sel.disabled = true;
+        try {
+          await saveMe("/api/me/heroes", { heroes: poolWithPos(p.hero_id, selectedPos(sel)) });
+          msg(t("pos.saved"));
+        } catch { msg(t("pos.fail")); }
+        paint();
+      });
+      positions.append(add(h("label", "row"), h("span", null, heroLabel(p.hero_id, names)), sel));
+    }
     actions.textContent = "";
     const edit = h("button", null, t("pool.edit"));
     edit.addEventListener("click", open);
@@ -2520,10 +2726,12 @@ function poolPanel(box) {
       pick.append(label);
     }
     const ok = h("button", "btn", t("pool.save"));
-    ok.addEventListener("click", () => save([...chosen].map((id) => ({ hero_id: Number(id) }))));
+    // выбранная вручную позиция у оставшихся героев сохраняется, у новых — «Авто»
+    const keep = (id) => manualPos((S.me.pool || []).find((p) => String(p.hero_id) === id));
+    ok.addEventListener("click", () => save([...chosen].map((id) => ({ hero_id: Number(id), pos: keep(id) }))));
     pick.append(ok);
   }
-  add(box, now, actions, pick, line);
+  add(box, now, positions, actions, pick, line);
   paint();
 }
 
