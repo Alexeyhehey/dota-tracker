@@ -23,7 +23,7 @@ const RU = {
   "sev.bad": "Плохо",
   "sev.warn": "Внимание",
   "sev.good": "Хорошо",
-  "sev.info": "Справка",
+  "sev.info": "К сведению",
   "pro.p50": "медиана профи",
   "pro.p75": "лучшая четверть профи",
   "loading": "Загружаем статистику матчей…",
@@ -33,13 +33,13 @@ const RU = {
   "hero.fallback": "Герой {id}",
   "vote.equal": "равны",
   "vote.variant": "вариант {v}",
-  "vote.login": "Войдите через Steam, чтобы проголосовать",
-  "vote.yours": "Ваш голос: {v}",
+  "vote.login": "Войди через Steam, чтобы проголосовать",
+  "vote.yours": "Твой голос: {v}",
   "vote.which": "Какой разбор лучше?",
   "vote.A": "Вариант A",
   "vote.B": "Вариант B",
   "vote.eq": "Равны",
-  "vote.fail": "Не удалось отправить голос, попробуйте ещё раз.",
+  "vote.fail": "Не удалось отправить голос, попробуй ещё раз.",
   "chart.default": "График",
   "chart.empty": "Нет данных для графика",
   "chart.avg": " · среднее по 5 играм: {v}",
@@ -79,7 +79,7 @@ const RU = {
   "strip.l": "П",
   "home.stripnote": "В — победа, П — поражение; последняя игра слева.",
   "home.more": "Рейтинг по лобби, винрейт и карточки героев.",
-  "fact.gold": "GPM: убийства / фарм",
+  "fact.gold": "золото в минуту: с убийств / с фарма",
   "detail.show": "Показать подробно",
   "nav.heroes": "Герои",
   "hero.nodata": "По этому герою нет данных.",
@@ -121,12 +121,12 @@ const RU = {
   "mu.few": "Пока мало игр: нужно минимум 2 против одного героя.",
   "th.hero": "Герой",
   "matches.title": "Матчи",
-  "matches.none": "Матчей пока нет. Проверьте, что общедоступная история матчей включена в Dota 2.",
+  "matches.none": "Матчей пока нет. Проверь, что общедоступная история матчей включена в Dota 2.",
   "filters.aria": "Фильтры матчей",
   "filter.all": "Все герои",
   "filter.ranked": "Только рейтинг",
   "matches.shown": "Показано {a} из {b}",
-  "matches.empty": "Под фильтр ничего не подошло. Сбросьте фильтр: «Все герои».",
+  "matches.empty": "Под фильтр ничего не подошло. Сбрось фильтр: «Все герои».",
   "matches.legend": "Флаги: красный — плохо, оранжевый — внимание, зелёный — хорошо, синий — справка.",
   "th.date": "Дата",
   "th.result": "Итог",
@@ -159,25 +159,25 @@ const RU = {
   "chk.result": "перепутан исход",
   "err.nolink": "{name} не отвечает или не пускает запросы из браузера",
   "err.key": "ключ не подошёл ({s})",
-  "err.limit": "лимит запросов {name}{reset}, попробуйте позже",
+  "err.limit": "лимит запросов {name}{reset}, попробуй позже",
   "err.limit.reset": ", до сброса {n} с",
   "wait.limit": "Лимит запросов {name}, жду {n} с…",
   "wait.down": "{name} временно недоступен ({s}), жду {n} с…",
   "key.ph.saved": "можно использовать сохранённый ключ",
-  "key.ph.new": "вставьте API-ключ",
+  "key.ph.new": "вставь API-ключ",
   "key.run": "Разобрать",
   "key.save": "Сохранить ключ",
   "key.forget": "Забыть ключ",
   "key.help.pre": "Бесплатный ключ: ",
-  "key.help.post": ". Ключ уходит только в выбранный сервис прямо из вашего браузера; на наш сайт и в репозиторий он не попадает.",
-  "key.need": "Вставьте ключ.",
+  "key.help.post": ". Ключ уходит только в выбранный сервис прямо из твоего браузера; на наш сайт и в репозиторий он не попадает.",
+  "key.need": "Вставь ключ.",
   "key.saved.local": "Ключ сохранён в этом браузере.",
   "key.saved.session": "Ключ сохранён до закрытия страницы.",
-  "key.intro.run": "Разберите катку своим ключом прямо здесь:",
+  "key.intro.run": "Разбери катку своим ключом прямо здесь:",
   "key.intro": "Ключ для разбора катки своей моделью:",
   "key.remember": " запомнить ключ в этом браузере",
   "key.footer": "Ключ для разбора",
-  "ai.local": "Разбор сделан в вашем браузере вашим ключом и виден только здесь.",
+  "ai.local": "Разбор сделан в твоём браузере твоим ключом и виден только здесь.",
   "ai.quiet.noparse": "Предупреждений нет. Для проверки крипов по минутам и таймингов предметов нужен разобранный реплей.",
   "ai.quiet": "Предупреждений по доступным данным нет.",
   "replay.parsed": "Реплей разобран",
@@ -194,6 +194,10 @@ const RU = {
   "ng.gpm": "В следующей игре на этом герое попробуй вернуться к своей норме — {n} GPM.",
   "ng.cmp": "После следующей игры на этом герое сравни число смертей с этой игрой ({n}).",
   "ng.fallback": "Отметь в следующей игре число добитых крипов к 10-й минуте.",
+  "ng.keep.farm": "Закрепи: {n}+ крипов к {m}‑й минуте, как в этой игре.",
+  "ng.keep.item": "Закрепи тайминг: {item} не позднее {n} мин.",
+  "ng.keep.deaths": "Закрепи: не больше {n} смертей за игру.",
+  "goalcard.usual": "твоя норма",
   "obs.deaths": "Смертей за матч — {n}.",
   "obs.kda": "Убийства / смерти / помощь — {kda}.",
   "obs.gpm": "Золото в минуту — {n} GPM.",
@@ -204,7 +208,7 @@ const RU = {
   "miss.buys": "Тайминги покупок пока недоступны.",
   "miss.farm": "Крипы по минутам пока недоступны.",
   "review.nostats": "Статистика матча пока недоступна.",
-  "match.nf": "Матч не найден. Вернитесь к списку матчей.",
+  "match.nf": "Матч не найден. Вернись к списку матчей.",
   "match.back": "К списку матчей",
   "match.review": "Разбор матча",
   "match.more": "Все числа, график крипов, покупки, предметы врагов и разбор ИИ.",
@@ -213,25 +217,30 @@ const RU = {
   "mf.cs": "крипы / дены",
   "mf.party": "размер группы",
   "mf.medal": "медаль (OpenDota)",
-  "mf.lh": "крипы: ты / {hero}",
-  "mf.nw": "нетворс: ты / {hero}",
+  "mf.lh": "крипы: ты / он",
+  "mf.gx": "золото / опыт в минуту",
+  "mf.mine": "Итог",
+  "mf.vs": "Против {hero}, лидера врагов по нетворсу",
+  "match.of": "Матч игрока",
+  "cta.say": "Такую цель после каждой катки — по твоим матчам.",
+  "cta.need": "Бесплатно. Нужна открытая история матчей в настройках Dota 2.",
+  "mf.nw": "нетворс: ты / он",
   "match.lite": "Для этого матча сохранены только базовые данные.",
-  "flags.title": "Флаги",
-  "flags.none": "Флагов нет.",
+  "flags.title": "Все наблюдения",
   "chart.minute": "{m}-я минута: {y} крипов",
   "legend.you": "ты",
   "cs.title": "Крипы по минутам",
-  "cs.note": "Медиана профи — турнирные игры на этом герое: половина профи к этой минуте добивает больше.",
+  "cs.note": "Медиана профи — турнирные игры на этом герое: половина профи к этой минуте добивает больше. «Лучшая четверть профи» в разборе — уровень, выше которого добивает только каждый четвёртый профи.",
   "buys.title": "Покупки по минутам",
   "buy.comp": " · возможный компонент для {item} к {m}-й",
   "buy.gone": " · отсутствует в итоговом инвентаре",
   "final.title": "Итоговые предметы",
   "nodata": "Нет данных.",
   "enemies.title": "Враги и их предметы",
-  "ab.extra": "Дополнительный разбор ИИ (A/B)",
+  "ab.extra": "Разбор ИИ (два варианта)",
   "draft.title": "Драфт",
   "draft.nodata": "Данных драфта пока нет: файл draft.json появится после ближайшего обновления.",
-  "draft.nopool": "Добавьте героев в пул, чтобы получить рекомендации.",
+  "draft.nopool": "Добавь героев в пул, чтобы получить рекомендации.",
   "draft.lead": "Отметь героев врага — скажу, кого из твоих брать и что собрать.",
   "draft.enemies.aria": "Герои врага",
   "draft.add": "Добавить врага",
@@ -282,7 +291,7 @@ const RU = {
   "imp.check": "Проверяем состояние импорта…",
   "imp.sync": "Обновить матчи",
   "imp.reload": "Перезагрузить страницу",
-  "imp.started": "Сбор запущен, обновите страницу через минуту.",
+  "imp.started": "Сбор запущен, обнови страницу через минуту.",
   "imp.often": "Обновлять можно не чаще раза в минуту.",
   "imp.fail": "Не получилось запустить сбор ({s}).",
   "imp.offline": "Нет связи с сервером.",
@@ -297,7 +306,7 @@ const RU = {
   "imp.err.retry": " Повторим сами.",
   "acct.title": "Кабинет",
   "acct.login.pre": "Чтобы открыть кабинет, ",
-  "acct.login": "войдите через Steam",
+  "acct.login": "войди через Steam",
   "acct.static": "Кабинет есть только на сервере DotaImprove.",
   "acct.foreign": "Это чужая страница. ",
   "acct.mine": "Перейти в свой кабинет",
@@ -308,7 +317,7 @@ const RU = {
   "acct.app": "Приложение для Windows",
   "acct.dl": "Скачать установщик",
   "acct.linkcode": "Привязать по коду",
-  "acct.appnote": "Запустите установщик, привяжите Steam и нажмите «Настроить Dota». Затем перезапустите игру.",
+  "acct.appnote": "Запусти установщик, привяжи Steam и нажми «Настроить Dota». Затем перезапусти игру.",
   "acct.devices": "Привязанные устройства",
   "acct.nodev": "Устройств нет.",
   "acct.unlink": "Отвязать",
@@ -316,7 +325,7 @@ const RU = {
   "acct.linked": "привязано {d}",
   "acct.keytitle": "Ключ для разбора",
   "acct.logout": "Выйти",
-  "acct.logoutfail": "Не удалось выйти, попробуйте ещё раз.",
+  "acct.logoutfail": "Не удалось выйти, попробуй ещё раз.",
   "acct.account": "Аккаунт",
   "vis.title": "Кто видит мой профиль",
   "pool.title": "Мои герои",
@@ -324,23 +333,23 @@ const RU = {
   "vis.public": "Все",
   "vis.link": "По ссылке",
   "vis.private": "Только я",
-  "vis.public.hint": "Страницу с вашими матчами может открыть любой.",
-  "vis.link.hint": "Страницу видите вы и те, кому вы дали ссылку.",
-  "vis.private.hint": "Страницу видите только вы и ваше приложение.",
+  "vis.public.hint": "Страницу с твоими матчами может открыть любой.",
+  "vis.link.hint": "Страницу видишь ты и те, у кого есть ссылка.",
+  "vis.private.hint": "Страницу видишь только ты и твоё приложение.",
   "vis.share": "Ссылка: ",
-  "vis.fail": "Не получилось сохранить, попробуйте ещё раз.",
+  "vis.fail": "Не получилось сохранить, попробуй ещё раз.",
   "pool.manual": "Свой список: ",
-  "pool.auto": "Подбираем сами — до 5 героев, на которых вы чаще играли за 60 дней: ",
+  "pool.auto": "Подбираем сами — до 5 твоих самых частых героев за 60 дней: ",
   "pool.empty": "появятся после импорта матчей.",
   "pool.edit": "Выбрать своих",
   "pool.reset": "Вернуть автоподбор",
   "pool.saved": "Сохранено. Цели по новым героям появятся после следующего импорта.",
   "pool.fail": "Не получилось сохранить список героев.",
-  "pool.nocat": "Список героев сейчас недоступен, попробуйте позже.",
+  "pool.nocat": "Список героев сейчас недоступен, попробуй позже.",
   "pool.max": "Можно выбрать не больше {n} героев.",
   "pool.save": "Сохранить",
   "data.export": "Скачать мои данные",
-  "data.queued": "Готовим архив. Обновите страницу через минуту — здесь появится ссылка.",
+  "data.queued": "Готовим архив. Обнови страницу через минуту — здесь появится ссылка.",
   "data.often": "Архив можно запросить не чаще трёх раз в час.",
   "data.fail": "Не получилось запросить архив.",
   "data.zip": "Архив готов — скачать (до {date})",
@@ -349,24 +358,24 @@ const RU = {
   "del.button": "Удалить аккаунт",
   "del.yes": "Да, удалить",
   "del.no": "Отмена",
-  "del.done": "Аккаунт и все данные будут стёрты {date}. Передумали — просто войдите через Steam до этого срока.",
+  "del.done": "Аккаунт и все данные будут стёрты {date}. Передумаешь — просто войди через Steam до этого срока.",
   "del.login": "Войти и отменить",
-  "del.fail": "Не получилось удалить аккаунт, попробуйте ещё раз.",
-  "del.ask": "Удалить аккаунт? Матчи, цели, разборы и привязки приложений сотрутся через 7 дней. Вы сразу выйдете на всех устройствах.",
-  "data.hint": "Архив со всем, что сервис хранит о вас: матчи, цели, разборы, голоса. Ссылка живёт сутки.",
+  "del.fail": "Не получилось удалить аккаунт, попробуй ещё раз.",
+  "del.ask": "Удалить аккаунт? Матчи, цели, разборы и привязки приложений сотрутся через 7 дней. Ты сразу выйдешь на всех устройствах.",
+  "data.hint": "Архив со всем, что сервис хранит о тебе: матчи, цели, разборы, голоса. Ссылка живёт сутки.",
   "del.undo": "Отменить удаление",
   "del.undone": "Удаление отменено.",
   "del.fail2": "Не получилось отменить удаление.",
-  "ab.exp": "Эксперимент {id}: два варианта разбора катки, оба строятся вашим ключом в браузере.",
+  "ab.exp": "Эксперимент {id}: два варианта разбора катки, оба строятся твоим ключом в браузере.",
   "ab.prompt": "Промпт: {v}",
   "ab.model": "Модель: {v}",
-  "ab.login": "Войдите через Steam, чтобы голосовать и видеть счёт",
+  "ab.login": "Войди через Steam, чтобы голосовать и видеть счёт",
   "ab.fa": "вариант A",
   "ab.fb": "вариант B",
-  "ab.mine": "Ваши голоса",
+  "ab.mine": "Твои голоса",
   "ab.all": "Все игроки",
-  "ab.minemat": "Ваши голоса по матчам",
-  "ab.novotes": "Вы ещё не голосовали. Откройте катку с предупреждениями, нажмите «Разобрать» и выберите лучший вариант.",
+  "ab.minemat": "Твои голоса по матчам",
+  "ab.novotes": "Голосов пока нет. Открой катку с предупреждениями, нажми «Разобрать» и выбери лучший вариант.",
   "ab.th.match": "Матч",
   "ab.th.vote": "Голос",
   "ab.title": "A/B-эксперимент разборов",
@@ -388,12 +397,13 @@ const RU = {
   "nav.home": "Обзор",
   "nav.sections": "Разделы",
   "nav.detail": "Подробно",
-  "nav.detail.on": "Сейчас показано всё. Нажмите, чтобы оставить только итог и цель.",
-  "nav.detail.off": "Сейчас только итог и цель. Нажмите, чтобы показать числа, графики и разбор ИИ.",
+  "nav.menu": "Меню",
+  "nav.detail.on": "Сейчас показано всё. Нажми, чтобы оставить только итог и цель.",
+  "nav.detail.off": "Сейчас только итог и цель. Нажми, чтобы показать числа, графики и разбор ИИ.",
   "nav.login": "Войти через Steam",
   "nav.account": "Кабинет",
   "lang.label": "Язык",
-  "page.fail": "Не удалось построить страницу: {e}. Обновите страницу.",
+  "page.fail": "Не удалось построить страницу: {e}. Обнови страницу.",
   "title.hero": "герой",
   "title.matches": "матчи",
   "title.match": "матч",
@@ -403,18 +413,19 @@ const RU = {
   "title.home": "обзор",
   "foot.updated": "Обновлено {d}",
   "foot.source": "Источник: OpenDota",
+  "foot.dev": "Для разработчиков",
   "foot.bench": "; эталоны профи: {s}",
   "foot.rules": "Версия правил: {v}",
-  "init.fail.pre": "Не удалось загрузить статистику матчей. Проверьте соединение и ",
-  "init.fail.link": "обновите страницу",
+  "init.fail.pre": "Не удалось загрузить статистику матчей. Проверь соединение и ",
+  "init.fail.link": "обнови страницу",
 };
 /* i18n:ru:end */
 /* i18n:en:begin */
 const EN = {
   "sev.bad": "Bad",
-  "sev.warn": "Warning",
+  "sev.warn": "Watch out",
   "sev.good": "Good",
-  "sev.info": "Info",
+  "sev.info": "For reference",
   "pro.p50": "pro median",
   "pro.p75": "pro top quarter",
   "loading": "Loading match stats…",
@@ -470,7 +481,7 @@ const EN = {
   "strip.l": "L",
   "home.stripnote": "W — win, L — loss; the latest game is on the left.",
   "home.more": "Lobby rating, win rate and hero cards.",
-  "fact.gold": "GPM: kills / farm",
+  "fact.gold": "gold per minute: kills / farm",
   "detail.show": "Show details",
   "nav.heroes": "Heroes",
   "hero.nodata": "No data for this hero.",
@@ -585,6 +596,10 @@ const EN = {
   "ng.gpm": "In your next game on this hero, try to get back to your usual {n} GPM.",
   "ng.cmp": "After your next game on this hero, compare your deaths with this one ({n}).",
   "ng.fallback": "In your next game, note your last hits at minute 10.",
+  "ng.keep.farm": "Make it your usual: {n}+ last hits by minute {m}, like in this game.",
+  "ng.keep.item": "Make this timing your usual: {item} by minute {n}.",
+  "ng.keep.deaths": "Make it your usual: {n} deaths or fewer per game.",
+  "goalcard.usual": "your usual",
   "obs.deaths": "Deaths this match: {n}.",
   "obs.kda": "Kills / deaths / assists: {kda}.",
   "obs.gpm": "Gold per minute: {n} GPM.",
@@ -604,22 +619,27 @@ const EN = {
   "mf.cs": "last hits / denies",
   "mf.party": "party size",
   "mf.medal": "medal (OpenDota)",
-  "mf.lh": "last hits: you / {hero}",
-  "mf.nw": "net worth: you / {hero}",
+  "mf.lh": "last hits: you / them",
+  "mf.gx": "gold / XP per minute",
+  "mf.mine": "Summary",
+  "mf.vs": "Against {hero}, the enemy net worth leader",
+  "match.of": "Match by",
+  "cta.say": "Get a goal like this after every game, from your own matches.",
+  "cta.need": "Free. Your match history must be public in Dota 2 settings.",
+  "mf.nw": "net worth: you / them",
   "match.lite": "Only basic data is saved for this match.",
-  "flags.title": "Flags",
-  "flags.none": "No flags.",
+  "flags.title": "All observations",
   "chart.minute": "Minute {m}: {y} last hits",
   "legend.you": "you",
   "cs.title": "Last hits by minute",
-  "cs.note": "Pro median comes from tournament games on this hero: half of the pros have more last hits by this minute.",
+  "cs.note": "Pro median comes from tournament games on this hero: half of the pros have more last hits by this minute. The \"pro top quarter\" in the review is the level only one pro in four gets above.",
   "buys.title": "Purchases by minute",
   "buy.comp": " · possibly a component for {item} by minute {m}",
   "buy.gone": " · missing from the final inventory",
   "final.title": "Final items",
   "nodata": "No data.",
   "enemies.title": "Enemies and their items",
-  "ab.extra": "Extra AI review (A/B)",
+  "ab.extra": "AI review (two versions)",
   "draft.title": "Draft",
   "draft.nodata": "No draft data yet: draft.json will appear after the next update.",
   "draft.nopool": "Add heroes to your pool to get recommendations.",
@@ -779,6 +799,7 @@ const EN = {
   "nav.home": "Overview",
   "nav.sections": "Sections",
   "nav.detail": "Details",
+  "nav.menu": "Menu",
   "nav.detail.on": "Everything is shown now. Click to keep only the summary and the goal.",
   "nav.detail.off": "Only the summary and the goal are shown. Click to show numbers, charts and the AI review.",
   "nav.login": "Sign in with Steam",
@@ -794,6 +815,7 @@ const EN = {
   "title.home": "overview",
   "foot.updated": "Updated {d}",
   "foot.source": "Source: OpenDota",
+  "foot.dev": "For developers",
   "foot.bench": "; pro benchmarks: {s}",
   "foot.rules": "Rules version: {v}",
   "init.fail.pre": "Couldn't load the match stats. Check your connection and ",
@@ -883,7 +905,8 @@ function heroCell(id) {
 }
 const gtext = (g, field) => (LANG === "en" && g[field + "_en"]) || g[field];  // тексты целей: по-английски, если сервер их дал
 const ftext = (f) => (LANG === "en" && f.text_en) || f.text;                  // и текст флага
-const kfmt = (x) => (x >= 1000 ? (x / 1000).toFixed(1) + "k" : String(x));
+// целое число с разрядами по-местному: «16 648» / «16,648»
+const gfmt = (x) => new Intl.NumberFormat(LOCALE[LANG], { maximumFractionDigits: 0 }).format(x);
 const fact = (v, label) => add(h("div"), h("b", "num", v), h("span", null, label));
 // Золото за матч: от убийств героев и от фарма (крипы + лес), в GPM; только у разобранных реплеев.
 function goldFact(m) {
@@ -892,11 +915,28 @@ function goldFact(m) {
   const min = m.dur / 60;
   return fact(`${Math.round(g.kill / min)} / ${Math.round(g.farm / min)}`, t("fact.gold"));
 }
-function iconFig(key, label) {
+// Иконка предмета; если подпись — не его имя, имя видно по наведению, фокусу и касанию (data-name в style.css).
+function iconFig(key, label, focusable = true) {
   const f = h("figure");
-  add(f, img("items", key, "iimg"));
-  if (!S.c.items[key]) f.append(h("span", null, key));
+  const name = itemName(key), icon = img("items", key, "iimg");
+  add(f, icon);
+  if (!S.c.items[key] && label !== key) f.append(h("span", null, key));
   if (label != null) f.append(h("span", null, label));
+  if (label !== name && S.c.items[key]) {
+    icon.title = "";
+    f.setAttribute("data-name", name);
+    if (focusable) f.setAttribute("tabindex", "0");
+    // у края экрана подсказка прижимается к иконке, а не выезжает за край
+    const edge = () => {
+      const box = f.getBoundingClientRect?.(), width = document.documentElement?.clientWidth;
+      if (!box || !width) return;
+      const half = (name.length * 7 + 18) / 2, mid = (box.left + box.right) / 2;
+      f.classList.toggle("tip-start", mid - half < 12);
+      f.classList.toggle("tip-end", mid + half > width - 12);
+    };
+    f.addEventListener("mouseenter", edge);
+    f.addEventListener("focus", edge);
+  }
   return f;
 }
 async function getJson(path, optional) {
@@ -1706,7 +1746,7 @@ function matchAi(as, m, id) {
 
 const FARM_CHECKPOINT = /^R-CS(10|20|30)$/;
 
-function nextMatchGoal(m, concerns) {
+function nextMatchGoal(m, concerns, good = [], clean = false) {
   for (const { id, ev } of concerns) {
     if (id === "R-DEATHS" && Number.isFinite(m.d) && m.d > 0) {
       const personal = S.p.heroes?.[m.hero]?.goals?.find((g) => g.key === "d")?.target;
@@ -1727,10 +1767,47 @@ function nextMatchGoal(m, concerns) {
       return { rule: id, now: m.gpm, target, text: t("ng.gpm", { n: target }) };
     }
   }
-  if (Number.isFinite(m.d)) {
-    return { text: t("ng.cmp", { n: fmt(m.d) }) };
+  return (clean && keepGoal(m, good)) || (Number.isFinite(m.d) ? { text: t("ng.cmp", { n: fmt(m.d) }) } : { text: t("ng.fallback") });
+}
+
+// Чистая катка (в исходных флагах ни bad, ни warn): цель — сделать лучшее из неё нормой. Числа — те же, что на
+// странице героя: «сейчас» — goals[key].value (среднее за последние игры), цель — goals[key].norm ?? target
+// (у смертей — личная цель, как в ветке concerns); без целей героя — avg.last10 и уровень из флага.
+// Порядок флагов из rules.py (крипы 10/20/30, предметы, смерти): берётся первая метрика, хорошая в этой катке,
+// до цели которой игрок обычно не дотягивает. Цель без rule: сервер (usage.goal_of) такие цели пока не проверяет,
+// поэтому и goal_shown о них не шлётся.
+function keepGoal(m, good) {
+  const hero = S.p.heroes?.[m.hero] || {};
+  const goals = Object.fromEntries((hero.goals || []).filter((g) => g?.key).map((g) => [g.key, g]));
+  const avg = hero.avg?.last10 || {};
+  const pick = (key, fallbackTarget) => {
+    const g = goals[key];
+    const target = Number.isFinite(g?.norm) ? g.norm : Number.isFinite(g?.target) ? g.target : fallbackTarget;
+    const now = Number.isFinite(g?.value) ? g.value : avg[key];
+    return { now: Number.isFinite(now) ? now : null, target };
+  };
+  const options = [];
+  for (const { id, ev } of good) {
+    const minute = FARM_CHECKPOINT.exec(id)?.[1];
+    if (minute && Number.isFinite(ev?.pro_p75)) {
+      const { now, target } = pick("lh" + minute, ev.pro_p75);
+      const n = Math.ceil(target);
+      options.push({ keep: id, now: now == null ? null : Math.round(now), target: n, more: true,
+        text: t("ng.keep.farm", { n, m: minute }) });
+    } else if ((id === "R-CORE" || id === "R-BOOTS") && ev?.item && Number.isFinite(ev.pro_median)) {
+      const { now, target } = pick(id === "R-CORE" ? "core" : "boots", ev.pro_median);
+      options.push({ keep: id, now, target, more: false, text: t("ng.keep.item", { item: itemName(ev.item), n: fmt(target) }) });
+    } else if (id === "R-DEATHS" && Number.isFinite(m.d)) {
+      const personal = goals.d?.target;
+      if (!Number.isInteger(personal) || personal < 0) continue;  // без личной цели по смертям не придумываем свою
+      const now = Number.isFinite(goals.d.value) ? goals.d.value : avg.d;
+      options.push({ keep: id, now: Number.isFinite(now) ? now : null, target: personal, more: false,
+        text: t("ng.keep.deaths", { n: personal }) });
+    }
   }
-  return { text: t("ng.fallback") };
+  const best = options.find((o) => o.now != null && (o.more ? o.now < o.target : o.now > o.target));
+  if (best) return { ...best, nowLabel: t("goalcard.usual") };
+  return options[0] && { keep: options[0].keep, text: options[0].text };
 }
 
 // Разбор по правилам: цель на следующую игру и до трёх наблюдений; только по данным, которые у матча есть.
@@ -1746,81 +1823,128 @@ function reviewOf(m) {
     return purchases && (id === "R-CORE" || id === "R-BOOTS") && Number.isFinite(m.buys[ev?.item]);
   });
   const concerns = [...flags.filter((f) => f.sev === "bad"), ...flags.filter((f) => f.sev === "warn")];
-  const findings = [...concerns, ...flags.filter((f) => f.sev === "good")];
-  const observed = findings.map((f) => f.id === "R-DEATHS" && Number.isFinite(m.d)
-    ? t("obs.deaths", { n: fmt(m.d) }) : ftext(f));
+  const good = flags.filter((f) => f.sev === "good");
+  // «закрепи» — только если правила вообще ничего не нашли (и среди флагов, которых разбор не показывает: R-CSTOTAL, R-EVASION…)
+  const clean = !(m.flags || []).some((f) => f.sev === "bad" || f.sev === "warn");
+  const findings = [...concerns, ...good];
+  // наблюдение: текст и оценка (точка цвета + слово для диктора); итоги матча без оценки
+  const observed = findings.map((f) => ({ flag: f, sev: f.sev, text: f.id === "R-DEATHS" && Number.isFinite(m.d)
+    ? t("obs.deaths", { n: fmt(m.d) }) : ftext(f) }));
   if (["k", "d", "a"].some((key) => Number.isFinite(m[key])) && !findings.some((f) => f.id === "R-DEATHS")) {
     const kda = [m.k, m.d, m.a].map((value) => fmt(value)).join("/");
-    observed.push(t("obs.kda", { kda }));
+    observed.push({ text: t("obs.kda", { kda }) });
   }
   if (Number.isFinite(m.gpm) && !findings.some((f) => f.id === "R-GPM")) {
-    observed.push(t("obs.gpm", { n: fmt(m.gpm) }));
+    observed.push({ text: t("obs.gpm", { n: fmt(m.gpm) }) });
   }
-  if (Number.isFinite(m.lh)) observed.push(t("obs.lh", { n: fmt(m.lh) }));
-  return { farm, purchases, observed: observed.slice(0, 3), goal: nextMatchGoal(m, concerns) };
+  if (Number.isFinite(m.lh)) observed.push({ text: t("obs.lh", { n: fmt(m.lh) }) });
+  return { farm, purchases, observed: observed.slice(0, 3), goal: nextMatchGoal(m, concerns, good, clean) };
 }
 
 // Знак продукта: одна цель, число «сейчас → цель» и полоска, насколько до неё близко.
+// Классы .match-next-goal, .goal-pair, .goal-bar повторяет главная гостя (server/app.py) — не переименовывать.
 function goalCard(goal, nowLabel, matchId) {
   if (goal.rule && matchId != null && own()) goalShown(matchId, goal.rule);
   const box = add(h("div", "match-next-goal"), h("h3", null, t("goalcard.title")), h("p", "goal-say", goal.text));
   if (Number.isFinite(goal.now) && Number.isFinite(goal.target) && goal.now !== goal.target) {
     box.append(add(h("div", "goal-pair num"),
-      add(h("span"), h("b", null, fmt(goal.now)), h("small", null, nowLabel)), h("span", "goal-arrow", "→"),
+      add(h("span"), h("b", null, fmt(goal.now)), h("small", null, goal.nowLabel || nowLabel)), h("span", "goal-arrow", "→"),
       add(h("span", "goal-target"), h("b", null, fmt(goal.target)), h("small", null, t("goalcard.goal")))),
     track(goal.now, goal.target, "goal-bar"));
   }
   return box;
 }
 
+// Оценка наблюдения: цветная точка и слово (видимое в «Все наблюдения», для диктора — в разборе).
+function sevMark(sev, visible) {
+  if (!sev) return h("span", "sev-dot none");
+  return add(h("span", "sev " + sev), h("i", "sev-dot"), h("span", visible ? "sev-word" : "sr", t("sev." + sev)));
+}
+
 function matchReview(section, m) {
-  const { farm, purchases, observed, goal } = reviewOf(m);
+  const review = reviewOf(m);
+  const { farm, purchases, observed, goal } = review;
   section.append(goalCard(goal, t("home.inthis"), m.id));
   if (observed.length) {
-    section.append(add(h("ul", "review-observations"), ...observed.map((item) => h("li", null, item))));
+    section.append(add(h("ul", "review-observations"),
+      ...observed.map((item) => add(h("li"), sevMark(item.sev), h("span", null, item.text)))));
     if (!farm || !purchases) {
       const missing = t(!farm && !purchases ? "miss.both" : farm ? "miss.buys" : "miss.farm");
       section.append(h("p", "note", missing));
     }
   } else section.append(h("p", "muted", t("review.nostats")));
+  return review;
+}
+
+// Гость по чужой ссылке: чей это матч — в шапке, а под разбором — как получить такую цель по своим матчам.
+const guest = () => S.server && !S.me;
+function guestInvite() {
+  return add(h("section", "match-cta"), h("p", "match-cta-say", t("cta.say")),
+    add(h("p", "match-cta-actions"), link("/auth/steam", t("nav.login"), "btn"), h("span", "muted", t("cta.need"))));
+}
+
+function matchHead(m, full) {
+  const hd = h("section", "panel mhead");
+  const pr = S.p.profile;
+  let who = null;
+  if (pr?.name && !own()) {
+    const a = add(link("#/", ""), avatar(pr.avatar, 20), h("span", null, pr.name));
+    who = add(h("p", "mhead-who"), h("span", "muted", t("match.of")), a);
+  }
+  add(hd, img("heroes", m.hero, "himg lg"),
+    add(h("div", "mhead-main"), who, h("h1", null, heroName(m.hero)),
+      add(h("p", "mhead-meta"), h("span", "res " + (m.win == null ? "muted" : m.win ? "win" : "loss"), outcomeText(m.win)),
+        h("span", "muted num", dt(m.t, true)), m.ranked ? h("span", "badge rk", t("badge.ranked")) : h("span", "badge", t("badge.normal")),
+        full ? h("span", "muted replay-label", replayLabel(m)) : null)));
+  return hd;
+}
+
+// Числа матча двумя группами: итог игрока и сравнение с лидером врагов по нетворсу.
+function matchFacts(m) {
+  const kda = [m.k, m.d, m.a].some(Number.isFinite) ? [m.k, m.d, m.a].map((n) => fmt(n)).join("/") : null;
+  const mine = add(h("div", "facts"), kda ? fact(kda, t("mf.kda")) : null, m.dur ? fact(dur(m.dur), t("mf.dur")) : null,
+    fact([m.lh, m.dn].map((n) => fmt(n)).join(" / "), t("mf.cs")), fact([m.gpm, m.xpm].map((n) => fmt(n)).join(" / "), t("mf.gx")),
+    goldFact(m), m.party ? fact(fmt(m.party), t("mf.party")) : null, m.rank ? fact(medal(m.rank), t("mf.medal")) : null);
+  const box = add(h("div", "fact-groups"), add(h("div", "fact-group"), h("h2", null, t("mf.mine")), mine));
+  if (m.ec) {
+    const vs = add(h("div", "facts"), fact([m.lh, m.ec.lh].map((n) => fmt(n)).join(" / "), t("mf.lh")),
+      m.nw && m.ec.nw ? fact(`${gfmt(m.nw)} / ${gfmt(m.ec.nw)}`, t("mf.nw")) : null);
+    box.append(add(h("div", "fact-group"), h("h2", null, t("mf.vs", { hero: heroName(m.ec.hero) })), vs));
+  }
+  return box;
 }
 
 function viewMatch(id) {
   const m = S.p.matches.find((x) => String(x.id) === id);
   if (!m) return add(h("div"), state(t("match.nf")), add(h("p", "state"), link("#/matches", t("match.back"))));
   const root = h("div", "match-page"), full = detailed();
-  const hd = h("section", "panel mhead");
-  add(hd, img("heroes", m.hero, "himg lg"),
-    add(h("div", "mhead-main"), h("h1", null, heroName(m.hero)),
-      add(h("p", "mhead-meta"), h("span", "res " + (m.win == null ? "muted" : m.win ? "win" : "loss"), outcomeText(m.win)),
-        h("span", "muted num", dt(m.t, true)), m.ranked ? h("span", "badge rk", t("badge.ranked")) : h("span", "badge", t("badge.normal")),
-        full ? h("span", "muted replay-label", replayLabel(m)) : null)));
-  const sec = (title) => { const s = h("section", "panel"); s.style.marginTop = "16px"; s.append(h("h2", null, title)); root.append(s); return s; };
+  const hd = matchHead(m, full);
+  const sec = (title, cls) => { const s = h("section", "panel" + (cls ? " " + cls : "")); s.append(h("h2", null, title)); root.append(s); return s; };
   if (!full) {
     const line = [[m.k, m.d, m.a].some(Number.isFinite) ? [m.k, m.d, m.a].map((n) => fmt(n)).join(" / ") : null,
       m.dur == null ? null : dur(m.dur), Number.isFinite(m.gpm) ? fmt(m.gpm) + " GPM" : null].filter(Boolean);
     if (line.length) hd.lastChild.append(h("p", "muted num mhead-line", line.join(" · ")));
     root.append(hd);
     matchReview(sec(t("match.review")), m);
+    if (guest()) root.append(guestInvite());
     root.append(detailInvite(t("match.more")),
       add(h("div", "links"), link("#/matches", t("match.back"))));
     return root;
   }
-  const f = h("div", "facts");
-  add(f, fact([m.k, m.d, m.a].map((n) => fmt(n)).join("/"), t("mf.kda")), fact(dur(m.dur), t("mf.dur")),
-    fact([m.lh, m.dn].map((n) => fmt(n)).join(" / "), t("mf.cs")), fact([m.gpm, m.xpm].map((n) => fmt(n)).join(" / "), "GPM / XPM"),
-    m.party ? fact(m.party, t("mf.party")) : null, m.rank ? fact(medal(m.rank), t("mf.medal")) : null,
-    goldFact(m), m.ec ? fact([m.lh, m.ec.lh].map((n) => fmt(n)).join(" / "), t("mf.lh", { hero: heroName(m.ec.hero) })) : null,
-    m.ec && m.nw ? fact(`${kfmt(m.nw)} / ${kfmt(m.ec.nw)}`, t("mf.nw", { hero: heroName(m.ec.hero) })) : null);
-  hd.append(f);
+  hd.append(matchFacts(m));
   root.append(hd);
-  matchReview(sec(t("match.review")), m);
+  const review = matchReview(sec(t("match.review")), m);
+  if (guest()) root.append(guestInvite());
   if (m.lite) {
     root.append(add(h("section", "panel"), h("p", "muted", t("match.lite"))));
   } else {
-    const fs = sec(t("flags.title"));
-    if (!m.flags || !m.flags.length) fs.append(h("p", "muted", t("flags.none")));
-    (m.flags || []).forEach((x) => fs.append(add(h("div", "flag " + x.sev), h("b", null, t("sev." + x.sev) + ": "), ftext(x))));
+    // всё, что правила нашли, кроме уже показанного в разборе
+    const inReview = new Set(review.observed.map((o) => o.flag).filter(Boolean));
+    const rest = (m.flags || []).filter((x) => x.text && !inReview.has(x));
+    if (rest.length) {
+      const fs = sec(t("flags.title"));
+      fs.append(add(h("ul", "flag-list"), ...rest.map((x) => add(h("li", "flag"), sevMark(x.sev, true), h("span", null, ftext(x))))));
+    }
     if (m.parsed && m.lh5 && m.lh5.length) {
       const bn = S.bench && S.bench.heroes[m.hero];
       const pts = m.lh5.map((y, i) => ({ x: (i + 1) * 5, y, title: t("chart.minute", { m: (i + 1) * 5, y }) }));
@@ -1847,15 +1971,15 @@ function viewMatch(id) {
     }
   }
   const its = sec(t("final.title"));
-  const ic = h("div", "icons");
-  (m.items || []).forEach((k) => ic.append(iconFig(k)));
+  const ic = h("div", "icons named");
+  (m.items || []).forEach((k) => ic.append(iconFig(k, itemName(k))));
   its.append(m.items && m.items.length ? ic : h("p", "muted", t("nodata")));
   if (m.en && m.en.length) {
     const es = sec(t("enemies.title"));
     m.en.forEach((e) => {
       const r = h("div", "enemy");
       const icons = h("div", "icons");
-      ((m.eni || {})[e] || []).forEach((k) => icons.append(iconFig(k)));
+      ((m.eni || {})[e] || []).forEach((k) => icons.append(iconFig(k, undefined, false)));
       add(r, heroCell(e), icons);
       es.append(r);
     });
@@ -1863,7 +1987,6 @@ function viewMatch(id) {
   // Необязательное сравнение вариантов ИИ.
   const ai = S.ai, rec = ai && ai.matches && ai.matches[id];
   const extra = add(h("details", "panel match-ai"), h("summary", null, t("ab.extra")));
-  extra.style.marginTop = "16px";
   const as = h("div", "match-ai-content");
   extra.append(as);
   root.append(extra);
@@ -1881,7 +2004,6 @@ function viewMatch(id) {
   if (!quiet && pair && !S.server) {
     const vv = voteFor(id, rec);
     const vt = h("div", "votes");
-    vt.style.marginTop = "12px";
     if (vv) vt.append(h("span", null, t("vote.yours", { v: voteText(vv) })));
     else vt.append(h("span", "muted", t("vote.which")));
     [["A", "vote.A"], ["B", "vote.B"], ["=", "vote.eq"]].forEach(([k, name]) => {
@@ -1892,7 +2014,6 @@ function viewMatch(id) {
     as.append(vt);
   }
   const ls = h("div", "links");
-  ls.style.marginTop = "16px";
   add(ls, link("https://www.opendota.com/matches/" + id, "OpenDota", null, true), link("https://www.dotabuff.com/matches/" + id, "Dotabuff", null, true), link("#/matches", t("match.back")));
   root.append(ls);
   return root;
@@ -2601,6 +2722,24 @@ function setLang(code) {
   footer();
   render(false, true);
 }
+// Меню шапки на телефоне: Escape закрывает и возвращает фокус на кнопку, клик вне шапки — просто закрывает.
+let menuButton = null, menuWired = false;
+function closeMenu(refocus) {
+  const top = document.getElementById("top");
+  if (!top.classList?.contains("open")) return false;
+  top.classList.remove("open");
+  menuButton?.setAttribute("aria-expanded", "false");
+  if (refocus) menuButton?.focus();
+  return true;
+}
+function wireMenu() {
+  if (menuWired || !document.addEventListener) return;
+  menuWired = true;
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeMenu(true); });
+  document.addEventListener("click", (event) => {
+    if (!document.getElementById("top").contains?.(event.target)) closeMenu(false);
+  });
+}
 function setNav(route) {
   const nav = document.getElementById("nav");
   nav.textContent = "";
@@ -2628,10 +2767,25 @@ function setNav(route) {
     if (k === route || (k === "matches" && route === "match")) a.setAttribute("aria-current", "page");
     nav.append(a);
   });
+  nav.setAttribute("aria-label", t("nav.sections"));
+  // «Подробно» всегда на виду; на телефоне разделы, язык и вход прячутся под «Меню» (одна строка шапки)
+  const tools = document.getElementById("tools");
+  tools.textContent = "";
   const toggle = detailButton(t("nav.detail"), "detail-toggle");
   toggle.title = t(full ? "nav.detail.on" : "nav.detail.off");
-  nav.append(toggle);
-  nav.setAttribute("aria-label", t("nav.sections"));
+  const top = document.getElementById("top");
+  top.classList?.remove("open");
+  const menu = h("button", "menu-btn", t("nav.menu"));
+  menu.type = "button";
+  menu.setAttribute("aria-expanded", "false");
+  menu.setAttribute("aria-controls", "nav acct");
+  menu.addEventListener("click", () => {
+    const open = top.classList?.toggle("open");
+    menu.setAttribute("aria-expanded", String(!!open));
+  });
+  menuButton = menu;
+  tools.append(toggle, menu);
+  wireMenu();
   const acct = document.getElementById("acct");
   acct.textContent = "";
   acct.append(langSwitch());
@@ -2682,12 +2836,13 @@ function footer() {
   const p = S.p;
   f.append(h("p", null, t("foot.updated", { d: dt(p.updated || S.idx.updated, true) })));
   if (!detailed()) return;
-  add(f, h("p", null, t("foot.source") + (S.bench ? t("foot.bench", { s: S.bench.source }) : "")),
-    h("p", null, t("foot.rules", { v: p.rules_version || "—" })));
+  f.append(h("p", null, t("foot.source") + (S.bench ? t("foot.bench", { s: S.bench.source }) : "")));
+  // служебное (версия правил, свой ключ для разбора) — под раскрытием, а не в пути игрока
+  const dev = add(h("details", "foot-dev"), h("summary", null, t("foot.dev")), h("p", null, t("foot.rules", { v: p.rules_version || "—" })));
   const toggle = h("button", "ghost", t("key.footer"));
   let form = null;
-  toggle.addEventListener("click", () => { if (form) { form.remove(); form = null; } else { form = keyForm(null); f.append(form); } });
-  add(f, add(h("p"), toggle));
+  toggle.addEventListener("click", () => { if (form) { form.remove(); form = null; } else { form = keyForm(null); dev.append(form); } });
+  add(f, add(dev, add(h("p"), toggle)));
 }
 async function init() {
   const app = document.getElementById("app");

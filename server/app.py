@@ -17,7 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import db as dbm
-from . import accounts, admin, devices, jobs, pipeline, steam, texts, usage
+from . import accounts, admin, devices, jobs, landing, pipeline, steam, texts, usage
 
 ROOT = Path(__file__).resolve().parent.parent
 SESSION_TTL = 30 * 86400
@@ -36,69 +36,13 @@ STATUS_PATH = re.compile(r"^/api/u/(\d{1,10})/status$")
 VOTE_VALUES = ("A", "B", "=")
 WHO = '<!--who-->'  # место строки «Вы вошли как …» в шапке
 PAGE = ('<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">%s<title>DotaImprove</title>'
-        '<link rel="stylesheet" href="/style.css?v=19"></head><body><header class="top"><a class="brand" href="/">DotaImprove</a>'
+        '<link rel="stylesheet" href="' + landing.STYLE + '"></head><body><header class="top"><a class="brand" href="/">DotaImprove</a>'
         + WHO + '</header><main><h1>DotaImprove</h1>%s</main></body></html>')
-SETUP_URL = "https://github.com/Alexeyhehey/dota-tracker/releases/download/stable/DotaImprove-Setup.cmd"
+SETUP_URL = landing.SETUP_URL
 
 
 def page(lang, head, body):
     return PAGE % (lang, head, body)
-
-
-def landing(lang):
-    def t(key):
-        return texts.tr(lang, key)
-    return f"""<!doctype html>
-<html lang="{lang}">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="{t("landing.desc")}">
-  <title>{t("landing.title")}</title>
-  <link rel="stylesheet" href="/style.css?v=19">
-  <link rel="stylesheet" href="/landing.css?v=3">
-</head>
-<body class="landing-page">
-<header class="top"><a class="brand" href="/">DotaImprove</a></header>
-<main class="landing">
-  <section class="landing-hero" aria-labelledby="landing-title">
-    <div>
-      <h1 id="landing-title">{t("landing.h1")}</h1>
-      <p class="landing-lead">{t("landing.lead")}</p>
-      <div class="landing-actions">
-        <a class="btn" href="/auth/steam">{t("landing.login")}</a>
-        <a href="{SETUP_URL}">{t("landing.download")}</a>
-      </div>
-    </div>
-    <article class="landing-example" aria-labelledby="example-title">
-      <h2 id="example-title">{t("landing.example")}</h2>
-      <div class="landing-match">
-        <img src="https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/spectre.png"
-          width="88" height="50" alt="">
-        <div><strong>Spectre</strong><br><span class="loss">{t("landing.loss")}</span> · <span class="num">38:24</span></div>
-      </div>
-      <div class="landing-metric">
-        <div><h3>{t("landing.metric")}</h3><span>{t("landing.goal")}</span></div>
-        <strong class="num">38</strong>
-      </div>
-      <div class="landing-advice">
-        <h3>{t("landing.focus")}</h3>
-        <p>{t("landing.advice")}</p>
-      </div>
-    </article>
-  </section>
-  <section class="landing-setup" aria-labelledby="setup-title">
-    <h2 id="setup-title">{t("landing.setup")}</h2>
-    <div>
-      <section><h3>{t("landing.browser")}</h3><p>{t("landing.browser.text")}</p></section>
-      <section><h3>{t("landing.overlay")}</h3><p>{t("landing.overlay.text")}</p></section>
-    </div>
-  </section>
-</main>
-<footer class="landing-foot"><p>{t("landing.data")}</p>
-  <p><a href="https://github.com/Alexeyhehey/dota-tracker">{t("landing.code")}</a></p></footer>
-</body>
-</html>"""
 
 
 def link_page(lang, name, shown):
@@ -300,9 +244,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path == "/auth/steam":
                 state = secrets.token_urlsafe(16)
-                code = device_code(urllib.parse.parse_qs(url.query).get("device", [""])[0])
+                query = urllib.parse.parse_qs(url.query)
+                code = device_code(query.get("device", [""])[0])
+                lang = query.get("lang", [""])[0]  # язык страницы, с которой пришли: для нового аккаунта
                 self.redirect(steam.login_url(self.server.cfg.base_url, state),
-                              [self.cookie("login_state", state, 600), self.cookie("login_device", code, 600)])
+                              [self.cookie("login_state", state, 600), self.cookie("login_device", code, 600),
+                               self.cookie("login_lang", lang if lang in texts.LANGS else "", 600)])
             elif url.path == "/auth/steam/callback":
                 self.callback(db, urllib.parse.parse_qs(url.query))
             elif url.path == "/api/me":
@@ -323,14 +270,8 @@ class Handler(BaseHTTPRequestHandler):
                 if u is None:
                     return self.send(401, b"login required\n")
                 self.json(votes(db, u["id"]))
-            elif url.path == "/":
-                u = user_of(db, self.token("sid"), int(time.time()))
-                if u:
-                    self.redirect("/u/%d/" % u["account_id"])
-                else:
-                    # язык главной зависит от Accept-Language и cookie: кэши не должны отдать её не тому
-                    self.send(200, landing(self.lang()).encode(), TYPES[".html"],
-                              headers=[("Vary", "Accept-Language, Cookie")])
+            elif url.path in ("/", "/en"):
+                self.home(db, url)
             elif USER_PATH.match(url.path):
                 account_id, rest = USER_PATH.match(url.path).groups()
                 owner = db.execute("SELECT * FROM users WHERE account_id=?", (int(account_id),)).fetchone()
@@ -371,6 +312,30 @@ class Handler(BaseHTTPRequestHandler):
                 self.static(url.path)
         finally:
             db.close()
+
+    def home(self, db, url):
+        """Главная гостя. /en — всегда английская (её видят поиск и превью ссылок: они не шлют Accept-Language),
+        / — по аккаунту, cookie lang и языку браузера. Cookie lang ставит только явный выбор в переключателе
+        (/?lang=ru, /en?lang=en), сам заход на /en её не трогает. Язык нового аккаунта при входе с главной
+        передаёт ссылка /auth/steam?lang=…"""
+        u = user_of(db, self.token("sid"), int(time.time()))
+        if u:
+            return self.redirect("/u/%d/" % u["account_id"])
+        chosen = urllib.parse.parse_qs(url.query).get("lang", [""])[0]  # явный выбор в переключателе RU/EN
+        if url.path == "/en" and chosen == "ru":
+            return self.redirect("/?lang=ru")
+        lang = "en" if url.path == "/en" else chosen if chosen in texts.LANGS else self.lang()
+        headers = [("Vary", "Cookie") if url.path == "/en" else ("Vary", "Accept-Language, Cookie")]
+        if chosen in texts.LANGS and self.token("lang") != chosen:
+            headers.append(self.lang_cookie(chosen))
+        body = landing.page(lang, self.server.cfg.base_url, landing.example(self.server.cfg, db))
+        self.send(200, body.encode(), TYPES[".html"], headers)
+
+    def lang_cookie(self, lang):
+        """Cookie выбора языка без HttpOnly: переключатель в docs/app.js перезаписывает её из document.cookie,
+        а HttpOnly-cookie скрипт перезаписать не может."""
+        c = f"lang={lang}; SameSite=Lax; Path=/; Max-Age=31536000"
+        return ("Set-Cookie", c + ("; Secure" if self.server.cfg.base_url.startswith("https://") else ""))
 
     def addr(self):
         """Адрес клиента — только как ключ счётчика частоты."""
@@ -416,10 +381,13 @@ class Handler(BaseHTTPRequestHandler):
             sid = steam.verify(params, self.server.cfg.base_url, db, self.server.opener, state=state)
         except steam.LoginError:
             return self.send(403, (texts.tr(self.lang(), "login.failed") + "\n").encode())
-        token = login(db, sid, int(time.time()), self.server.cfg.admins, self.server.cfg, self.lang())
+        chosen = self.token("login_lang")
+        token = login(db, sid, int(time.time()), self.server.cfg.admins, self.server.cfg,
+                      chosen if chosen in texts.LANGS else self.lang())
         code = device_code(self.token("login_device"))
         self.redirect("/link?code=" + code if code else "/", [self.cookie("sid", token, SESSION_TTL),
-                      self.cookie("login_state", "", 0), self.cookie("login_device", "", 0)])
+                      self.cookie("login_state", "", 0), self.cookie("login_device", "", 0),
+                      self.cookie("login_lang", "", 0)])
 
     def link(self, db, code):
         """Страница подтверждения кода устройства; без входа — сначала вход."""

@@ -261,7 +261,7 @@ class TestRoutes(ServerCase):
     def test_login_queues_sync_and_root_redirects(self):
         status, _, body = self.req("/")
         self.assertEqual(status, 200)
-        self.assertIn('href="/auth/steam"', body.decode())
+        self.assertIn('href="/auth/steam?lang=ru"', body.decode())
         sid = self.login()
         row = self.db.execute("SELECT kind, key, state FROM jobs").fetchone()
         self.assertEqual(tuple(row), ("sync", str(AID), "queued"))

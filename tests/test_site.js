@@ -33,8 +33,18 @@ class Element {
   }
   remove() { this.parent.childNodes = this.parent.childNodes.filter((n) => n !== this); }
   setAttribute(k, v) { (this.attrs ??= {})[k] = v; }
+  get classList() {
+    const names = () => new Set(String(this.className || "").split(" ").filter(Boolean));
+    const save = (set) => { this.className = [...set].join(" "); };
+    return {
+      contains: (c) => names().has(c),
+      remove: (c) => { const set = names(); set.delete(c); save(set); },
+      toggle: (c) => { const set = names(); const on = !set.has(c); if (on) set.add(c); else set.delete(c); save(set); return on; },
+    };
+  }
   addEventListener(event, fn) { this.events[event] = fn; }
-  focus(options) { this.focusOptions = options; }
+  focus(options) { this.focusOptions = options; this.focused = (this.focused || 0) + 1; }
+  contains(node) { return [...this.walk()].includes(node); }
   *walk() {
     yield this;
     for (const node of this.childNodes) if (node instanceof Element) yield* node.walk();
@@ -55,7 +65,7 @@ function setup(responses = [], api = {}) {
   const foot = new Element("footer");
   const byId = { foot };
   const document = { createElement: (tag) => new Element(tag), createElementNS: (_, tag) => new Element(tag),
-    title: "", getElementById: (id) => id.startsWith("match-filter-")
+    title: "", handlers: {}, addEventListener(type, fn) { this.handlers[type] = fn; }, getElementById: (id) => id.startsWith("match-filter-")
       ? find(byId.app, (node) => node.id === id) : (byId[id] ??= new Element(id)) };
   const location = { hash: "", assigned: [], assign(url) { this.assigned.push(url); } };
   const requests = [], calls = [];
@@ -113,7 +123,7 @@ test("Разбор без ключа выводит три наблюдения 
   assert.match(review.textContent, /числом смертей не больше 4/);
   assert.doesNotMatch(review.textContent, /Четвёртое наблюдение/);
   assert.equal(requests.length, 0);
-  assert.ok(find(root, (n) => n.tag === "details" && !n.open && /разбор ИИ/.test(n.textContent)));
+  assert.ok(find(root, (n) => n.tag === "details" && !n.open && /Разбор ИИ/.test(n.textContent)));
 });
 
 test("Разбор без реплея использует доступные итоги и пропускает неподтверждённые тайминги", () => {
@@ -220,7 +230,7 @@ test("Простой вид по умолчанию: итог и цель, бе�
     assert.match(match.textContent, /Цель на следующую игру.*Добей хотя бы 51 крипов к 10-й минуте/);
     assert.match(find(match, (n) => n.className === "goal-pair num").textContent, /21в этой игре→51цель/);
     assert.match(match.textContent, /2 \/ 9 \/ 5 · 30:00 · 380 GPM/);
-    assert.doesNotMatch(match.textContent, /Флаги|Итоговые предметы|Дополнительный разбор|OpenDota/);
+    assert.doesNotMatch(match.textContent, /Все наблюдения|Итоговые предметы|Разбор ИИ|OpenDota/);
     assert.ok(button(match, "Показать подробно"));
     const home = t.viewHome();
     assert.match(home.textContent, /Открыть разбор.*Добей хотя бы 51 крипов/);
@@ -238,16 +248,16 @@ test("Простой вид по умолчанию: итог и цель, бе�
     t.location.hash = "#/matches";
     t.render();
     assert.doesNotMatch(t.byId.nav.textContent, /A\/B/);
-    const toggle = button(t.byId.nav, "Подробно");
+    const toggle = button(t.byId.tools, "Подробно");
     assert.equal(toggle.attrs["aria-pressed"], "false");
     toggle.events.click();
     assert.equal(t.stored.get("dt_detail"), "1");
     assert.match(t.byId.nav.textContent, /A\/B/);
-    assert.equal(button(t.byId.nav, "Подробно").attrs["aria-pressed"], "true");
-    assert.match(t.viewMatch("1").textContent, /Флаги.*Итоговые предметы.*разбор ИИ/);
-    button(t.byId.nav, "Подробно").events.click();
+    assert.equal(button(t.byId.tools, "Подробно").attrs["aria-pressed"], "true");
+    assert.match(t.viewMatch("1").textContent, /Итоговые предметы.*Разбор ИИ/);
+    button(t.byId.tools, "Подробно").events.click();
     assert.equal(t.stored.get("dt_detail"), undefined);
-    assert.doesNotMatch(t.viewMatch("1").textContent, /Флаги/);
+    assert.doesNotMatch(t.viewMatch("1").textContent, /Итоговые предметы/);
   } finally { delete global.window; }
 });
 
@@ -501,7 +511,7 @@ test("Шапка — статический режим: ни входа, ни к
 test("Шапка — режим сервера без входа: ссылка «Войти через Steam»", async () => {
   const t = await server(null);
   assert.deepEqual(links(nav(t)), [["Войти через Steam", "/auth/steam"]]);
-  assert.match(t.viewAccount().textContent, /войдите через Steam/);
+  assert.match(t.viewAccount().textContent, /войди через Steam/);
 });
 
 test("Шапка — со входом: имя ведёт на #/account, на чужой странице — на кабинет по своему id", async () => {
@@ -568,7 +578,7 @@ test("Кабинет — «Обновить матчи»: 200 и 429 дают с
   const t = await server(me, { "POST /api/sync": { json: { ok: true } } });
   let root = t.viewAccount();
   await click(root, "Обновить матчи");
-  assert.match(root.textContent, /Сбор запущен, обновите страницу через минуту/);
+  assert.match(root.textContent, /Сбор запущен, обнови страницу через минуту/);
   const t2 = await server(me, { "POST /api/sync": { status: 429 } });
   root = t2.viewAccount();
   await click(root, "Обновить матчи");
@@ -676,10 +686,10 @@ test("Голосование — три кнопки, POST /api/vote с match_id
   assert.equal(call.body.value, "B");
   assert.equal(call.body.exp, "e1");
   assert.equal(call.body.models, "фактическая A, модель B");
-  assert.match(root.textContent, /Ваш голос: вариант B/);
+  assert.match(root.textContent, /Твой голос: вариант B/);
   assert.equal(button(root, "Вариант B").attrs["aria-pressed"], "true");
   await click(root, "Равны");
-  assert.match(root.textContent, /Ваш голос: равны/);
+  assert.match(root.textContent, /Твой голос: равны/);
   assert.equal(button(root, "Вариант B").attrs["aria-pressed"], "false");
   assert.deepEqual(t.S.sv.totals.e1, { A: 0, B: 0, "=": 1 });
 });
@@ -695,7 +705,7 @@ test("Голосование — сбой запроса: сообщение, в
 
 test("Голосование — уже сохранённый голос показан сразу", async () => {
   const t = await server(me, { "GET /api/votes": { json: { votes: { 1: { value: "A", exp: "e1" } }, totals: {} } } });
-  assert.match(twoArms(t).textContent, /Ваш голос: вариант A/);
+  assert.match(twoArms(t).textContent, /Твой голос: вариант A/);
 });
 
 test("Голосование — без входа ссылка на вход, чужая страница тоже, кнопок нет", async () => {
@@ -703,7 +713,7 @@ test("Голосование — без входа ссылка на вход, �
     const t = await server(user);
     t.S.player = { account_id: player };
     const root = twoArms(t);
-    assert.deepEqual(links(root).filter(([x]) => /Войдите/.test(x)), [["Войдите через Steam, чтобы проголосовать", "/auth/steam"]]);
+    assert.deepEqual(links(root).filter(([x]) => /Войди /.test(x)), [["Войди через Steam, чтобы проголосовать", "/auth/steam"]]);
     assert.equal(button(root, "Вариант A"), undefined);
   }
 });
@@ -733,7 +743,7 @@ test("#/ab в режиме сервера — что сравнивается, �
   assert.match(text, /e1/);
   assert.match(text, /Промпт: v2/);
   assert.match(text, /Модель: groq:m/);
-  assert.match(text, /Ваши голоса.*Все игроки/);
+  assert.match(text, /Твои голоса.*Все игроки/);
   assert.match(text, /34\s*1|3.*4.*1/);
   assert.match(text, /Spectre/);
   assert.match(text, /вариант B/);
@@ -743,7 +753,7 @@ test("#/ab в режиме сервера — что сравнивается, �
 
 test("#/ab — без голосов подсказка, как голосовать; без входа — ссылка на вход", async () => {
   let t = await server(me);
-  assert.match(t.viewAb().textContent, /нажмите «Разобрать»/);
+  assert.match(t.viewAb().textContent, /нажми «Разобрать»/);
   t = await server(null);
   assert.ok(links(t.viewAb()).some(([, u]) => u === "/auth/steam"));
 });
@@ -1057,6 +1067,139 @@ test("Статистика — goal_shown один раз на свою цель
   });
 });
 
+/* ---------- страница матча: цель на чистой победе, гость, наблюдения, предметы, шапка ---------- */
+const SPECTRE = JSON.parse(readFileSync(__dirname + "/fixtures/match_9129679117.json", "utf8"));
+function spectre(t) {
+  t.S.p.matches = [structuredClone(SPECTRE.match)];
+  t.S.p.heroes[67] = structuredClone(SPECTRE.hero);
+  t.S.p.profile = structuredClone(SPECTRE.profile);
+  Object.assign(t.S.c.items, { radiance: ["Radiance", "/apps/radiance.png"], manta: ["Manta Style", "/apps/manta.png"],
+    magic_wand: ["Magic Wand", "/apps/wand.png"] });
+  t.S.c.heroes[35] = ["Sniper"];
+  return "9129679117";
+}
+
+test("Чистая победа 9129679117: цель «закрепи» по числам страницы героя, а не «сравни смерти»", async () => {
+  const t = setup();
+  t.stored.delete("dt_detail");
+  const id = spectre(t);
+  // крипы к 10-й: сейчас 57 при цели 57 — уже норма; крипы к 20-й: 142,2 при цели 152 — берётся она
+  const goal = find(t.viewMatch(id), (n) => n.className === "match-next-goal");
+  assert.match(goal.textContent, /Закрепи: 152\+ крипов к 20‑й минуте, как в этой игре\./);
+  assert.doesNotMatch(goal.textContent, /сравни/);
+  assert.equal(find(goal, (n) => n.className === "goal-pair num").textContent, "142твоя норма→152цель");
+  assert.ok(find(goal, (n) => /goal-bar/.test(n.className || "")));
+  // все крипы и предмет на цели — смерти по личной цели героя (как в ветке bad/warn), не по своему порогу
+  const goals = t.S.p.heroes[67].goals;
+  goals.find((g) => g.key === "lh20").value = 160;
+  goals.find((g) => g.key === "lh30").value = 290;
+  assert.match(t.viewMatch(id).textContent, /Закрепи: не больше 4 смертей за игру\..*5,2твоя норма→4цель/);
+  // без целей героя — avg.last10 и уровень из флага
+  delete t.S.p.heroes[67].goals;
+  assert.match(t.viewMatch(id).textContent, /57\+ крипов к 10‑й минуте.*50твоя норма→57цель/);
+  // без нормы вовсе — та же цель словами, без пары
+  delete t.S.p.heroes[67].avg;
+  const bare = t.viewMatch(id);
+  assert.match(bare.textContent, /Закрепи: 57\+ крипов к 10‑й/);
+  assert.equal(find(bare, (n) => n.className === "goal-pair num"), undefined);
+  // хороших флагов нет — прежний запасной текст
+  t.S.p.matches[0].flags = [];
+  assert.match(t.viewMatch(id).textContent, /сравни число смертей с этой игрой \(1\)/);
+  t.useLang("en");
+  t.S.p.heroes[67] = structuredClone(SPECTRE.hero);
+  t.S.p.matches = [structuredClone(SPECTRE.match)];
+  assert.match(t.viewMatch(id).textContent, /Make it your usual: 152\+ last hits by minute 20.*142your usual→152goal/);
+});
+
+test("«Закрепи» — только на чистой катке: предупреждение, которого разбор не показывает, его отменяет", () => {
+  const t = setup();
+  const id = spectre(t);
+  t.S.p.matches[0].flags.push({ id: "R-EVASION", sev: "warn", text: "У врага уклонение (Phantom Assassin), а MKB не было.", ev: {} });
+  const text = t.viewMatch(id).textContent;
+  assert.doesNotMatch(text, /Закрепи/);
+  assert.match(text, /сравни число смертей с этой игрой \(1\)/);
+  t.S.p.matches[0].flags.at(-1).id = "R-CSTOTAL";
+  assert.doesNotMatch(t.viewMatch(id).textContent, /Закрепи/);
+});
+
+test("Цель «закрепи» не шлёт goal_shown: сервер (usage.goal_of) её пока не проверяет", async () => {
+  await withNavigator({ doNotTrack: null }, async () => {
+    const t = await server(me);
+    const id = spectre(t);
+    t.viewMatch(id);
+    assert.deepEqual(usageCalls(t), []);
+  });
+});
+
+test("Матч гостем: чей это матч в шапке и золотая кнопка входа под разбором; владельцу — ни того, ни другого", async () => {
+  const guest = await server(null);
+  const id = spectre(guest);
+  guest.stored.delete("dt_detail");
+  const page = guest.viewMatch(id);
+  assert.match(find(page, (n) => n.className === "mhead-who").textContent, /Матч игрока.*AMAHASLA/);
+  const cta = find(page, (n) => n.className === "match-cta");
+  assert.match(cta.textContent, /Такую цель после каждой катки — по твоим матчам\..*Нужна открытая история матчей/);
+  assert.deepEqual(links(cta), [["Войти через Steam", "/auth/steam"]]);
+  assert.equal(find(cta, (n) => n.tag === "a").className, "btn");
+  const owner = await server({ ...me, account_id: 7 });
+  spectre(owner);
+  const mine = owner.viewMatch(id);
+  assert.equal(find(mine, (n) => n.className === "match-cta"), undefined);
+  assert.equal(find(mine, (n) => n.className === "mhead-who"), undefined);
+  const local = setup();
+  spectre(local);
+  assert.equal(find(local.viewMatch(id), (n) => n.className === "match-cta"), undefined);  // статический сайт: входа нет
+});
+
+test("Подробно: «Все наблюдения» без повторов разбора, оценка — точка и слово; итоговые предметы подписаны", () => {
+  const t = setup();
+  const id = spectre(t);
+  const page = t.viewMatch(id);
+  const all = find(page, (n) => n.className === "flag-list");
+  assert.equal(all.childNodes.length, 3);  // 6 флагов минус 3, уже показанных в разборе
+  assert.match(all.textContent, /^ХорошоВсего 1 смерть.*К сведениюЗолото: 25 %.*К сведениюЛидер врагов/);
+  assert.doesNotMatch(all.textContent, /Крипы к 10-й/);
+  const review = find(page, (n) => n.className === "review-observations");
+  assert.deepEqual(review.childNodes.map((li) => li.childNodes[0].className), ["sev good", "sev good", "sev good"]);
+  assert.equal(find(review, (n) => n.className === "sr").textContent, "Хорошо");
+  assert.match(page.textContent, /Против Sniper, лидера врагов по нетворсу/);
+  assert.match(page.textContent, /16\s648 \/ 9\s629нетворс: ты \/ он/);
+  assert.doesNotMatch(find(page, (n) => n.className === "fact-groups").textContent, /16\.6k/);  // текст флага R-CARRY — из rules.py
+  assert.doesNotMatch(page.textContent, /Флаги|Справка/);
+  const named = find(page, (n) => n.className === "icons named");
+  assert.match(named.textContent, /Manta Style.*Radiance/);
+  const bought = find(page, (n) => n.tag === "figure" && n.attrs?.["data-name"] === "Magic Wand");
+  assert.equal(bought.attrs.tabindex, "0");
+  assert.match(bought.textContent, /5 мин/);
+});
+
+test("Шапка на телефоне: «Подробно» и «Меню» в одной строке, «Меню» раскрывает разделы", () => {
+  const t = setup();
+  t.setNav("match");
+  const menu = button(t.byId.tools, "Меню");
+  assert.ok(button(t.byId.tools, "Подробно"));
+  assert.equal(menu.attrs["aria-expanded"], "false");
+  menu.events.click();
+  assert.equal(menu.attrs["aria-expanded"], "true");
+  assert.ok(t.byId.top.classList.contains("open"));
+  t.setNav("home");  // смена страницы закрывает меню
+  assert.equal(t.byId.top.classList.contains("open"), false);
+  // Escape закрывает и возвращает фокус на кнопку; клик вне шапки закрывает, клик внутри — нет
+  const again = button(t.byId.tools, "Меню");
+  again.events.click();
+  t.document.handlers.keydown({ key: "Escape" });
+  assert.equal(t.byId.top.classList.contains("open"), false);
+  assert.equal(again.attrs["aria-expanded"], "false");
+  assert.equal(again.focused, 1);
+  again.events.click();
+  t.byId.top.append(t.byId.nav);
+  t.document.handlers.click({ target: t.byId.nav });
+  assert.ok(t.byId.top.classList.contains("open"));
+  t.document.handlers.click({ target: t.byId.app });
+  assert.equal(t.byId.top.classList.contains("open"), false);
+  assert.equal(again.focused, 1);
+});
+
 /* ---------- язык: русский и английский ---------- */
 const CYR = /[А-Яа-яЁё]/;
 const placeholders = (text) => (String(text).match(/\{\w+\}/g) || []).sort().join();
@@ -1181,13 +1324,13 @@ test("Английский — страницы сайта без русских
       draft: t.viewDraft(new URLSearchParams("e=93,26")), account: t.viewAccount(), ab: t.viewAb(),
     };
     for (const [name, root] of Object.entries(pages)) assert.doesNotMatch(root.textContent, CYR, name + ": " + root.textContent.match(/.{0,30}[А-Яа-яЁё]+.{0,30}/)?.[0]);
-    assert.match(pages.match.textContent, /9 deaths\./);
+    assert.match(pages.match.textContent, /Last hits at 10 min: 21\./);
     assert.match(pages.hero.textContent, /Last hits by minute 10/);
     assert.match(pages.draft.textContent, /Buy Dust before the first fight/);
     assert.match(pages.draft.textContent, /invisibility: Slark/);
     t.location.hash = "#/";
     t.render();
-    assert.doesNotMatch(t.byId.nav.textContent + t.byId.acct.textContent, CYR);
+    assert.doesNotMatch(t.byId.nav.textContent + t.byId.tools.textContent + t.byId.acct.textContent, CYR);
     assert.equal(t.document.title, "DotaImprove — Remi — overview");
     t.footer();
     assert.doesNotMatch(t.byId.foot.textContent, CYR);
