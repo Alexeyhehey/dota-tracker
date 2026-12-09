@@ -299,8 +299,19 @@ class TestRoutes(ServerCase):
                           "error_code": "source", "retry": True})
         self.put("p%d.json" % AID, '{"matches": []}')
         with open(os.path.join(app.ROOT, "docs", "index.html"), "rb") as f:
-            self.assertEqual(self.req("/u/%d/" % AID)[2], f.read())
-        self.assertEqual(self.req("/u/%d/app.js" % AID)[0], 200)
+            index = f.read()
+        # тот же index.html, только скрипт и стили по абсолютным адресам: один кэш браузера на все профили
+        want = index.replace(b'src="app.js?v=', b'src="/app.js?v=').replace(b'href="style.css?v=', b'href="/style.css?v=')
+        self.assertNotEqual(want, index)
+        self.assertEqual(self.req("/u/%d/" % AID)[2], want)
+        self.assertEqual(self.req("/u/%d/index.html" % AID)[2], want)
+        self.assertEqual(self.req("/index.html")[2], index)  # сам файл сайта (и GitHub Pages) — как был
+        self.assertEqual(self.req("/u/%d/app.js" % AID)[0], 200)  # старые страницы в кэше браузеров
+        self.db.execute("UPDATE users SET visibility='link', share_token='tok12345abc' WHERE account_id=?", (AID,))
+        status, r, body = self.req("/s/tok12345abc/")
+        self.assertEqual((status, body), (200, want))
+        self.assertEqual(r.getheader("Referrer-Policy"), "no-referrer")
+        self.assertEqual(self.req("/u/%d/" % AID)[0], 404)
 
     def test_status_after_success(self):
         self.login()

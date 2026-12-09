@@ -42,6 +42,9 @@ PAGE = ('<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="
         + WHO + '</header><main><h1>DotaImprove</h1>%s</main></body></html>')
 SETUP_URL = landing.SETUP_URL
 GZIP_TYPES = ("text/", "application/json", "image/svg")
+# index.html ссылается на скрипт и стили относительно (так он работает и на GitHub Pages под /dota-tracker/). Под
+# /u/<id>/ и /s/<токен>/ сервер делает адреса абсолютными: иначе у каждого профиля свой адрес кэша app.js и style.css.
+ABSOLUTE = ((b'src="app.js?v=', b'src="/app.js?v='), (b'href="style.css?v=', b'href="/style.css?v='))
 
 
 class FileCache:
@@ -609,12 +612,13 @@ class Handler(BaseHTTPRequestHandler):
             if viewer and viewer["account_id"] == account_id:
                 message = message.replace(WHO, who(viewer, lang))
             return self.send(200, message.encode(), TYPES[".html"], [("Cache-Control", "no-store")])
-        self.static(rest)
+        self.static(rest, absolute=rest in ("/", "/index.html"))
 
     extra = ()          # заголовки ответа для закрытого профиля
     cache_scope = ""
 
-    def static(self, path):
+    def static(self, path, absolute=False):
+        """Файл сайта из docs/; absolute — index.html профиля: скрипт и стили по абсолютным адресам (ABSOLUTE)."""
         site = os.path.realpath(self.server.cfg.site)
         rel = urllib.parse.unquote(path).lstrip("/\\") or "index.html"
         try:
@@ -629,6 +633,10 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             return self.send(404, b"not found\n")
         body = entry.body
+        if absolute:
+            for old, new in ABSOLUTE:
+                body = body.replace(old, new)
+            entry = None  # другое тело — своя метка; index.html меньше 1 КБ, сжимать нечего
         # Адрес с номером версии (app.js?v=12) меняется при выкладке, такой файл браузер хранит долго.
         cache = "public, max-age=31536000, immutable" if "?v=" in self.path else "no-cache"
         self.send_file(body, TYPES.get(os.path.splitext(full)[1].lower(), "application/octet-stream"), cache, entry)
