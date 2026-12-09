@@ -42,6 +42,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from coach import (CHECKPOINTS, HERO_IDS, PORT, POST_GAME, PRE_GAME, ROOT, Coach, GSIServer,  # noqa: E402
                    goal_level, item_names, load_json, trim_log)
+import i18n  # noqa: E402
 import matchend  # noqa: E402
 import overlay_trace  # noqa: E402
 import paths  # noqa: E402
@@ -54,9 +55,17 @@ HERO_SELECTION = "DOTA_GAMERULES_STATE_HERO_SELECTION"
 STRATEGY_TIME = "DOTA_GAMERULES_STATE_STRATEGY_TIME"
 DRAFT_STATES = {HERO_SELECTION, STRATEGY_TIME, PRE_GAME}  # здесь показываем три совета по пику врагов
 SHOW_STATES = {PRE_GAME, IN_GAME, STRATEGY_TIME, HERO_SELECTION}
-CLOCK_TEXT = {HERO_SELECTION: "выбор героев", STRATEGY_TIME: "стратегия"}
-DRAFT_LABELS = ("СБОРКА", "ПЛАН", "ДРАКИ")
-NO_DRAFT_TEXT = "Пики врагов 0/5 · захват выключен"
+CLOCK_KEYS = {HERO_SELECTION: "ov.clock.pick", STRATEGY_TIME: "ov.clock.strategy"}
+
+
+def draft_labels():
+    return tuple(i18n.t("ov.draft." + name) for name in ("build", "plan", "fights"))
+
+
+def no_draft_text():
+    return i18n.t("ov.draft.off")
+
+
 SAMPLE_PATH = os.path.join(paths.CACHE_DIR, "gsi_draft_sample.json")
 SAMPLE_MAX = 64 * 1024
 STALE_SEC = 35        # heartbeat GSI — 30 секунд, ещё 5 секунд на задержку
@@ -328,7 +337,7 @@ class OverlayModel:
                 if full_draft(draft_teams(state, self.heroes)):
                     self._capture_closed = True
                     self.screen_draft.finish()
-                    self._trace_capture("закрыта", "полный драфт 5×5 пришёл от игры", match_id)
+                    self._trace_capture("закрыта", "полный драфт 5×5 пришёл от игры", match_id)  # i18n-ok: журнал
             self._update_screen_draft(state, self.match_id)
             self.coach.handle(state)
             self.state = state
@@ -447,7 +456,7 @@ class OverlayModel:
         if any(str(hero) not in known for hero in mine + enemies):
             return None
         value = winprob.chance(self.winprob, side == "radiant", mine, enemies)
-        return {"pct": round(value * 100), "basis": "по драфту 5×5", "fight": None}
+        return {"pct": round(value * 100), "basis": i18n.t("ov.basis.draft"), "fight": None}
 
     def _track_chance(self, state):
         m = state.get("map") or {}
@@ -482,18 +491,18 @@ class OverlayModel:
             self._live_event = None
         if self._live is None or self._live["minute"] != minute or labels or new_fight or corrected:
             pct = round(value * 100)
-            base = "счёт %d:%d" % (own, enemy)
+            base = i18n.t("ov.basis.score", own=own, enemy=enemy)
             if modifier:
-                base += " · карта"
+                base += i18n.t("ov.basis.map")
             if labels:
-                name = labels[0] if len(labels) == 1 else "события на карте"
+                name = labels[0] if len(labels) == 1 else i18n.t("ov.basis.events")
                 delta = 0 if self._live is None else pct - self._live["pct"]
                 self._live_event = (clock, name, delta)
             self._live = {"pct": pct, "basis": base, "minute": minute}
 
     def _live_chance(self, clock):
         if self._live is None:
-            return {"pct": None, "basis": "Ожидаем счёт обеих команд", "fight": None}
+            return {"pct": None, "basis": i18n.t("ov.basis.wait"), "fight": None}
         fight = self.fights.recent(clock)
         event = self._live_event
         recent_event = event[1:] if event and 0 <= clock - event[0] < winprob.EVENT_SHOW_SEC else None
@@ -530,7 +539,7 @@ class OverlayModel:
             self._capture_closed = True
             self.screen_draft.finish()
             self._trace_capture("закрыта", "демо-карта" if is_demo_map(map_data) else "фаза %s, горн прозвучал" % game_state,
-                                match_id)
+                                match_id)  # i18n-ok: журнал
         elif game_state in (HERO_SELECTION, STRATEGY_TIME) or before_horn:
             now = self.clock()
             deadline = now + STALE_SEC
@@ -540,10 +549,10 @@ class OverlayModel:
                 deadline = min(deadline, self._horn_deadline)
             self.screen_draft.start(match_id=str(match_id or ""), own_team=(state.get("player") or {}).get("team_name"),
                                     pregame=pregame, deadline=deadline)
-            self._trace_capture("разрешена", "фаза %s%s" % (game_state, ", до горна" if before_horn else ""), match_id)
+            self._trace_capture("разрешена", "фаза %s%s" % (game_state, ", до горна" if before_horn else ""), match_id)  # i18n-ok: журнал
         else:
             self.screen_draft.stop()
-            self._trace_capture("остановлена", "фаза %s" % (game_state or "неизвестна"), match_id)
+            self._trace_capture("остановлена", "фаза %s" % (game_state or "неизвестна"), match_id)  # i18n-ok: журнал
 
     def _save_draft_sample(self, state, match_id):
         """Первый пакет выбора героев / стратегии каждого матча — как есть в .cache/gsi_draft_sample.json (перезапись,
@@ -572,7 +581,7 @@ class OverlayModel:
 
     def _tips(self, enemies, hero_id):
         """Три совета по пику врагов (опрос модели до 4 раз в секунду). Нет данных драфта — []."""
-        key = (tuple(enemies), hero_id)
+        key = (tuple(enemies), hero_id, i18n.lang())
         if self._tips_cache[0] != key:
             tips = []
             try:
@@ -588,7 +597,7 @@ class OverlayModel:
     def _extras(self, enemies, hero_id, picking):
         """Две строки сверх советов: кого из моих героев брать (пока идёт выбор) и главная угроза моему герою.
         Без сети и модели: draft.advise по личной и про-статистике матчапов. Нет данных — пустые строки."""
-        key = (tuple(enemies), hero_id, picking)
+        key = (tuple(enemies), hero_id, picking, i18n.lang())
         cache = getattr(self, "_extras_cache", (None, None))
         if cache[0] == key:
             return cache[1]
@@ -605,12 +614,13 @@ class OverlayModel:
                 advice = draft.advise(ids, hero_id=mine, data=data)
                 if picking and advice["ranking"]:
                     names = [data["heroes"][r["hero"]][0] for r in advice["ranking"][:2]]
-                    out["pick"] = "Бери " + names[0] + (" или " + names[1] if len(names) > 1 else "")
+                    out["pick"] = (i18n.t("ov.pick.or", first=names[0], second=names[1]) if len(names) > 1
+                                   else i18n.t("ov.pick", first=names[0]))
                 if mine and advice["enemies"] and advice["enemies"][0]["danger"]:
                     e = advice["enemies"][0]
                     games, wins = e["me"]
-                    mine_txt = " (у тебя %d из %d)" % (wins, games) if games else ""
-                    out["threat"] = "Главная угроза — " + e["name"] + mine_txt
+                    mine_txt = i18n.t("ov.threat.mine", wins=wins, games=games) if games else ""
+                    out["threat"] = i18n.t("ov.threat", name=e["name"]) + mine_txt
         except Exception:  # noqa: BLE001 — нет draft.json: просто без этих строк
             pass
         self._extras_cache = (key, out)
@@ -667,7 +677,8 @@ class OverlayModel:
         hero_name = HERO_RU.get(hero_id) or self.heroes.name_for_key(hero_raw) or hero_raw.replace("_", " ").title()
         f["header"] = {"hero": hero_name or "Dota",
                        "hero_icon": "heroes/" + hero_raw if hero_raw in self.heroes.by_key else None,
-                       "clock": CLOCK_TEXT.get(game_state) or (mmss(minute) if minute > 0 else "до горна")}
+                       "clock": i18n.t(CLOCK_KEYS[game_state]) if game_state in CLOCK_KEYS
+                                else (mmss(minute) if minute > 0 else i18n.t("ov.clock.horn"))}
 
         hero_bench = (self.bench.get("heroes") or {}).get(str(hero_id)) or {}
         lh_bench = hero_bench.get("lh") or {}
@@ -741,9 +752,9 @@ class OverlayModel:
                         slots[n] = key
             enemies = [slots[n] for n in sorted(slots)]
             extras = self._extras(enemies, hero_id, game_state == HERO_SELECTION) if enemies else {}
-            status = ("ВРАГИ %d/5" % len(enemies) if enemies else
-                      "Пики врагов 0/5 · " + (screen_trouble(self.screen_draft) or "ждём данные")
-                      if self.screen_draft is not None else NO_DRAFT_TEXT)
+            status = (i18n.t("ov.draft.enemies", n=len(enemies)) if enemies else
+                      i18n.t("ov.draft.wait", why=screen_trouble(self.screen_draft) or i18n.t("ov.draft.wait.data"))
+                      if self.screen_draft is not None else no_draft_text())
             f["draft"] = {"known": bool(enemies), "source": source, "status": status,
                           "pick": extras.get("pick"), "threat": extras.get("threat"),
                           "tips": self._tips(enemies, hero_id) if enemies else [],
@@ -757,7 +768,7 @@ class OverlayModel:
                 f["chance"] = self._draft_chance(st, hero_raw)
         goal = self.last_goals.get(hero_id)
         if goal and minute < 1 and not enemies:
-            f["note"] = {"kind": "goal", "label": "Цель на игру", "text": goal}
+            f["note"] = {"kind": "goal", "label": i18n.t("ov.goal"), "text": goal}
         f["lines"] = frame_lines(f)
         return f
 
@@ -781,7 +792,8 @@ def stage_frame(stages, minute, items, timings, item_ru):
     idx = next((i for i, s in enumerate(stages) if s.get("until") is None or minute < s["until"]), len(stages) - 1)
     cur = stages[idx]
     start = stages[idx - 1].get("until") or 0 if idx else 0
-    span = "%d–%d мин" % (start, cur["until"]) if cur.get("until") is not None else "%d+ мин" % start
+    span = (i18n.t("ov.span", a=start, b=cur["until"]) if cur.get("until") is not None
+            else i18n.t("ov.span.open", a=start))
     chips, nxt = [], None
     # не купленное на прошлых этапах идёт первым: Радиант не отменяется оттого, что наступила 18-я минута
     carry = [spec for prev in stages[:idx] for spec in prev.get("items") or [] if not _owned(spec, items)]
@@ -797,13 +809,18 @@ def stage_frame(stages, minute, items, timings, item_ru):
             timing = timings.get(key)
             if timing is not None:
                 left = timing - minute
-                nxt["status"] = ("у про к " + mmss(timing)) if left >= 0 else ("опоздал на " + mmss(-left))
+                nxt["status"] = (i18n.t("ov.item.pro", t=mmss(timing)) if left >= 0
+                                 else i18n.t("ov.item.late", t=mmss(-left)))
                 nxt["color"] = TEXT if left >= 0 else BAD
             else:
-                nxt["status"], nxt["color"] = "следующий", TEXT
-    mode = cur.get("mode") or ""
+                nxt["status"], nxt["color"] = i18n.t("ov.item.next"), TEXT
+    mode_ru = cur.get("mode") or ""
+    english = i18n.lang() == "en"  # тексты этапов — авторские, английский лежит рядом (mode_en, goal_en)
+    mode = (cur.get("mode_en") if english else None) or mode_ru
+    goal = (cur.get("goal_en") if english else None) or cur.get("goal") or ""
     return {"n": idx + 1, "of": len(stages), "span": span, "mode": mode,
-            "mode_color": WARN if mode.startswith("агрес") else GOOD, "goal": cur.get("goal") or "",
+            "mode_color": WARN if mode_ru.startswith("агрес") or cur.get("mode_en") == "aggressive" else GOOD,  # i18n-ok: данные этапа
+            "goal": goal,
             "items": chips, "next": nxt}
 
 
@@ -816,7 +833,8 @@ def signed(n):
 
 
 def item_status(it):
-    return {"wait": "через " + it["time"], "late": "опоздал на " + it["time"], "done": "✓ " + it["time"]}[it["state"]]
+    return {"wait": i18n.t("ov.item.wait", t=it["time"]), "late": i18n.t("ov.item.late", t=it["time"]),
+            "done": "✓ " + it["time"]}[it["state"]]
 
 
 BUYBACK_FROM_MIN = 25          # с этой минуты выкуп решает исход драки
@@ -832,10 +850,10 @@ def alert_text(minute, hero, player, hero_cfg):
     except (TypeError, ValueError):
         bb, gold = 0, 0
     if minute >= BUYBACK_FROM_MIN and bb and gold < bb:
-        return "Нет выкупа: не хватает %d золота" % (bb - gold)
+        return i18n.t("ov.alert.buyback", n=bb - gold)
     if (hero_cfg or {}).get("lane_role") == 1 and STACK_MIN <= minute < STACK_MAX and \
             STACK_SEC[0] <= sec % 60 < STACK_SEC[1] and hero.get("alive", True) is not False:
-        return "Стак лагеря через %d с" % (53 - sec % 60) if sec % 60 < 53 else "Стакай лагерь сейчас"
+        return i18n.t("ov.alert.stack", n=53 - sec % 60) if sec % 60 < 53 else i18n.t("ov.alert.stack_now")
     return None
 
 
@@ -854,11 +872,12 @@ def gold_split(player, minute):
 
 
 def gold_text(g):
-    return "GPM фарм %d · убийства %d" % (g["farm"], g["kill"]) if g else ""
+    return i18n.t("ov.gold", farm=g["farm"], kill=g["kill"]) if g else ""
 
 
 def cs_words(diff):
-    return "в норме" if diff == 0 else ("запас %d" % diff if diff > 0 else "не хватает %d" % -diff)
+    return i18n.t("ov.cs.even") if diff == 0 else (i18n.t("ov.cs.ahead", n=diff) if diff > 0
+                                                  else i18n.t("ov.cs.behind", n=-diff))
 
 
 def live_texts(f):
@@ -895,18 +914,18 @@ def top_cells(f):
     cells = []
     cs, ch, dr = f["cs"], f.get("chance"), f["draft"]
     if cs and cs["pace"] is not None:
-        cells.append({"label": "КРИПЫ / ПРОФИ", "value": str(cs["lh"]), "color": cs["color"],
+        cells.append({"label": i18n.t("ov.cell.cs_pro"), "value": str(cs["lh"]), "color": cs["color"],
                       "tail": " / %d" % cs["pace"], "sub": cs_words(cs["diff"]), "sub_color": cs["color"],
                       "live": {"value": "cs_now", "tail": "cs_pace", "sub": "cs_sub"}})
     elif cs:
-        cells.append({"label": "КРИПЫ", "value": str(cs["lh"]), "color": TEXT, "live": {"value": "cs_now"}})
+        cells.append({"label": i18n.t("ov.cell.cs"), "value": str(cs["lh"]), "color": TEXT, "live": {"value": "cs_now"}})
     if ch:
-        cells.append({"label": "ШАНС ПОБЕДЫ", "value": "—" if ch["pct"] is None else "%d %%" % ch["pct"],
+        cells.append({"label": i18n.t("ov.cell.chance"), "value": "—" if ch["pct"] is None else pct_text(ch["pct"]),
                       "color": chance_color(ch), "sub": chance_text(ch).split(" · ", 1)[1], "sub_color": MUTED})
     if dr and dr["known"] and ch and not cs:
         count = len(dr["enemies"])
-        cells.append({"label": "ВРАГИ", "value": "%d из 5" % count, "color": TEXT,
-                      "sub": "все на виду" if count == 5 else "ждём остальных", "sub_color": MUTED})
+        cells.append({"label": i18n.t("ov.cell.enemies"), "value": i18n.t("ov.cell.enemies.n", n=count), "color": TEXT,
+                      "sub": i18n.t("ov.cell.enemies.all" if count == 5 else "ov.cell.enemies.rest"), "sub_color": MUTED})
     return cells
 
 
@@ -943,13 +962,17 @@ def render_plan(last, f, icons_same=True):
 
 def chance_text(ch):
     """Строка шанса победы: «57 % · счёт 12:9», после драки — ещё «драка 3:1 +8»."""
-    pct = "—" if ch["pct"] is None else "%d %%" % ch["pct"]
+    pct = "—" if ch["pct"] is None else pct_text(ch["pct"])
     text = pct + " · " + ch["basis"]
     if ch.get("event"):
         label, delta = ch["event"]
         return text + " · " + label + (" " + signed(delta) if delta else "")
     fight = ch["fight"]
-    return text + (" · драка %d:%d %s" % (fight["won"], fight["lost"], signed(fight["delta"])) if fight else "")
+    return text + (i18n.t("ov.fight", won=fight["won"], lost=fight["lost"], delta=signed(fight["delta"])) if fight else "")
+
+
+def pct_text(n):
+    return i18n.t("ov.pct", n=n)
 
 
 def chance_color(ch):
@@ -961,9 +984,9 @@ def chance_color(ch):
 
 def checkpoint_text(result):
     if result["last_hits"] is None:
-        return "нет данных"
+        return i18n.t("ov.nodata")
     if result["target"] is None:
-        return "%d крипов" % result["last_hits"]
+        return i18n.t("ov.lh", n=result["last_hits"])
     return signed(result["last_hits"] - result["target"])
 
 
@@ -972,15 +995,15 @@ def frame_lines(f):
     h = f["header"]
     lines = [("%s · %s" % (h["hero"], h["clock"]), MUTED)]
     if f["end"]:
-        done = " · ".join("%d мин %s" % (r["minute"], checkpoint_text(r))
+        done = " · ".join(i18n.t("ov.line.min", m=r["minute"], x=checkpoint_text(r))
                           for r in f["end"]["results"] if r["minute"] in (10, 20, 30))
-        lines.append(("Игра окончена. Крипы по минутам: %s" % (done or "до 10-й минуты не дошли"), TEXT))
+        lines.append((i18n.t("ov.line.over", done=done or i18n.t("ov.line.nomin")), TEXT))
         return lines
     cs = f["cs"]
     if cs and cs["pace"] is not None:
-        lines.append(("Крипы %d / %d (%s)" % (cs["lh"], cs["pace"], signed(cs["diff"])), cs["color"]))
+        lines.append((i18n.t("ov.line.cs", lh=cs["lh"], pace=cs["pace"], diff=signed(cs["diff"])), cs["color"]))
     elif cs:
-        lines.append(("Крипы %d · %.1f в минуту" % (cs["lh"], cs["per_min"]), TEXT))
+        lines.append((i18n.t("ov.line.cs.rate", lh=cs["lh"], rate="%.1f" % cs["per_min"]), TEXT))
     if cs and cs.get("gold"):
         lines.append((gold_text(cs["gold"]), MUTED))
     it = f["item"]
@@ -988,17 +1011,17 @@ def frame_lines(f):
         lines.append(("%s %s" % (it["name"], item_status(it)), it["color"]))
     sg = f.get("stage")
     if sg:
-        lines.append(("Этап %d/%d · %s · %s" % (sg["n"], sg["of"], sg["span"], sg["mode"]), sg["mode_color"]))
-        lines.append(("Цель: " + sg["goal"], TEXT))
-        lines.append(("Предметы: " + ", ".join(("✓ " if c["done"] else "") + c["name"] for c in sg["items"]), MUTED))
+        lines.append((i18n.t("ov.line.stage", n=sg["n"], of=sg["of"], span=sg["span"], mode=sg["mode"]), sg["mode_color"]))
+        lines.append((i18n.t("ov.line.goal", goal=sg["goal"]), TEXT))
+        lines.append((i18n.t("ov.line.items", items=", ".join(("✓ " if c["done"] else "") + c["name"] for c in sg["items"])), MUTED))
         if sg["next"]:
-            lines.append(("Дальше %s · %s" % (sg["next"]["name"], sg["next"]["status"]), sg["next"]["color"]))
+            lines.append((i18n.t("ov.line.next", name=sg["next"]["name"], status=sg["next"]["status"]), sg["next"]["color"]))
     d = f["deaths"]
     if d:
-        lines.append(("Смертей %d — лимит %d" % (d["count"], d["limit"]), d["color"]))
+        lines.append((i18n.t("ov.line.deaths", n=d["count"], limit=d["limit"]), d["color"]))
     if f.get("chance"):
         ch = f["chance"]
-        label = ch["basis"] if ch["pct"] is None else "Шанс победы " + chance_text(ch)
+        label = ch["basis"] if ch["pct"] is None else i18n.t("ov.chance", text=chance_text(ch))
         lines.append((label, chance_color(ch)))
     if f["toast"]:
         lines.append(("» " + f["toast"], WARN))
@@ -1009,7 +1032,7 @@ def frame_lines(f):
     if dr and dr["known"]:
         lines.append((dr["status"] + " · " + ", ".join(e["name"] for e in dr["enemies"]), MUTED))
         lines += [(dr[k], WARN if k == "threat" else GOOD) for k in ("pick", "threat") if dr.get(k)]
-        lines += [("%s: %s" % (label.capitalize(), tip), TEXT) for label, tip in zip(DRAFT_LABELS, dr["tips"])]
+        lines += [("%s: %s" % (label.capitalize(), tip), TEXT) for label, tip in zip(draft_labels(), dr["tips"])]
     elif dr:
         lines.append((dr["status"], MUTED))
     return lines
@@ -1315,7 +1338,7 @@ class OverlayWindow:
                     y = draw(f[part], y + gap, pad)
             if f["draft"]:
                 y = self._draw_draft(f["draft"], y + gap, pad,
-                                     labelled=not any(cell["label"] == "ВРАГИ" for cell in cells))
+                                     labelled=not any(cell["label"] == i18n.t("ov.cell.enemies") for cell in cells))
         height = y + pad
         r = round(12 * s) if self.rounded else 0
         c.create_polygon(rounded_points(1, 1, W - 1, height - 1, r), smooth=bool(r), fill=BG, outline=BORDER,
@@ -1410,7 +1433,7 @@ class OverlayWindow:
         label_f, goal_f, next_f, small_f = self.font(8, semi=True), self.font(9), self.font(10, semi=True), self.font(9)
         self._hair(y - round(6 * s), pad)
         rh = self.line_h(label_f)
-        self._text(pad, y + rh / 2, ("ЭТАП %d/%d · %s" % (sg["n"], sg["of"], sg["span"])).upper(), label_f, DIM,
+        self._text(pad, y + rh / 2, i18n.t("ov.stage", n=sg["n"], of=sg["of"], span=sg["span"]).upper(), label_f, DIM,
                    anchor="w")
         self._text(W - pad, y + rh / 2, sg["mode"].upper(), label_f, COLORS[sg["mode_color"]], anchor="e")
         y += rh
@@ -1443,7 +1466,7 @@ class OverlayWindow:
             if row_h:
                 y += row_h + round(6 * s)
             nh = self.line_h(next_f)
-            self._text(pad, y + nh / 2, "Дальше " + nf["name"], next_f, COLORS[TEXT], anchor="w")
+            self._text(pad, y + nh / 2, i18n.t("ov.next") + nf["name"], next_f, COLORS[TEXT], anchor="w")
             self._live["stage_next"] = self._text(W - pad, y + nh / 2, nf["status"], small_f, COLORS[nf["color"]],
                                                   anchor="e")
             return y + nh
@@ -1455,7 +1478,7 @@ class OverlayWindow:
         rh = self.line_h(num_f)
         cy = y + rh / 2
         self._hair(y - round(6 * s), pad)
-        self._text(pad, cy, "СМЕРТИ", label_f, DIM, anchor="w")
+        self._text(pad, cy, i18n.t("ov.deaths"), label_f, DIM, anchor="w")
         color = COLORS[d["color"]]
         dot, step = round(9 * s), round(15 * s)
         x = pad + round(66 * s)
@@ -1472,7 +1495,7 @@ class OverlayWindow:
         """Короткая плашка по делу: нет выкупа — красная, напоминание о стаке — оранжевая."""
         c, s, W = self.canvas, self.scale, self.width
         font = self.font(10, semi=True)
-        color = COLORS[BAD if text.startswith("Нет выкупа") else WARN]
+        color = COLORS[BAD if text.startswith(i18n.t("ov.alert.nobb")) else WARN]
         px, py, bar = round(12 * s), round(8 * s), max(3, round(4 * s))
         tid = self._text(pad + bar + px, y + py, text, font, COLORS[TEXT], width=W - 2 * pad - bar - 2 * px)
         y1 = c.bbox(tid)[3]
@@ -1546,7 +1569,7 @@ class OverlayWindow:
         self._hair(y, pad)
         tip_f, tag_f = self.font(9), self.font(7, semi=True)
         col = pad + round(52 * s)
-        for label, tip in zip(DRAFT_LABELS, d["tips"]):
+        for label, tip in zip(draft_labels(), d["tips"]):
             y += round(6 * s)
             self._text(pad, y + round(2 * s), label, tag_f, DIM)
             y = c.bbox(self._text(col, y, tip, tip_f, COLORS[TEXT], width=W - pad - col))[3]
@@ -1555,24 +1578,24 @@ class OverlayWindow:
     def _draw_end(self, end, y, pad):
         """Итог: крипы на 10, 20 и 30-й минуте против темпа профи — три ячейки с разницей и самими числами."""
         title_f = self.font(12, semi=True)
-        self._text(pad, y, "Игра окончена", title_f, COLORS[TEXT])
+        self._text(pad, y, i18n.t("ov.over"), title_f, COLORS[TEXT])
         y += self.line_h(title_f) + round(8 * self.scale)
         results = [r for r in end["results"] if r["minute"] in (10, 20, 30)]
         if not results:
-            self._text(pad, y, "Нет данных о контрольных точках", self.font(9), COLORS[MUTED])
+            self._text(pad, y, i18n.t("ov.over.nodata"), self.font(9), COLORS[MUTED])
             return y + self.line_h(self.font(9))
         cells = []
         for r in results:
             known = r["last_hits"] is not None
-            sub = "нет данных" if not known else ("%d / %d" % (r["last_hits"], r["target"]) if r["target"] is not None
-                                                  else "крипов")
+            sub = i18n.t("ov.nodata") if not known else ("%d / %d" % (r["last_hits"], r["target"]) if r["target"] is not None
+                                                         else i18n.t("ov.lh.word"))
             value = "—" if not known else signed(r["last_hits"] - r["target"]) if r["target"] is not None \
                 else str(r["last_hits"])
-            cells.append({"label": "%d МИН" % r["minute"], "value": value, "color": r["color"], "sub": sub,
+            cells.append({"label": i18n.t("ov.min", n=r["minute"]), "value": value, "color": r["color"], "sub": sub,
                           "sub_color": MUTED})
         y = self._draw_cells(cells, y, pad)
         note_f = self.font(8)
-        self._text(pad, y + round(6 * self.scale), "крипы / темп профи", note_f, DIM)
+        self._text(pad, y + round(6 * self.scale), i18n.t("ov.lh.pace"), note_f, DIM)
         return y + round(6 * self.scale) + self.line_h(note_f)
 
     # --- показ, обновление, цикл ---
@@ -1603,7 +1626,7 @@ class OverlayWindow:
         if visible == self.want:
             return
         self.want = visible
-        overlay_trace.emit("window", state="показано" if visible else "спрятано")
+        overlay_trace.emit("window", state="показано" if visible else "спрятано")  # i18n-ok: журнал
         if visible:
             self.root.deiconify()
             make_click_through(self.root)
@@ -1855,7 +1878,7 @@ def bench(minutes=40, recognized=True, out=print):
             ticks += 1
             next_render += RENDER_MS / 1000
         clock.t = round(clock.t + 0.05, 3)
-    report = {"scenario": "%d мин, враги %s" % (minutes, "распознаются" if recognized else "не распознаются"),
+    report = {"scenario": "%d мин, враги %s" % (minutes, "распознаются" if recognized else "не распознаются"),  # i18n-ok: замер
               "gsi_posts": len(posts), "gsi_cpu_ms": round(cpu["gsi"] * 1000),
               "gsi_us_per_post": round(cpu["gsi"] / len(posts) * 1e6),
               "window_ticks": ticks, "frame_cpu_ms": round(cpu["frame"] * 1000),
@@ -1867,22 +1890,26 @@ def bench(minutes=40, recognized=True, out=print):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Оверлей Dota 2 по GSI (без чтения памяти игры)")
+    ap = argparse.ArgumentParser(description="Оверлей Dota 2 по GSI (без чтения памяти игры)")  # i18n-ok: справка разработчика
     g = ap.add_mutually_exclusive_group()
-    g.add_argument("--test", action="store_true", help="кадры симуляции в консоль, без окна и сервера")
-    g.add_argument("--demo", action="store_true", help="окно на симуляции, без сервера")
-    g.add_argument("--bench", action="store_true", help="замер процессорного времени на симуляции 40-минутного матча")
-    ap.add_argument("--installed", action="store_true", help="запуск из Windows-клиента")
-    ap.add_argument("--x", type=int, default=None, help="отступ окна слева, пиксели")
-    ap.add_argument("--y", type=int, default=None, help="отступ окна сверху, пиксели (по умолчанию 30 %% высоты экрана)")
-    ap.add_argument("--font", type=int, default=None, help="масштаб оверлея: 12 — обычный, больше — крупнее")
+    g.add_argument("--test", action="store_true", help="кадры симуляции в консоль, без окна и сервера")  # i18n-ok: справка разработчика
+    g.add_argument("--demo", action="store_true", help="окно на симуляции, без сервера")  # i18n-ok: справка разработчика
+    g.add_argument("--bench", action="store_true", help="замер процессорного времени на симуляции 40-минутного матча")  # i18n-ok: справка разработчика
+    ap.add_argument("--installed", action="store_true", help="запуск из Windows-клиента")  # i18n-ok: справка разработчика
+    ap.add_argument("--x", type=int, default=None, help="отступ окна слева, пиксели")  # i18n-ok: справка разработчика
+    ap.add_argument("--y", type=int, default=None, help="отступ окна сверху, пиксели (по умолчанию 30 %% высоты экрана)")  # i18n-ok: справка разработчика
+    ap.add_argument("--font", type=int, default=None, help="масштаб оверлея: 12 — обычный, больше — крупнее")  # i18n-ok: справка разработчика
+    ap.add_argument("--lang", choices=i18n.LANGS, default=None, help="language of the panel (demo and shots)")
     args = ap.parse_args()
+    if args.lang:
+        i18n.set_lang(args.lang)
     client = None
     cfg = (load_json(paths.CONFIG_PATH).get("overlay") or {})
     if args.installed:
         from installed import Installed, Panel
         client = Installed(Path(__file__).resolve().parents[3])
         cfg = {**cfg, **client.settings}
+        i18n.set_lang(i18n.resolve(client.settings.get("lang", "auto")))  # язык Windows; язык аккаунта подтянется после входа
     x = args.x if args.x is not None else cfg.get("x", 8)
     y = args.y if args.y is not None else cfg.get("y")
     font = args.font or cfg.get("font", 12)
@@ -1969,14 +1996,14 @@ def main():
         def gsi_status():
             with model.lock:
                 if model.seen_at is None:
-                    return "Ожидаем первый сигнал. Dota передаёт данные при входе в матч."
+                    return i18n.t("gsi.first")
                 if model.clock() - model.seen_at > STALE_SEC:
-                    return "Свежего сигнала пока нет."
+                    return i18n.t("gsi.stale")
                 if model._game_state in DRAFT_STATES:
-                    return "Dota подключена · драфт"
+                    return i18n.t("gsi.draft")
                 if model._game_state == IN_GAME:
-                    return "Dota подключена · в матче"
-                return "Dota подключена"
+                    return i18n.t("gsi.match")
+                return i18n.t("gsi.connected")
 
         Panel(win.root, client, idle, gsi_status=gsi_status, matchend=reporter)
     try:
