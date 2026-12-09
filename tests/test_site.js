@@ -1727,3 +1727,14 @@ test("init: необязательные файлы (bench, ai, votes, draft, ai
   assert.ok(!failed(bare));
   assert.deepEqual([bare.S.bench, bare.S.ai, bare.S.votes, bare.S.draft, bare.S.aiIn], [null, null, null, null, null]);
 });
+
+test("Словарь: каждый ключ ru/en где-то используется (буквально или по динамическому префиксу)", () => {
+  const src = readFileSync(__dirname + "/../docs/app.js", "utf8");
+  const begin = src.indexOf("/* i18n:ru:begin */"), end = src.indexOf("/* i18n:en:end */");
+  const code = src.slice(0, begin) + src.slice(end);
+  // динамические ключи: t("chart." + k), t(`pos.${x}`), EN["why." + cat]
+  const prefixes = [...code.matchAll(/(?:\bt[n]?\(|\b(?:EN|RU)\[)\s*(?:"([\w.]+)"\s*\+|`([\w.]+)\$\{)/g)].map((m) => m[1] || m[2]);
+  const unused = Object.keys(RU_KEYS()).filter((key) => !code.includes('"' + key + '"') && !prefixes.some((p) => key.startsWith(p)));
+  assert.deepEqual(unused, [], "ключ словаря нигде не вызывается: удали из RU и EN вместе");
+});
+function RU_KEYS() { return setup().RU; }
