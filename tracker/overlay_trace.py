@@ -130,13 +130,13 @@ def describe(event):
     if kind == "capture":
         head = "СНИМОК %s/%s%s: " % (event.get("n"), event.get("limit"), " (перед горном)" if event.get("pregame") else "")
         if event.get("failed"):
-            lines = [head + "НЕ ПОЛУЧИЛСЯ — " + event["failed"]]
+            lines = [head + "НЕ ПОЛУЧИЛСЯ — " + event["failed"] + _method(event)]
             if event.get("window"):
                 lines.append("    мешает окно: %s" % json.dumps(event["window"], ensure_ascii=False))
             return lines
-        lines = [head + "полоса %s, окно Dota %s, эталонов %s, распознано %s%s" % (
+        lines = [head + "полоса %s, окно Dota %s, эталонов %s, распознано %s%s%s" % (
             event.get("strip"), event.get("client"), event.get("references"),
-            json.dumps(event.get("picks"), ensure_ascii=False),
+            json.dumps(event.get("picks"), ensure_ascii=False), _method(event),
             " · сквозь прозрачные окна: " + ", ".join(event["through"]) if event.get("through") else "")]
         for layout in event.get("layouts", []):
             lines.append("    раскладка «%s»: %s" % (layout.get("name"), "; ".join(_slots(layout))))
@@ -150,6 +150,20 @@ def describe(event):
     if kind == "error":
         return ["ОШИБКА %s: %s" % (event.get("where"), event.get("error"))]
     return [json.dumps(event, ensure_ascii=False)]
+
+
+def _method(event):
+    """Каким способом снят кадр и сколько это заняло; почему не вышло снять само окно."""
+    text = ""
+    if event.get("method"):
+        text = " · способ: %s" % event["method"]
+        if event.get("ms") is not None:
+            text += ", %s мс" % event["ms"]
+    if event.get("window_failed"):
+        text += " · само окно не снялось: %s" % event["window_failed"]
+        if event.get("window_ms") is not None:
+            text += " (%s мс)" % event["window_ms"]
+    return text
 
 
 def now_block(events):

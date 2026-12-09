@@ -325,7 +325,118 @@ class WinCaptureTest(unittest.TestCase):
         user32.GetWindowRect.side_effect = bounds
         gdi32.SelectObject.side_effect = [1, 2]
         gdi32.GetDIBits.side_effect = lambda dc, bitmap, start, height, buf, info, usage: height
+        user32.PrintWindow.return_value = 0  # по умолчанию окно не отдаётся — проверяется запасной путь через экран
         return user32, gdi32, Rect, Point, Info
+
+    def window_api(self, frame, **options):
+        """Окно отдаётся через PrintWindow: frame(span, height) -> BGRA всей DIB-секции."""
+        api = self.fake_api(**options)
+        user32, gdi32 = api[0], api[1]
+        user32.PrintWindow.return_value = 1
+        size = {}
+
+        def section(dc, info, usage, bits, handle, offset):
+            header = info._obj
+            size["span"], size["height"] = header.biWidth, -header.biHeight
+            bits._obj.value = 4096
+            return 77
+
+        gdi32.CreateDIBSection.side_effect = section
+        gdi32.SelectObject.side_effect = None
+        gdi32.SelectObject.return_value = 5
+        return api, lambda address, length: frame(size["span"], size["height"])[:length]
+
+    def capture(self, api, read=None):
+        from unittest.mock import patch
+        with patch.object(sd, "_gdi", return_value=api):
+            if read is None:
+                return sd._capture_topbar((0.25, 0.5, 0.5))
+            with patch.object(sd, "_read_bits", side_effect=read):
+                return sd._capture_topbar((0.25, 0.5, 0.5))
+
+    @staticmethod
+    def column_frame(span, height):
+        # синий канал = номер столбца % 256, зелёный = номер строки: по ним видно, какая часть окна попала в снимок
+        return bytes(channel for y in range(height) for x in range(span) for channel in (x % 256, y, 200, 255))
+
+    def test_window_shot_ignores_focus_and_windows_on_top(self):
+        api, read = self.window_api(self.column_frame, foreground=2, covering=True)
+        image = self.capture(api, read)
+        self.assertEqual((image.width, image.height, image.ox, image.fw, image.fh), (250, 28, 250, 1000, 56))
+        self.assertEqual(image.rgb[:6], bytes((200, 0, 250, 200, 0, 251)))  # первый пиксель — столбец 250, строка 0
+        row = image.width * 3
+        self.assertEqual(image.rgb[row:row + 3], bytes((200, 1, 250)))
+        info = sd.last_capture_info()
+        self.assertEqual(info["method"], "окно (PrintWindow)")
+        self.assertIsInstance(info["ms"], float)
+        user32, gdi32 = api[0], api[1]
+        self.assertEqual(user32.PrintWindow.call_args[0][2], sd.PW_CLIENTONLY | sd.PW_RENDERFULLCONTENT)
+        user32.GetDC.assert_not_called()
+        user32.GetWindow.assert_not_called()
+        gdi32.DeleteObject.assert_called_once_with(77)
+        gdi32.DeleteDC.assert_called_once()
+
+    def test_window_bitmap_covers_only_the_strip(self):
+        api, read = self.window_api(self.column_frame)
+        self.capture(api, read)
+        header = api[1].CreateDIBSection.call_args[0][1]._obj
+        self.assertEqual((header.biWidth, header.biHeight), (500, -28))  # до правого края области, не всё окно
+
+    def test_full_strip_from_window_has_no_offset(self):
+        from unittest.mock import patch
+        api, read = self.window_api(self.column_frame)
+        with patch.object(sd, "_gdi", return_value=api), patch.object(sd, "_read_bits", side_effect=read):
+            image = sd._capture_topbar()
+        self.assertEqual((image.width, image.height, image.ox, image.fw, image.fh), (1000, 56, 0, 0, 0))
+
+    def test_black_window_frame_falls_back_to_screen(self):
+        api, read = self.window_api(lambda span, height: bytes(span * height * 4))
+        api[1].SelectObject.side_effect = [1, 2, 3, 4, 5]
+        image = self.capture(api, read)
+        self.assertEqual((image.width, image.height), (250, 28))
+        info = sd.last_capture_info()
+        self.assertEqual(info["method"], "экран (BitBlt)")
+        self.assertIn("пустой кадр", info["window_failed"])
+        api[0].GetDC.assert_called_once()
+        api[1].DeleteObject.assert_any_call(77)  # DIB-секция неудачного пути освобождена
+
+    def test_black_window_frame_and_background_dota_give_nothing(self):
+        api, read = self.window_api(lambda span, height: bytes(span * height * 4), foreground=2)
+        self.assertIsNone(self.capture(api, read))
+        info = sd.last_capture_info()
+        self.assertIn("не активное окно", info["failed"])
+        self.assertIn("пустой кадр", info["window_failed"])
+        api[0].GetDC.assert_not_called()
+
+    def test_failed_print_window_falls_back_and_frees_section(self):
+        api, read = self.window_api(self.column_frame, foreground=2)
+        api[0].PrintWindow.return_value = 0
+        self.assertIsNone(self.capture(api, read))
+        self.assertIn("PrintWindow", sd.last_capture_info()["window_failed"])
+        api[1].DeleteObject.assert_called_once_with(77)
+        api[1].DeleteDC.assert_called_once()
+
+    def test_window_capture_switched_off_goes_straight_to_screen(self):
+        from unittest.mock import patch
+        api, read = self.window_api(self.column_frame)
+        api[1].SelectObject.side_effect = [1, 2]
+        with patch.object(sd, "WINDOW_CAPTURE", False):
+            image = self.capture(api, read)
+        self.assertEqual((image.width, image.height), (250, 28))
+        api[0].PrintWindow.assert_not_called()
+        self.assertEqual(sd.last_capture_info()["method"], "экран (BitBlt)")
+        self.assertIn("выключен", sd.last_capture_info()["window_failed"])
+
+    def test_capture_window_setting_defaults_on_and_is_validated(self):
+        from tracker import settings
+        self.assertIs(settings.clean({})["capture_window"], True)
+        self.assertIs(settings.clean({"capture_window": False})["capture_window"], False)
+        self.assertIs(settings.clean({"capture_window": "no"})["capture_window"], True)
+
+    def test_blank_frame_detection(self):
+        self.assertTrue(sd._blank(bytes(400)))
+        self.assertTrue(sd._blank(bytes((10, 20, 30, 255)) * 50 + bytes((15, 25, 35, 0)) * 50))
+        self.assertFalse(sd._blank(bytes((0, 0, 0, 255)) * 99 + bytes((0, 0, 200, 255))))
 
     def test_skips_background_or_covered_window_without_acquiring_screen_dc(self):
         from unittest.mock import patch
