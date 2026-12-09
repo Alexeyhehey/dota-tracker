@@ -306,7 +306,8 @@ class OverlayModel:
         self.draft_data = draft_data
         self.screen_draft = screen_draft
         self._tips_cache = (None, [])
-        self.coach = Coach(say=lambda _text: None, log_path=None, config=config, bench=bench, levels=levels)
+        self.coach = Coach(say=lambda _text: None, log_path=None, config=config, bench=bench, levels=levels,
+                           hero_id=self.heroes.id_for_key)
         self.config = self.coach.config
         self.sample_path = sample_path if (self.config.get("overlay") or {}).get("capture_debug") is True else None
         self.sample_match = None

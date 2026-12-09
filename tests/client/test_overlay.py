@@ -68,6 +68,18 @@ class OverlayTest(unittest.TestCase):
         self.m.handle(state(12, 56, game_state=overlay.POST_GAME))
         self.assertIn("10 мин 45 крипов", self.texts()[-1])
 
+    def test_checkpoints_are_kept_for_heroes_outside_the_old_four(self):
+        # Coach знал только HERO_IDS (4 героя): Sven с темпом профи в bench получал в итоге матча «нет данных».
+        bench = {"heroes": {"18": {"lh": {"10": [40, 50, 60]}}}}
+        m = overlay.OverlayModel(config=CONFIG, bench=bench, levels={18: {"10": 0}}, item_ru={}, last_goals={},
+                                 clock=self.clock, const=CONST, draft_data=DRAFT_DATA, sample_path=None)
+        sven = lambda minute, lh, gs=overlay.IN_GAME: dict(state(minute, lh, gs), hero={"name": "npc_dota_hero_sven"})  # noqa: E731
+        m.handle(sven(10, 44))
+        self.assertEqual(m.frame()["cs"]["pace"], 40)
+        m.handle(sven(12, 56, overlay.POST_GAME))
+        ten = [r for r in m.frame()["end"]["results"] if r["minute"] == 10][0]
+        self.assertEqual((ten["last_hits"], ten["target"]), (44, 40))
+
     def test_no_toast_during_game(self):
         self.m.handle(state(10, 40))
         self.assertFalse(any(t.startswith("»") for t in self.texts()))
@@ -651,7 +663,7 @@ class SelfUpdateTest(unittest.TestCase):
         self.assertEqual(window.server.mock_calls, [])
 
     def test_data_snapshot_rejects_corruption_and_mid_read_updates(self):
-        root = Path(__file__).resolve().parents[1]
+        root = Path(__file__).resolve().parents[2]
         baseline = overlay.watched_data(root)
         self.assertTrue(overlay.data_ready(baseline))
         with tempfile.TemporaryDirectory() as tmp:

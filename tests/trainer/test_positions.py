@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from tracker import collect, rules
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 with open(os.path.join(ROOT, "tests", "fixtures", "positions_149662075.json"), encoding="utf-8") as f:
     REAL = json.load(f)["matches"]
 

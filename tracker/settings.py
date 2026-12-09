@@ -1,11 +1,7 @@
-"""Настройки установленного клиента (settings.json в папке данных пользователя) и автозапуск с Windows.
+"""Настройки установленного клиента (settings.json в папке данных пользователя).
 Файл может править человек: неизвестные ключи и значения неверного типа или вне границ заменяются умолчаниями."""
 import json
 import os
-import sys
-
-RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-RUN_NAME = "DotaTracker"
 
 # ключ: (умолчание, проверка значения)
 SPEC = {
@@ -52,54 +48,3 @@ def save(path, settings):
         json.dump(settings, f, ensure_ascii=False, indent=1)
     os.replace(path + ".tmp", path)
     return settings
-
-
-class Registry:
-    """Значения ключа Run текущего пользователя. В тестах подменяется объектом с теми же get/set/delete."""
-
-    def _key(self, write=False):
-        import winreg
-        access = winreg.KEY_SET_VALUE if write else winreg.KEY_QUERY_VALUE
-        return winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, access)
-
-    def get(self, name):
-        import winreg
-        try:
-            with self._key() as k:
-                return winreg.QueryValueEx(k, name)[0]
-        except OSError:
-            return None
-
-    def set(self, name, value):
-        import winreg
-        with self._key(write=True) as k:
-            winreg.SetValueEx(k, name, 0, winreg.REG_SZ, value)
-
-    def delete(self, name):
-        import winreg
-        try:
-            with self._key(write=True) as k:
-                winreg.DeleteValue(k, name)
-        except OSError:
-            pass
-
-
-def run_command(root):
-    """Команда автозапуска: лаунчер установленного клиента без окна консоли."""
-    return '"%s" "%s"' % (os.path.join(root, "runtime", "pythonw.exe"), os.path.join(root, "launcher.pyw"))
-
-
-def autostart(reg=None):
-    """Команда из ключа Run или None, если автозапуск выключен."""
-    if reg is None and sys.platform != "win32":
-        return None
-    return (reg or Registry()).get(RUN_NAME)
-
-
-def set_autostart(enabled, root, reg=None):
-    """Включает или выключает запуск с Windows; трогает только своё значение в ключе Run."""
-    reg = reg or Registry()
-    if enabled:
-        reg.set(RUN_NAME, run_command(root))
-    else:
-        reg.delete(RUN_NAME)

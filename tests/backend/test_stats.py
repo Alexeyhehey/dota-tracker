@@ -11,9 +11,9 @@ from types import SimpleNamespace
 from server import admin, backup, db as dbm, devices, jobs, pipeline, usage
 
 try:
-    from test_server import STEAM_ID, ServerCase
+    from backend.test_server import STEAM_ID, ServerCase
 except ImportError:  # запуск как tests.test_stats
-    from tests.test_server import STEAM_ID, ServerCase
+    from tests.backend.test_server import STEAM_ID, ServerCase
 
 AID = STEAM_ID - 76561197960265728
 DAY = 86400
@@ -58,7 +58,7 @@ class TestMigration5(unittest.TestCase):
                     db.execute(f"PRAGMA user_version={n}")
                 db.execute("INSERT INTO users(steam_id, account_id, created, last_seen) VALUES (1, 2, 3, 3)")
                 dbm.migrate(db)
-                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], len(dbm.MIGRATIONS))
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM users").fetchone()[0], 1)
                 db.execute("INSERT INTO usage(user_id, day, kind, props) VALUES (NULL, 1, 'visit', '{}')")
                 db.execute("INSERT INTO usage_daily(day, kind, users, events) VALUES (1, 'visit', 0, 1)")

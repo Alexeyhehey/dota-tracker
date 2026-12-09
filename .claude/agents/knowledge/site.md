@@ -67,7 +67,7 @@
 - Язык: вошедший — `users.lang` (сохраняется через `PUT /api/me/settings`), гость — выбор в localStorage, иначе
   `navigator.language` (ru/uk/be/kk → ru, иначе en). `<html lang>` меняется.
 - Тексты с сервера в данных — рядом русское поле и `*_en`; старые данные без `*_en` показываются по-русски.
-- Тест-сторож в `tests/test_site.js` ловит русскую строку мимо словаря и расхождение ключей ru/en.
+- Тест-сторож в `tests/web/test_site.js` ловит русскую строку мимо словаря и расхождение ключей ru/en.
 
 ## Главная гостя (`/`, `/en`) — с 09.12
 - Разметка — `server/landing.py`, маршрут — `Handler.home` в `server/app.py`, тексты — `landing.*` в
@@ -106,7 +106,7 @@
   Сервер кэширует код: после правки landing.py — перезапуск.
 
 ## Тесты
-- `node --test tests/test_site.js` — подробный вид по умолчанию; простой — `stored.delete("dt_detail")`.
+- `node --test tests/web/test_site.js` — подробный вид по умолчанию; простой — `stored.delete("dt_detail")`.
 - Фикстура `tests/fixtures/match_9129679117.json` — настоящая чистая победа (Spectre 10/1/17) для цели «закрепи».
 - Снимки с localStorage (`dt_detail`, `dt_lang`) — headless Chrome + CDP; `impeccable shot` так не умеет.
   Кэш `?v=` вечный: при повторных снимках без смены номера отключай кэш (`Network.setCacheDisabled`).
@@ -117,3 +117,22 @@
 - Забытый `?v=` → у игроков старый `app.js` на год. `server/app.py` ссылается на `style.css?v=N` сам — синхронизировать.
 - Тексты флагов (в т. ч. «16.6k» в R-CARRY) делает `tracker/rules.py`, не сайт.
 - CSP `'self'`: внешние шрифты, скрипты, аналитика не загрузятся.
+
+## Скорость (замеры 09.12, ветка perf-site)
+- Форматтеры Intl дороги (ICU ~130 мкс на `toLocaleString(opts)` против ~2 мкс на готовом): `dt/dshort/gfmt/tn` берут их из
+  `intl(kind, key, make)` — кэш по (вид, `LANG`, ключ). Язык в ключе обязателен (`setLang` без перезагрузки). Невалидная дата
+  по-прежнему «Invalid Date» (`dateText`): `DateTimeFormat.format` бросает RangeError, `toLocaleString` — нет. Новый форматтер
+  в app.js — только через `intl()`, не `new Intl.*` в цикле (hero: 342 даты, матчи: 204).
+- `init()`: `/api/me`, `index.json` и общие файлы (const, bench, ai, votes, draft, ai_inputs) стартуют одновременно, `p<id>.json` —
+  сразу после `index.json`. Отказы разбираются после проверки index (`.catch(() => {})` на ранних промисах гасит только
+  «необработанное отклонение»). Тесты `init:` в test_site.js (функция `boot`) — запросы виснут или отвечает таблица routes.
+- Шрифты в CSS — `url(fonts/…woff2?v=1)`: сервер отдаёт адрес с `?v=` immutable на год; сменил файл шрифта — подними номер.
+  В `index.html` есть `<link rel="icon" href="favicon.svg">` (иначе 404 на `/favicon.ico` каждый заход).
+- Не оптимизировать зря: `reviewOf` вызывается один раз на страницу (15 мкс), `innerHTML` нет, JSON.parse всех данных ~3 мс.
+  Не сделано по решению владельца: ленивая загрузка ai/ai_inputs/draft (−38 КБ gzip), показ первых N матчей (раскладка 100 строк ≈ 40 мс).
+- Словарь: ключ `why.*` нужен и в RU, хотя русский текст берётся из данных (`EN["why."+cat]` в EN; паритет ключей ru/en).
+  Тест «каждый ключ используется» учитывает `t("a." + x)`, `` t(`a.${x}`) `` и `EN["a." + x]`.
+- Сервер `python -m server` отвечает HTTP/1.0: Chrome тогда не шлёт условные запросы к data/*.json (всё 200 при повторном заходе).
+  За alproxy площадки (HTTP/1.1) не проверено. Правка — на стороне сервера.
+- Замеры: обвязка node как в test_site.js + настоящие `docs/data`; в Chrome — headless через CDP, `render()` n раз подряд.
+  В Git Bash аргумент `#/hero/67` ломается (путь Git) — `MSYS_NO_PATHCONV=1`.

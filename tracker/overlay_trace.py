@@ -26,12 +26,14 @@ MAX_BYTES = 2 * 1024 * 1024
 _lock = threading.Lock()
 _path = None
 _last = {}
+_fh = None  # файл журнала держится открытым: open/close на каждую строку стоил ~0,45 мс (до 19 мс) в потоке окна
 
 
 def configure(path):
     """Включить журнал в этот файл; None — выключить."""
     global _path
     with _lock:
+        _close()
         _path = path
         _last.clear()
 
@@ -40,8 +42,34 @@ def enabled():
     return _path is not None
 
 
+def _close():
+    """Под _lock. Закрыть файл журнала, ошибки не важны."""
+    global _fh
+    fh, _fh = _fh, None
+    if fh is not None:
+        try:
+            fh.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _open(path):
+    """Под _lock. Открыть журнал на дозапись; если он больше MAX_BYTES — сначала переименовать в .1. В Windows
+    открытый файл переименовать нельзя, поэтому ротация — только между закрытием и открытием. Не вышло (файл держит
+    читатель) — пишем в тот же файл, попытка повторится со следующей строкой."""
+    global _fh
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    try:
+        if os.path.getsize(path) > MAX_BYTES:
+            os.replace(path, path + ".1")
+    except OSError:
+        pass
+    _fh = open(path, "a", encoding="utf-8")
+
+
 def emit(kind, **fields):
-    """Записать событие. Ошибки записи журнал глотает: он не должен мешать оверлею."""
+    """Записать событие. Ошибки записи журнал глотает: он не должен мешать оверлею; после ошибки файл откроется
+    заново со следующей строкой."""
     path = _path
     if path is None:
         return
@@ -50,14 +78,18 @@ def emit(kind, **fields):
         stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)) + ".%03d" % (now % 1 * 1000)
         line = json.dumps({"t": stamp, "kind": kind, **fields}, ensure_ascii=False, separators=(",", ":"), default=str)
         with _lock:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
+            if path != _path:
+                return  # журнал выключили или перенаправили, пока строка собиралась
             try:
-                if os.path.getsize(path) > MAX_BYTES:
-                    os.replace(path, path + ".1")
-            except OSError:
-                pass
-            with open(path, "a", encoding="utf-8") as fh:
-                fh.write(line + "\n")
+                # размер — по самому открытому файлу (fstat): видны и чужие дозаписи
+                if _fh is not None and os.fstat(_fh.fileno()).st_size > MAX_BYTES:
+                    _close()
+                if _fh is None:
+                    _open(path)
+                _fh.write(line + "\n")
+                _fh.flush()
+            except Exception:  # noqa: BLE001
+                _close()
     except Exception:  # noqa: BLE001
         pass
 

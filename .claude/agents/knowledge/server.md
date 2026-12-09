@@ -1,16 +1,24 @@
 # Карта знаний: сервер DotaImprove
 
-Обновлено: 09.12.2026 (этапы 1–3 многопользовательской версии). Сверяйся с кодом: он главнее карты.
+Обновлено: 09.12.2026 (этапы 1–3; ускорение сервера — ветка perf-server). Сверяйся с кодом: он главнее карты.
 
 ## Устройство
 - `python -m server` (`server/__main__.py`): один процесс — HTTP (стандартный `http.server`), один рабочий поток
   очереди и планировщик (`pipeline.schedule` и `usage.nightly` раз в 600 с, в try — сбой не роняет сервер). Площадка — бесплатный alwaysdata (User program, 256 МБ
   памяти, засыпает после 30 мин без запросов).
 - `server/app.py` — маршруты, сессии, статика из `docs/`, `?v=` версии `app.js`/`style.css` (кэш на год).
+  `FileCache` (`srv.files`): тело, ETag и gzip файлов статики и `data/*.json` по (mtime_ns, размер, inode), 16 МБ,
+  файл моложе 2 с не запоминается; в тестах, где нужен кэш, — `patch.object(app.FileCache, "FRESH", 0)`.
+  `LazyDB` — соединение с базой только при первом обращении (статика и 304 базу не открывают).
+  `index.html` под `/u/…` и `/s/…` отдаётся с абсолютными `/app.js?v=`, `/style.css?v=` (файл в docs не трогать:
+  на GitHub Pages сайт живёт под `/dota-tracker/`). HEAD = GET без тела, кроме `/api/*`, `/auth/*`, `/link`, `/admin`.
 - `server/db.py` — `MIGRATIONS` (список скриптов, `PRAGMA user_version`); миграция 4 — аккаунты, 5 — `usage`,
-  `usage_daily`. Каждое
+  `usage_daily`, 6 — индексы `events(account_id, kind, t)`, `jobs(kind, key)` (без них `schedule` — O(игроки × события),
+  42 с на 1000 игроков). Каждое
   соединение: WAL, `foreign_keys=ON`, `busy_timeout`. Транзакции — явный `BEGIN IMMEDIATE`.
 - `server/jobs.py` — очередь в SQLite: `enqueue` без дублей по `(kind, key)` среди queued/running, повтор с задержкой.
+  `prune` (done старше 7 дней) зовёт планировщик; `cleanup` (ещё и running → queued) — только на старте потока:
+  на живом сервере sync идёт дольше `STUCK`. `failed` не удаляются (решение владельца).
 - `server/pipeline.py` — задачи игрока: `sync`, `analyze`, `followup` (после `match_end` клиента: 120…2700 с),
   `catalog_refresh` (раз в 7 дней или нет `_catalog/current.json`), `export`, `purge`, `goal_check` (после каждого
   sync), ночью после 02:00 UTC — `usage_rollup` и `backup`. Конвейер запускает скрипты
@@ -61,6 +69,12 @@
 - `sqlite3` с `isolation_level=None`: без явного `BEGIN IMMEDIATE` две записи — две транзакции.
 - Ошибки OpenDota (522, таймауты) — норма; задача должна откладываться, а не падать навсегда.
 - Тест-миграции: номер версии сравнивать с `len(MIGRATIONS)`, а не с числом.
+- Локальный `python -m server` с игроком, у которого свежий `last_seen`, сразу ставит sync/catalog_refresh и ходит
+  в OpenDota. Для показа и замеров — пустые обработчики задач (`app.make_server` + `jobs.worker` с `lambda job: None`)
+  и `HTTPS_PROXY`/`HTTP_PROXY` на мёртвый адрес.
+- Предел `http.server`: ~1 мс CPU на запрос (поток на запрос + разбор) — ниже без смены сервера не уйти.
+- Тесты с сервером изредка падают на Windows `PermissionError` при удалении `t.db`: поток запроса (daemon) ещё
+  закрывает базу после ответа, а `server_close` его не ждёт. Было и до ускорения; перезапуск проходит.
 - `print` с кириллицей и знаками вроде «≥» падает в консоли cp1251 (UnicodeEncodeError) — журнал оборачивать в try.
 - Копия идёт в единственном рабочем потоке: архив игроков задерживает sync/followup; диск площадки 1 ГБ на всё.
 - Клиент: отказ 4xx — `account.Rejected` (подкласс `OSError`); статистика в своей очереди `usage.jsonl` и выбрасывает
@@ -74,4 +88,5 @@
 - `entitlements().ai_per_day` не подключён к `analyze` (там `--limit 5`).
 - `share_token` нельзя перевыпустить (отзыв — переключить на «Только я»).
 - Роль героя в пуле не выбирается в кабинете (берётся `main_role` из каталога).
+- `events` не чистится: `synced`/`analyzed` копятся (8+ строк в сутки на игрока); диск площадки 1 ГБ.
 - `/admin` строится по сырым событиям (12 недель); «конец матча → матч на сайте» — до `match_seen`, не до разбора.

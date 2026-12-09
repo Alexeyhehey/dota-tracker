@@ -7,8 +7,8 @@ from unittest import mock
 
 from tracker import overlay
 from tracker import screen_draft as sd
-from tests.test_overlay import BENCH, CONFIG, CONST, DRAFT_DATA, Clock, state
-from tests.test_screen_draft import references, synthetic_strip
+from tests.client.test_overlay import BENCH, CONFIG, CONST, DRAFT_DATA, Clock, state
+from tests.client.test_screen_draft import references, synthetic_strip
 
 
 def model(clock, **kw):
@@ -396,7 +396,7 @@ class PortraitStoreCostTest(unittest.TestCase):
             self.assertEqual(fetched, [])
 
     def test_features_cached_on_disk(self):
-        from tests.test_screen_draft import make_png
+        from tests.client.test_screen_draft import make_png
         with tempfile.TemporaryDirectory() as d:
             const = {"heroes": {"1": ["A", "/apps/dota2/images/dota_react/heroes/axe.png"]}}
             rows = [b"".join(bytes((x * 9 % 256, y * 17 % 256, (x * y) % 256)) for x in range(40)) for y in range(24)]
@@ -411,7 +411,7 @@ class PortraitStoreCostTest(unittest.TestCase):
                 self.assertEqual(again.features()["axe"], first["axe"])
 
     def test_failed_portrait_is_retried_without_restart(self):
-        from tests.test_screen_draft import make_png
+        from tests.client.test_screen_draft import make_png
         rows = [b"".join(bytes((x * 9 % 256, y * 17 % 256, (x * y) % 256)) for x in range(40)) for y in range(24)]
         png = make_png(40, 24, rows)
         online = []

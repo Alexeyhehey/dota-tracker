@@ -12,9 +12,9 @@ from types import SimpleNamespace
 from tracker import account, installed, launcher, outbox, overlay, settings, stats
 
 try:
-    from test_account import AccountCase
+    from client.test_account import AccountCase
 except ImportError:  # запуск как tests.test_client_stats
-    from tests.test_account import AccountCase
+    from tests.client.test_account import AccountCase
 
 
 class TestSetting(unittest.TestCase):

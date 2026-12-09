@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 const { test } = require("node:test");
 
-const app = readFileSync(__dirname + "/../docs/app.js", "utf8").replace(/\r?\ninit\(\);\s*$/, "");
+const app = readFileSync(__dirname + "/../../docs/app.js", "utf8").replace(/\r?\ninit\(\);\s*$/, "");
 const facts = {
   result: "поражение", deaths: 10, lh20: 20, gpm: 400, allowed_rule_ids: ["R-DEATHS", "R-GPM"],
   flags: [{ id: "R-DEATHS", sev: "bad", text: "10 смертей" }, { id: "R-GPM", sev: "warn", text: "GPM 400" }],
@@ -86,7 +86,7 @@ function setup(responses = [], api = {}) {
   const history = { urls: [], replaceState(_state, _title, url) { this.urls.push(url); } };
   const load = new Function("document", "localStorage", "fetch", "location", "history",
     app + "\nreturn { S, viewMatch, viewMatches, viewAb, viewHome, viewHero, viewAccount, viewDraft, setNav, render, loadMe, " +
-    "checkReply, footer, closeness, RU, EN, t, tn, pickLang, useLang, setLang, langSwitch, getLang: () => LANG, fmt, dt, pct, " +
+    "checkReply, footer, closeness, RU, EN, t, tn, pickLang, useLang, setLang, langSwitch, getLang: () => LANG, fmt, dt, dshort, gfmt, pct, " +
     "setSleep: (f) => { sleep = f; } };");
   const ui = load(document, localStorage, fetch, location, history);
   const delays = [];
@@ -383,7 +383,7 @@ test("Разбор матча: краткая запись или герой в�
 });
 
 test("Н09 — у формы ключа цвета заданы через переменные в корневом блоке", () => {
-  const css = readFileSync(__dirname + "/../docs/style.css", "utf8");
+  const css = readFileSync(__dirname + "/../../docs/style.css", "utf8");
   const [, palette, rules] = css.match(/^:root\s*\{([^}]*)\}([\s\S]*)$/);
   for (const m of rules.matchAll(/var\((--input-text|--text|--panel|--line)\)/g)) {
     assert.ok(palette.includes(m[1] + ":"));
@@ -682,7 +682,7 @@ test("Заголовок вкладки — «DotaImprove» и имя игрок
     t.render();
     assert.equal(t.document.title, "DotaImprove — Реми — кабинет");
   } finally { delete global.window; }
-  const html = readFileSync(__dirname + "/../docs/index.html", "utf8");
+  const html = readFileSync(__dirname + "/../../docs/index.html", "utf8");
   assert.match(html, /<title>DotaImprove/);
   assert.match(html, /class="brand"[^>]*>DotaImprove</);
   assert.match(html, /img-src[^;]*https:\/\/avatars\.steamstatic\.com/);
@@ -994,7 +994,7 @@ test("Кабинет — выгрузка чаще трёх раз в час: с
 });
 
 test("Строки кабинета идут через t(ключ)", () => {
-  const src = readFileSync(__dirname + "/../docs/app.js", "utf8");
+  const src = readFileSync(__dirname + "/../../docs/app.js", "utf8");
   for (const key of ["vis.title", "pool.title", "data.title", "del.ask", "pool.max"]) assert.ok(src.includes('t("' + key + '"'), key);
 });
 
@@ -1088,7 +1088,7 @@ test("Статистика — goal_shown один раз на свою цель
 });
 
 /* ---------- страница матча: цель на чистой победе, гость, наблюдения, предметы, шапка ---------- */
-const SPECTRE = JSON.parse(readFileSync(__dirname + "/fixtures/match_9129679117.json", "utf8"));
+const SPECTRE = JSON.parse(readFileSync(__dirname + "/../fixtures/match_9129679117.json", "utf8"));
 function spectre(t) {
   t.S.p.matches = [structuredClone(SPECTRE.match)];
   t.S.p.heroes[67] = structuredClone(SPECTRE.hero);
@@ -1239,7 +1239,7 @@ test("Язык — у en есть все ключи ru и наоборот, фо
 });
 
 test("Язык — сторож: русских строк интерфейса мимо словаря в app.js нет", () => {
-  const src = readFileSync(__dirname + "/../docs/app.js", "utf8");
+  const src = readFileSync(__dirname + "/../../docs/app.js", "utf8");
   const a = src.indexOf("/* i18n:ru:begin */"), b = src.indexOf("/* i18n:en:end */");
   assert.ok(a > 0 && b > a);
   const code = (src.slice(0, a) + src.slice(b)).replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
@@ -1559,3 +1559,182 @@ test("Позиции — обзор: «Твои позиции» из overview.p
   t.S.p.overview.pos_counts = { 1: 9, 5: 2, null: 6 };  // игры без позиции — в знаменателе: 2 из 17 < 15 %
   assert.match(t.viewHome().textContent, /Your positions: 1(?! ·)/);
 });
+
+test("Форматтеры Intl кэшируются, но вывод тот же, что у toLocaleString, и язык берётся актуальный", () => {
+  const t = setup();
+  // эталон — прежний код: новый форматтер на каждый вызов
+  const time = { hour: "2-digit", minute: "2-digit" };
+  const options = (lang, long) => lang === "ru"
+    ? (long ? { day: "2-digit", month: "2-digit", year: "numeric", ...time } : { day: "2-digit", month: "2-digit", ...time })
+    : (long ? { day: "numeric", month: "short", year: "numeric", ...time } : { day: "numeric", month: "short", ...time });
+  const short = (lang) => lang === "ru" ? { day: "2-digit", month: "2-digit" } : { day: "numeric", month: "short" };
+  const locale = { ru: "ru-RU", en: "en-GB" };
+  const stamps = [1700000000, 1796801326, 1735689599, 1704067200, 1751328000];
+  // ru → en → ru: после смены языка кэш не отдаёт форматтер прежнего
+  for (const lang of ["ru", "en", "ru", "en"]) {
+    t.useLang(lang);
+    for (const ts of stamps) {
+      assert.equal(t.dt(ts, true), new Date(ts * 1000).toLocaleString(locale[lang], options(lang, true)), lang + " long " + ts);
+      assert.equal(t.dt(ts), new Date(ts * 1000).toLocaleString(locale[lang], options(lang, false)), lang + " short " + ts);
+      assert.equal(t.dshort(ts), new Date(ts * 1000).toLocaleDateString(locale[lang], short(lang)), lang + " day " + ts);
+      assert.equal(t.gfmt(ts), new Intl.NumberFormat(locale[lang], { maximumFractionDigits: 0 }).format(ts), lang + " num");
+    }
+  }
+  t.useLang("ru");
+  assert.notEqual(t.dt(stamps[1], true), (t.useLang("en"), t.dt(stamps[1], true)));
+  // граничные значения: как у toLocaleString — пусто, «Invalid Date» вместо исключения
+  t.useLang("ru");
+  assert.equal(t.dt(null), "—");
+  assert.equal(t.dt(undefined, true), "—");
+  assert.equal(t.dt(NaN), "Invalid Date");
+  assert.equal(t.dshort(undefined), "Invalid Date");
+  assert.equal(t.dshort("x"), "Invalid Date");
+  // множественное число следует за языком: 21 игра / 21 games, 2 игры / 2 games
+  t.useLang("ru");
+  assert.equal(t.tn("n.games", 21), t.RU["n.games"][0].replace("{n}", 21));
+  assert.equal(t.tn("n.games", 2), t.RU["n.games"][1].replace("{n}", 2));
+  assert.equal(t.tn("n.games", 5), t.RU["n.games"][2].replace("{n}", 5));
+  t.useLang("en");
+  assert.equal(t.tn("n.games", 1), t.EN["n.games"][0].replace("{n}", 1));
+  assert.equal(t.tn("n.games", 2), t.EN["n.games"][1].replace("{n}", 2));
+});
+
+test("Шрифты в CSS просят адрес с ?v= (сервер отдаёт его на год), у страницы есть значок", () => {
+  const { existsSync } = require("node:fs");
+  const css = readFileSync(__dirname + "/../../docs/style.css", "utf8");
+  const urls = [...css.matchAll(/url\(([^)]+)\)/g)].map((m) => m[1]);
+  assert.ok(urls.length >= 2, "шрифты Inter на месте");
+  for (const url of urls) {
+    assert.match(url, /^fonts\/[\w-]+\.woff2\?v=\d+$/, url);
+    assert.ok(existsSync(__dirname + "/../../docs/" + url.split("?")[0]), url);
+  }
+  const html = readFileSync(__dirname + "/../../docs/index.html", "utf8");
+  const icon = html.match(/<link rel="icon" href="([^"]+)"/);
+  assert.ok(icon && existsSync(__dirname + "/../../docs/" + icon[1]), "<link rel=icon> ведёт на существующий файл");
+});
+
+// ---- Запуск init(): порядок запросов и исходы (локальный режим, гость, вошедший, отказы) ----
+// gated: запросы повисают, пока тест их не завершит (видно, что стартовало одновременно); иначе отвечает таблица routes.
+function boot({ search = "", routes = null } = {}) {
+  const asked = [], gates = new Map();
+  const main = new Element("main"), byId = { app: main };
+  const stored = new Map();
+  const document = { createElement: (tag) => new Element(tag), createElementNS: (_, tag) => new Element(tag), title: "",
+    documentElement: {}, addEventListener() {}, getElementById: (id) => (byId[id] ??= new Element(id)) };
+  const location = { hash: "", search, pathname: "/", assign() {} };
+  const window = { scrollTo() {}, addEventListener() {} };
+  const reply = (status, json) => ({ ok: status < 400, status, json: async () => json });
+  const fetch = (url) => {
+    asked.push(url);
+    if (routes) {
+      const r = routes[url] ?? [404];
+      return r === "error" ? Promise.reject(new Error("network")) : Promise.resolve(reply(r[0], r[1]));
+    }
+    return new Promise((resolve, reject) => gates.set(url, { resolve, reject }));
+  };
+  const load = new Function("document", "localStorage", "fetch", "location", "history", "window",
+    app + "\nreturn { S, init };");
+  const ui = load(document, { getItem: (k) => stored.get(k), setItem: (k, v) => stored.set(k, v), removeItem: (k) => stored.delete(k) },
+    fetch, location, { replaceState() {} }, window);
+  const answer = (url, status, json) => gates.get(url).resolve(reply(status, json));
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  return { ...ui, asked, answer, tick, root: main };
+}
+const pFile = { matches: [{ id: 1, t: 100, hero: 67, win: true, flags: [] }], heroes: {}, overview: { mmr: {} } };
+const cFile = { heroes: { 67: ["Spectre"] }, items: {}, cfg_heroes: { 67: {} } };
+const D = (name) => "data/" + name;
+const SHARED = ["const.json", "bench.json", "ai.json", "votes.json", "draft.json", "ai_inputs.json"];
+const okRoutes = (extra = {}) => ({ "/api/me": [404], [D("index.json")]: [200, { players: [{ account_id: 7, name: "X" }] }],
+  [D("const.json")]: [200, cFile], [D("p7.json")]: [200, pFile], ...extra });
+const runInit = async (opts) => { const b = boot(opts); await b.init(); return b; };
+const failed = (b) => /обнови страницу/.test(b.root.textContent);
+
+test("init: файлы без привязки к игроку стартуют вместе с /api/me и index.json, p<id>.json — сразу после index.json", async () => {
+  const b = boot();
+  const started = b.init();
+  await b.tick();
+  assert.deepEqual(b.asked.slice().sort(), ["/api/me", D("index.json"), ...SHARED.map(D)].sort());
+  assert.ok(!b.asked.includes(D("p7.json")), "p7.json ждёт index.json");
+  b.answer("/api/me", 404);
+  b.answer(D("index.json"), 200, { updated: 5, players: [{ account_id: 7, name: "X" }, { account_id: 8, name: "Y" }] });
+  await b.tick(); await b.tick();
+  assert.ok(b.asked.includes(D("p7.json")));
+  for (const name of SHARED) b.answer(D(name), name === "const.json" ? 200 : 404, name === "const.json" ? cFile : undefined);
+  b.answer(D("p7.json"), 200, pFile);
+  await started;
+  assert.equal(b.S.p, pFile);
+  assert.equal(b.S.c, cFile);
+  assert.match(b.root.textContent, /Spectre/);
+});
+
+test("init: локальный режим, гость и вошедший сервера — S.server / S.me разные, данные те же", async () => {
+  const cases = [[[404], false, null], [[200, { user: null }], true, null],
+    [[200, { user: { account_id: 7, name: "Я", lang: "en" } }], true, "Я"]];
+  for (const [me, server, user] of cases) {
+    const b = await runInit({ routes: okRoutes({ "/api/me": me, "/api/votes": [200, { votes: {}, totals: {} }] }) });
+    assert.equal(b.S.server, server, JSON.stringify(me));
+    assert.equal(b.S.me?.name ?? null, user);
+    assert.equal(b.S.p, pFile);
+    assert.equal(b.S.c, cFile);
+    assert.ok(!failed(b));
+    assert.equal(b.asked.includes("/api/votes"), !!user);
+  }
+});
+
+test("init: ?player= выбирает игрока из списка, берётся его p<id>.json", async () => {
+  const players = [{ account_id: 7, name: "X" }, { account_id: 8, name: "Y" }];
+  const b = await runInit({ search: "?player=8", routes: okRoutes({ [D("index.json")]: [200, { players }], [D("p8.json")]: [200, pFile] }) });
+  assert.equal(b.S.player.account_id, 8);
+  assert.ok(b.asked.includes(D("p8.json")) && !b.asked.includes(D("p7.json")));
+  const first = await runInit({ search: "?player=999", routes: okRoutes({ [D("index.json")]: [200, { players }] }) });
+  assert.equal(first.S.player.account_id, 7);  // неизвестный игрок — первый из списка
+});
+
+test("init: отказ index.json, p<id>.json или const.json — «обнови страницу», годных данных нет", async () => {
+  const bad = {
+    "index.json 404": { [D("index.json")]: [404] },
+    "index.json оборвался": { [D("index.json")]: "error" },
+    "index.json без игроков": { [D("index.json")]: [200, { players: [] }] },
+    "index.json с чужим форматом": { [D("index.json")]: [200, { players: [{ account_id: "x" }] }] },
+    "p<id>.json 404": { [D("p7.json")]: [404] },
+    "p<id>.json оборвался": { [D("p7.json")]: "error" },
+    "p<id>.json без матчей": { [D("p7.json")]: [200, { heroes: {}, overview: { mmr: {} } }] },
+    "const.json 404": { [D("const.json")]: [404] },
+    "const.json без героев": { [D("const.json")]: [200, { items: {} }] },
+    "всё оборвалось": { [D("index.json")]: "error", [D("const.json")]: "error", [D("p7.json")]: "error" },
+  };
+  for (const [name, extra] of Object.entries(bad)) {
+    const b = await runInit({ routes: okRoutes(extra) });
+    assert.ok(failed(b), name);
+    assert.ok(!Array.isArray(b.S.c?.heroes) && !(b.S.p?.matches?.length && b.S.c?.heroes && !failed(b)), name);
+  }
+});
+
+test("init: необязательные файлы (bench, ai, votes, draft, ai_inputs) не нужны, битые отбрасываются", async () => {
+  const b = await runInit({ routes: okRoutes({
+    [D("bench.json")]: [200, { heroes: { 67: {} }, source: "s" }], [D("ai.json")]: [200, { matches: {} }],
+    [D("votes.json")]: [200, { votes: [] }],                     // не словарь — отбрасывается
+    [D("draft.json")]: "error",                                  // сеть — null, не отказ страницы
+    [D("ai_inputs.json")]: [200, { matches: {}, arms: {} }],     // нет prompts — отбрасывается
+  }) });
+  assert.ok(!failed(b));
+  assert.deepEqual(b.S.bench, { heroes: { 67: {} }, source: "s" });
+  assert.deepEqual(b.S.ai, { matches: {} });
+  assert.equal(b.S.votes, null);
+  assert.equal(b.S.draft, null);
+  assert.equal(b.S.aiIn, null);
+  const bare = await runInit({ routes: okRoutes() });          // ни одного необязательного
+  assert.ok(!failed(bare));
+  assert.deepEqual([bare.S.bench, bare.S.ai, bare.S.votes, bare.S.draft, bare.S.aiIn], [null, null, null, null, null]);
+});
+
+test("Словарь: каждый ключ ru/en где-то используется (буквально или по динамическому префиксу)", () => {
+  const src = readFileSync(__dirname + "/../../docs/app.js", "utf8");
+  const begin = src.indexOf("/* i18n:ru:begin */"), end = src.indexOf("/* i18n:en:end */");
+  const code = src.slice(0, begin) + src.slice(end);
+  // динамические ключи: t("chart." + k), t(`pos.${x}`), EN["why." + cat]
+  const prefixes = [...code.matchAll(/(?:\bt[n]?\(|\b(?:EN|RU)\[)\s*(?:"([\w.]+)"\s*\+|`([\w.]+)\$\{)/g)].map((m) => m[1] || m[2]);
+  const unused = Object.keys(RU_KEYS()).filter((key) => !code.includes('"' + key + '"') && !prefixes.some((p) => key.startsWith(p)));
+  assert.deepEqual(unused, [], "ключ словаря нигде не вызывается: удали из RU и EN вместе");
+});
+function RU_KEYS() { return setup().RU; }

@@ -6,7 +6,7 @@ import zipfile
 
 from tracker import client_files
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 spec = importlib.util.spec_from_file_location("build_client", os.path.join(ROOT, "tools", "build_client.py"))
 bc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bc)

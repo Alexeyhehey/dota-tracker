@@ -13,6 +13,8 @@ import time
 import unittest
 import urllib.parse
 
+from unittest.mock import patch
+
 from server import app, db as dbm, devices, jobs, pipeline, steam
 
 STEAM_ID = 76561198000000042
@@ -397,6 +399,119 @@ class TestStatic(ServerCase):
         self.assertEqual(status, 404)
 
 
+class TestFileCache(ServerCase):
+    """Сжатое тело и ETag файла считаются один раз на версию файла; ответы — те же байты, что без кэша."""
+
+    def test_static_compressed_once_and_same_bytes(self):
+        with open(os.path.join(str(self.srv.cfg.site), "app.js"), "rb") as f:
+            source = f.read()
+        tag = 'W/"%s"' % __import__("hashlib").sha256(source).hexdigest()[:16]
+        real, calls = gzip.compress, []
+
+        def counted(data, level=9):
+            calls.append(len(data))
+            return real(data, level)
+        with patch.object(app.FileCache, "FRESH", 0), patch.object(app.gzip, "compress", counted):
+            for _ in range(3):
+                status, r, data = self.req("/app.js?v=1", headers={"Accept-Encoding": "gzip"})
+                self.assertEqual((status, gzip.decompress(data), r.getheader("ETag")), (200, source, tag))
+            self.assertEqual(data, real(source, 5))
+            self.assertEqual(self.req("/app.js", headers={"If-None-Match": tag})[0], 304)
+        self.assertEqual(calls.count(len(source)), 1)
+
+    def test_static_and_304_open_no_database(self):
+        opened = []
+        real = dbm.connect
+        with patch.object(app.dbm, "connect", lambda path: opened.append(path) or real(path)):
+            tag = self.req("/style.css")[1].getheader("ETag")
+            self.assertEqual(self.req("/style.css", headers={"If-None-Match": tag})[0], 304)
+            self.assertEqual(opened, [])
+            self.assertEqual(self.req("/healthz")[0], 200)
+            self.assertEqual(len(opened), 1)
+
+    def test_changed_file_is_reread(self):
+        path = os.path.join(self.tmp.name, "f.json")
+        cache = app.FileCache()
+        with open(path, "wb") as f:
+            f.write(b'{"a": 1}')
+        with patch.object(app.FileCache, "FRESH", 0):
+            first = cache.get(path)
+            self.assertIs(cache.get(path), first)
+            with open(path, "wb") as f:
+                f.write(b'{"a": 22}')
+            second = cache.get(path)
+        self.assertEqual((second.body, first.body), (b'{"a": 22}', b'{"a": 1}'))
+        self.assertNotEqual(second.etag, first.etag)
+        self.assertIsNot(cache.get(path), first)
+
+    def test_fresh_file_is_not_kept(self):
+        path = os.path.join(self.tmp.name, "f.json")
+        with open(path, "wb") as f:
+            f.write(b"{}")
+        cache = app.FileCache()
+        self.assertEqual(cache.get(path).body, b"{}")
+        self.assertEqual((len(cache.items), cache.size), (0, 0))  # только что записан: может меняться прямо сейчас
+
+    def test_limit(self):
+        cache = app.FileCache(limit=4000)
+        paths = []
+        for i in range(5):
+            paths.append(os.path.join(self.tmp.name, "%d.txt" % i))
+            with open(paths[-1], "wb") as f:
+                f.write(bytes([65 + i]) * 900)
+        big = os.path.join(self.tmp.name, "big.txt")
+        with open(big, "wb") as f:
+            f.write(b"x" * 1500)  # больше четверти потолка — не запоминается
+        with patch.object(app.FileCache, "FRESH", 0):
+            for p in paths:
+                cache.gzip(cache.get(p))
+            self.assertEqual(cache.get(big).body, b"x" * 1500)
+        self.assertNotIn(big, cache.items)
+        self.assertLessEqual(cache.size, 4000)
+        self.assertEqual(cache.size, sum(len(e.body) + len(e.gz or b"") for e in cache.items.values()))
+        self.assertNotIn(paths[0], cache.items)  # вытеснен первым
+        self.assertIn(paths[-1], cache.items)
+
+    def test_threads(self):
+        with open(os.path.join(str(self.srv.cfg.site), "app.js"), "rb") as f:
+            source = f.read()
+        out, errors = [], []
+
+        def worker():
+            try:
+                for _ in range(5):
+                    status, _, data = self.req("/app.js?v=2", headers={"Accept-Encoding": "gzip"})
+                    out.append((status, gzip.decompress(data) == source))
+            except Exception as e:  # noqa: BLE001
+                errors.append(e)
+        with patch.object(app.FileCache, "FRESH", 0):
+            threads = [threading.Thread(target=worker) for _ in range(6)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual((errors, set(out), len(out)), ([], {(200, True)}, 30))
+        files = self.srv.files
+        self.assertEqual(files.size, sum(len(e.body) + len(e.gz or b"") for e in files.items.values()))
+
+
+class TestHead(ServerCase):
+    def test_head_is_get_without_body_for_pages_and_files(self):
+        for path, headers in (("/app.js?v=1", {"Accept-Encoding": "gzip"}), ("/", {}), ("/en", {}),
+                              ("/healthz", {}), ("/index.html", {})):
+            status, r, data = self.req(path, headers=headers)
+            hstatus, hr, hdata = self.req(path, "HEAD", headers=headers)
+            self.assertEqual((hstatus, hdata), (status, b""), path)
+            self.assertEqual(hr.getheader("Content-Length"), str(len(data)), path)
+            self.assertEqual(hr.getheader("ETag"), r.getheader("ETag"), path)
+
+    def test_head_not_for_api_and_login(self):
+        for path in ("/api/me", "/api/catalog", "/auth/steam", "/auth/steam/callback?state=x", "/link", "/admin"):
+            status, r, _ = self.req(path, "HEAD")
+            self.assertEqual(status, 405, path)
+        self.assertEqual(self.count("users"), 0)
+
+
 class TestJobs(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -732,7 +847,7 @@ class TestAccount(ServerCase):
     def real_example_match(self):
         from server import landing
         aid = landing.EXAMPLE["account_id"]
-        with open(os.path.join(os.path.dirname(__file__), "..", "docs", "data", "p%d.json" % aid), encoding="utf-8") as f:
+        with open(os.path.join(os.path.dirname(__file__), "..", "..", "docs", "data", "p%d.json" % aid), encoding="utf-8") as f:
             snap = json.load(f)
         self.assertEqual(snap["account_id"], aid)
         return next(m for m in snap["matches"] if m["id"] == landing.EXAMPLE["match_id"])
@@ -996,3 +1111,67 @@ class TestMigration3(unittest.TestCase):
             self.assertEqual(db.execute("SELECT name FROM users").fetchone()[0], "x")
             db.execute("INSERT INTO votes(user_id, match_id, exp, value, t) VALUES (1, 1, 'e', 'A', 1)")
             db.close()
+
+
+class TestMigration6(unittest.TestCase):
+    """Индексы events(account_id, kind, t) и jobs(kind, key): на базе v5 с данными горячие запросы дают те же
+    строки, но идут по индексу (без него планировщик проходил всю events на каждого игрока)."""
+
+    QUERIES = {
+        "schedule": ("SELECT account_id FROM users u WHERE last_seen > ? AND deleted IS NULL AND NOT EXISTS ("
+                     "SELECT 1 FROM events e WHERE e.account_id = u.account_id AND e.kind = 'synced' AND e.t > ?) "
+                     "ORDER BY account_id", (1000, 5000)),
+        "synced": ("SELECT MAX(t) FROM events WHERE account_id=? AND kind='synced'", (11,)),
+        "checked": ("SELECT match_id FROM events WHERE account_id=? AND kind='goal_checked' ORDER BY match_id", (11,)),
+        "last_sync": ("SELECT state, error FROM jobs WHERE kind='sync' AND key=? ORDER BY id DESC LIMIT 1", ("11",)),
+        "nightly": ("SELECT 1 FROM jobs WHERE kind=? AND key=?", ("backup", "7")),
+    }
+
+    def answers(self, db):
+        return {name: [tuple(r) for r in db.execute(sql, args)] for name, (sql, args) in self.QUERIES.items()}
+
+    def test_rerun_after_crash_before_version_write(self):
+        """Процесс умер между записью индексов и user_version: повтор миграции 6 не должен ронять старт."""
+        with tempfile.TemporaryDirectory() as d:
+            db = dbm.connect(os.path.join(d, "a.db"))
+            try:
+                dbm.migrate(db)
+                db.execute("PRAGMA user_version=%d" % (len(dbm.MIGRATIONS) - 1))
+                dbm.migrate(db)
+                self.assertEqual(len(dbm.MIGRATIONS), db.execute("PRAGMA user_version").fetchone()[0])
+            finally:
+                db.close()
+
+    def test_from_v5_with_data(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = dbm.connect(os.path.join(d, "a.db"))
+            try:
+                for n, script in enumerate(dbm.MIGRATIONS[:5], 1):
+                    db.executescript("BEGIN;" + script + "COMMIT;")
+                    db.execute(f"PRAGMA user_version={n}")
+                for aid, seen in ((10, 2000), (11, 3000), (12, 500)):
+                    db.execute("INSERT INTO users(steam_id, account_id, created, last_seen) VALUES (?, ?, 1, ?)",
+                               (aid + 100, aid, seen))
+                db.executemany("INSERT INTO events(account_id, match_id, t, kind) VALUES (?, ?, ?, ?)",
+                               [(10, None, 6000, "synced"), (11, None, 4000, "synced"), (11, None, 4500, "synced"),
+                                (11, 7, 4500, "goal_checked"), (11, 5, 4600, "goal_checked"), (12, None, 9000, "synced")])
+                db.executemany("INSERT INTO jobs(kind, key, state, run_at, created) VALUES (?, ?, ?, 1, 1)",
+                               [("sync", "11", "done"), ("sync", "11", "failed"), ("backup", "7", "done"),
+                                ("sync", "10", "queued")])
+                before = self.answers(db)
+                dbm.migrate(db)
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], len(dbm.MIGRATIONS))
+                self.assertEqual(self.answers(db), before)
+                self.assertEqual(before["schedule"], [(11,)])
+                self.assertEqual(before["last_sync"], [("failed", None)])
+                for name in ("schedule", "synced", "checked"):
+                    sql, args = self.QUERIES[name]
+                    plan = " ".join(r[3] for r in db.execute("EXPLAIN QUERY PLAN " + sql, args))
+                    self.assertIn("events_account", plan, name)
+                    self.assertNotIn("SCAN e", plan.replace("SCAN events", "SCAN e"), name)
+                for name in ("last_sync", "nightly"):
+                    sql, args = self.QUERIES[name]
+                    plan = " ".join(r[3] for r in db.execute("EXPLAIN QUERY PLAN " + sql, args))
+                    self.assertIn("jobs_kind_key", plan, name)
+            finally:
+                db.close()
