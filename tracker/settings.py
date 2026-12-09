@@ -20,6 +20,8 @@ SPEC = {
     "channel": ("stable", lambda v: v in ("stable", "beta")),
     # диагностика: сохранять полосу пиков в cache	opbar_*.bmp (не больше 5 файлов), включается только правкой файла
     "capture_debug": (False, lambda v: type(v) is bool),
+    # снимок полосы пиков из самого окна Dota (без оверлеев поверх); false — снимать экран, как до 0.1.10
+    "capture_window": (True, lambda v: type(v) is bool),
 }
 DEFAULTS = {k: default for k, (default, _) in SPEC.items()}
 

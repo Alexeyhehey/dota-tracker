@@ -1,10 +1,11 @@
 """Распознавание верхней панели драфта Dota 2 по снимку экрана, только стандартная библиотека.
 
-Никакого доступа к процессу игры: ctypes лишь копирует пиксели видимого окна через GDI. Портреты Valve
+Никакого доступа к процессу игры: ctypes лишь просит у Windows картинку окна Dota 2 (PrintWindow — без окон и
+оверлеев поверх него), а если не вышло — копирует пиксели экрана через GDI. Портреты Valve
 скачиваются по одному в фоне и кэшируются; во время распознавания сеть не используется.
 
 Оверлей разрешает захват по свежему GSI во время драфта и ограничивает съёмку до горна.
-GetDC(NULL) и BitBlt синхронизируются с композитором Windows, поэтому важно соблюдать паузу между кадрами.
+PrintWindow, GetDC(NULL) и BitBlt синхронизируются с композитором Windows, поэтому важно соблюдать паузу между кадрами.
 """
 import argparse
 import ctypes
@@ -670,7 +671,8 @@ def _window_info(user32, hwnd, rect=None):
 
 
 def capture_topbar(region=None):
-    """Верхние 7% клиентской области Dota 2 через BitBlt экранного DC; нет окна/свёрнуто -> None.
+    """Верхние 7% клиентской области Dota 2; нет окна/свёрнуто -> None.
+    Сначала содержимое самого окна (PrintWindow: без чужих оверлеев поверх), не вышло — экран (BitBlt).
     region=(x0, x1, y1) долями полосы — снять только эту часть (Image.ox/fw/fh помнят, где она в полосе)."""
     _tls.info = None
     if os.name != "nt":
@@ -720,10 +722,15 @@ def _gdi():
     user32.GetDC.argtypes = [ctypes.c_void_p]
     user32.GetDC.restype = ctypes.c_void_p
     user32.ReleaseDC.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    user32.PrintWindow.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
+    user32.PrintWindow.restype = ctypes.c_bool
     gdi32.CreateCompatibleDC.argtypes = [ctypes.c_void_p]
     gdi32.CreateCompatibleDC.restype = ctypes.c_void_p
     gdi32.CreateCompatibleBitmap.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
     gdi32.CreateCompatibleBitmap.restype = ctypes.c_void_p
+    gdi32.CreateDIBSection.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint,
+                                       ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p, ctypes.c_ulong]
+    gdi32.CreateDIBSection.restype = ctypes.c_void_p
     gdi32.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
     gdi32.SelectObject.restype = ctypes.c_void_p
     gdi32.BitBlt.argtypes = [ctypes.c_void_p] + [ctypes.c_int] * 4 + [ctypes.c_void_p] + [ctypes.c_int] * 2 + [ctypes.c_ulong]
@@ -735,6 +742,76 @@ def _gdi():
     return _GDI
 
 
+PW_CLIENTONLY, PW_RENDERFULLCONTENT = 1, 2
+# Снимок самого окна (PrintWindow). False — сразу экран, как до 0.1.10: выключатель на случай фризов в игре,
+# ставится из profile\settings.json ключом "capture_window": false.
+WINDOW_CAPTURE = True
+BLANK_SPREAD = 12  # разброс каждого канала не больше этого — кадр одноцветный (чаще всего чёрный): окно не отдалось
+
+
+def _blank(bgra):
+    """Одноцветный кадр: PrintWindow не достал картинку игры (так бывает в исключительном полноэкранном режиме)."""
+    for channel in range(3):
+        values = bgra[channel::4]
+        if max(values) - min(values) > BLANK_SPREAD:
+            return False
+    return True
+
+
+def _to_image(bgra, width, height, ox, full_w, full_h):
+    rgb = bytearray(width * height * 3)
+    rgb[0::3], rgb[1::3], rgb[2::3] = bgra[2::4], bgra[1::4], bgra[0::4]
+    if (ox, width, height) == (0, full_w, full_h):
+        return Image(width, height, bytes(rgb))
+    return Image(width, height, bytes(rgb), ox=ox, fw=full_w, fh=full_h)
+
+
+def _read_bits(address, size):
+    """Пиксели DIB-секции по адресу из CreateDIBSection (в тестах подменяется)."""
+    return ctypes.string_at(address, size)
+
+
+def _print_window(user32, gdi32, BITMAPINFOHEADER, hwnd, ox, width, height):
+    """Содержимое самого окна Dota 2 через PrintWindow: композитор отдаёт картинку окна без окон поверх него
+    (оверлеи Discord, NVIDIA, Steam, наш, любые программы). Возвращает BGRA полосы или причину неудачи строкой.
+    Битмап — только от левого края клиентской области до правого края нужной полосы и высотой с полосу:
+    остальное окно Windows обрезает, лишнего не копирует."""
+    memory = section = old = None
+    span = ox + width
+    try:
+        memory = gdi32.CreateCompatibleDC(None)
+        if not memory:
+            return "Windows не выделила память под снимок окна"
+        info = BITMAPINFOHEADER()
+        info.biSize = ctypes.sizeof(info)
+        info.biWidth, info.biHeight = span, -height  # сверху вниз, как экран
+        info.biPlanes, info.biBitCount = 1, 32
+        bits = ctypes.c_void_p()
+        section = gdi32.CreateDIBSection(memory, ctypes.byref(info), 0, ctypes.byref(bits), None, 0)
+        if not section or not bits.value:
+            return "Windows не выделила память под снимок окна (CreateDIBSection)"
+        old = gdi32.SelectObject(memory, section)
+        if not old:
+            return "сбой подготовки снимка окна (SelectObject)"
+        if not user32.PrintWindow(hwnd, memory, PW_CLIENTONLY | PW_RENDERFULLCONTENT):
+            return "окно не отдало картинку (PrintWindow)"
+        gdi32.GdiFlush()
+        raw = _read_bits(bits.value, span * height * 4)
+        if ox:
+            row, skip = width * 4, ox * 4
+            raw = b"".join(raw[y * span * 4 + skip:y * span * 4 + skip + row] for y in range(height))
+        if _blank(raw):
+            return "окно отдало пустой кадр (исключительный полноэкранный режим?)"
+        return raw
+    finally:
+        if memory and old:
+            gdi32.SelectObject(memory, old)
+        if section:
+            gdi32.DeleteObject(section)
+        if memory:
+            gdi32.DeleteDC(memory)
+
+
 def _capture_topbar(region=None):
     if os.name != "nt":
         return None
@@ -744,9 +821,6 @@ def _capture_topbar(region=None):
         return _fail("окно Dota 2 не найдено")
     if user32.IsIconic(hwnd):
         return _fail("окно Dota 2 свёрнуто")
-    foreground = user32.GetForegroundWindow()
-    if foreground != hwnd:
-        return _fail("Dota 2 — не активное окно", window=_window_info(user32, foreground) if foreground else None)
     rect = RECT()
     origin = POINT(0, 0)
     if not user32.GetClientRect(hwnd, ctypes.byref(rect)) or not user32.ClientToScreen(hwnd, ctypes.byref(origin)):
@@ -763,8 +837,33 @@ def _capture_topbar(region=None):
         height = min(full_h, math.ceil(fy1 * full_h))
         if width <= 0 or height <= 0:
             return _fail("пустая область съёмки", client=client)
+    # 1. Само окно: фокус не нужен, чужие окна и оверлеи поверх в кадр не попадают.
+    started = time.perf_counter()
+    raw = (_print_window(user32, gdi32, BITMAPINFOHEADER, hwnd, ox, width, height) if WINDOW_CAPTURE
+           else "снимок окна выключен в настройках")
+    ms = round((time.perf_counter() - started) * 1000, 1)
+    if isinstance(raw, bytes):
+        _tls.info = {"client": client, "through": [], "method": "окно (PrintWindow)", "ms": ms}
+        return _to_image(raw, width, height, ox, full_w, full_h)
+    # 2. Запасной путь — экран (BitBlt), как до 0.1.10: здесь в кадр попадает всё, что поверх игры.
+    started = time.perf_counter()
+    image = _capture_screen(user32, gdi32, RECT, BITMAPINFOHEADER, hwnd, origin, client, ox, width, height,
+                            full_w, full_h)
+    info = _tls.info or {}
+    info.update(method="экран (BitBlt)", ms=round((time.perf_counter() - started) * 1000, 1),
+                window_failed=raw, window_ms=ms)
+    _tls.info = info
+    return image
+
+
+def _capture_screen(user32, gdi32, RECT, BITMAPINFOHEADER, hwnd, origin, client, ox, width, height, full_w, full_h):
+    """Запасной путь: BitBlt экранного DC. Экран содержит всё поверх игры, поэтому Dota должна быть активным окном,
+    а поверх полосы — только прозрачные оверлеи."""
+    foreground = user32.GetForegroundWindow()
+    if foreground != hwnd:
+        return _fail("Dota 2 — не активное окно", window=_window_info(user32, foreground) if foreground else None)
+    rect = RECT()
     left, top = origin.x + ox, origin.y
-    # Экранный DC содержит все видимые окна, в том числе окна поверх активного приложения.
     current = hwnd
     through = []
     for _ in range(512):
@@ -810,12 +909,7 @@ def _capture_topbar(region=None):
         if gdi32.GetDIBits(memory, bitmap, 0, height, buffer, ctypes.byref(info), 0) != height:
             return _fail("Windows не отдала пиксели снимка (GetDIBits)", client=client)
         _tls.info = {"client": client, "through": through}
-        bgra = buffer.raw
-        rgb = bytearray(width * height * 3)
-        rgb[0::3], rgb[1::3], rgb[2::3] = bgra[2::4], bgra[1::4], bgra[0::4]
-        if (ox, width, height) == (0, full_w, full_h):
-            return Image(width, height, bytes(rgb))
-        return Image(width, height, bytes(rgb), ox=ox, fw=full_w, fh=full_h)
+        return _to_image(buffer.raw, width, height, ox, full_w, full_h)
     finally:
         if memory and old:
             gdi32.SelectObject(memory, old)
@@ -1005,6 +1099,7 @@ class ScreenDraft:
                 overlay_trace.emit("capture", **shot, **{"failed": "снимок пустой", **info})
             else:
                 overlay_trace.emit("capture", **shot, client=info.get("client"), through=info.get("through") or [],
+                                   method=info.get("method"), ms=info.get("ms"), window_failed=info.get("window_failed"),
                                    strip=[image.fw or image.width, image.fh or image.height],
                                    references=report[0] if report else 0, layouts=report[1:],
                                    picks={side: result[side] for side in ("radiant", "dire")})

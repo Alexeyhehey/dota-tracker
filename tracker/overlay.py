@@ -1919,10 +1919,13 @@ def main():
             VERSION = None
         overlay_trace.emit("start", version=VERSION, installed=bool(client), pid=os.getpid(), screen=screen,
                            settings={k: cfg.get(k) for k in ("x", "y", "font", "alpha", "capture", "winprob",
-                                                             "live_events", "gsi_port", "capture_debug") if k in cfg})
+                                                             "live_events", "gsi_port", "capture_debug", "capture_window")
+                                     if k in cfg})
     screen_draft = None
     if not args.demo and os.name == "nt" and capture:
+        import screen_draft as screen_draft_module
         from screen_draft import ScreenDraft
+        screen_draft_module.WINDOW_CAPTURE = cfg.get("capture_window") is not False
         screen_draft = ScreenDraft(debug=cfg.get("capture_debug") is True, on_error=log_error)
         screen_draft.store.prefetch()  # Готовим эталоны заранее. Съёмка по-прежнему запускается только по фазе GSI.
     publisher = publish_after_game if publish and not args.demo and client is None else None
