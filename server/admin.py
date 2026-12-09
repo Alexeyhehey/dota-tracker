@@ -4,6 +4,8 @@ import json
 import statistics
 import time
 
+from . import backup
+
 DAY = 86400
 WEEKS = 12
 
@@ -127,7 +129,20 @@ def metrics(db, now=None):
     out["daily"] = {w: fmt(d) for w, d in daily.items()}
     queued = db.execute("SELECT COUNT(*) FROM jobs WHERE state='queued'").fetchone()[0]
     out["queue"] = queued
+    out["backup"] = backup.last_status(db)
     return out
+
+
+def backup_line(st):
+    """Строка «здоровья» про последнюю резервную копию."""
+    if not st:
+        return "Резервная копия: ещё не делалась."
+    when = time.strftime("%d.%m %H:%M UTC", time.gmtime(st.get("t") or 0))
+    done = [name for name, key in (("база", "db"), ("архив игроков", "tar")) if st.get(key)]
+    text = "Резервная копия %s: %s." % (when, ", ".join(done) if done else "ничего не записано")
+    if st.get("skipped"):
+        text += " " + " ".join(st["skipped"]) + "."
+    return text
 
 
 ROWS = [
@@ -148,7 +163,7 @@ def page(db, now=None):
     weeks = m["weeks"]
     head = "".join("<th>%s</th>" % _date(w) for w in weeks)
     parts = ['<p class="muted">Только сводки по неделям (начало недели — понедельник). В очереди задач: %d.</p>'
-             % m["queue"]]
+             % m["queue"], "<p>%s</p>" % html.escape(backup_line(m["backup"]))]
     for title, rows in ROWS:
         body = "".join("<tr><th>%s</th>%s</tr>" % (html.escape(label), "".join(
             "<td>%s</td>" % html.escape(str(m[key].get(w, "—"))) for w in weeks)) for label, key in rows)

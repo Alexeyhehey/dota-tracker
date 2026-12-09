@@ -195,11 +195,15 @@ class TestBackup(DbCase):
     def test_backup_rotation_and_restore(self):
         write(os.path.join(self.cfg.data, str(AID), "p%d.json" % AID), {"matches": [1, 2]})
         write(os.path.join(self.cfg.data, "_cache", "big.json"), {"x": 1})  # общий кэш в копию не идёт
-        for i in range(9):
-            db_copy, tar_copy = backup.make(self.cfg, now=1_800_000_000 + i * DAY)
+        for i in range(15):  # база каждую ночь (хранится 7), архив игроков раз в неделю (хранится 2)
+            st = backup.make(self.cfg, self.db, now=1_800_000_000 + i * DAY, env={}, disk_usage=self.roomy)
+            self.assertEqual(st["tar"] is not None, i % 7 == 0, i)
+            self.assertEqual(st["skipped"], [])
         names = sorted(os.listdir(backup.folder(self.cfg)))
         self.assertEqual(len([n for n in names if n.endswith(".db")]), 7)
-        self.assertEqual(len([n for n in names if n.endswith(".tar.gz")]), 7)
+        self.assertEqual(len([n for n in names if n.endswith(".tar.gz")]), 2)
+        db_copy = st["db"]
+        tar_copy = os.path.join(backup.folder(self.cfg), backup.copies(backup.folder(self.cfg), "tar.gz")[-1])
         self.assertEqual(backup.folder(self.cfg), os.path.join(self.tmp, "backups"))
         restored_db, restored_data = os.path.join(self.tmp, "r", "t.db"), os.path.join(self.tmp, "r", "data")
         backup.restore(db_copy, tar_copy, restored_db, restored_data)
@@ -213,6 +217,60 @@ class TestBackup(DbCase):
         with open(os.path.join(restored_data, str(AID), "p%d.json" % AID), encoding="utf-8") as f:
             self.assertEqual(json.load(f), {"matches": [1, 2]})
         self.assertFalse(os.path.exists(os.path.join(restored_data, "_cache")))
+
+    @staticmethod
+    def roomy(path):
+        return SimpleNamespace(free=10 ** 12)
+
+    def fill(self, n_db, n_tar, size):
+        out = backup.folder(self.cfg)
+        os.makedirs(out, exist_ok=True)
+        for ext, n in (("db", n_db), ("tar.gz", n_tar)):
+            for i in range(n):
+                with open(os.path.join(out, "dota-2027010%d-00000%d.%s" % (i + 1, i, ext)), "wb") as f:
+                    f.write(b"x" * size)
+        return out
+
+    def test_limits_from_env(self):
+        self.assertEqual(backup.limits({}), (200 * 1024 * 1024, 300 * 1024 * 1024))
+        self.assertEqual(backup.limits({"DT_BACKUP_MIN_FREE_MB": "50", "DT_BACKUP_MAX_MB": "x"}),
+                         (50 * 1024 * 1024, 300 * 1024 * 1024))
+
+    def test_folder_cap_removes_oldest_beyond_minimum(self):
+        write(os.path.join(self.cfg.data, str(AID), "p%d.json" % AID), {"matches": [1]})
+        out = self.fill(3, 1, 400 * 1024)  # 1,6 МБ старых копий при пределе папки 1 МБ
+        st = backup.make(self.cfg, self.db, now=1_900_000_000, env={"DT_BACKUP_MAX_MB": "1"}, disk_usage=self.roomy)
+        self.assertIsNotNone(st["db"])
+        left = sorted(os.listdir(out))
+        dbs = [n for n in left if n.endswith(".db")]
+        self.assertEqual(len(dbs), 2)  # две старейшие базы удалены, осталась самая свежая старая и новая
+        self.assertNotIn("dota-20270101-000000.db", dbs)
+        self.assertLessEqual(sum(os.path.getsize(os.path.join(out, n)) for n in left), 1024 * 1024)
+        self.assertTrue(any(n.endswith(".tar.gz") for n in left))  # минимум: один архив остаётся всегда
+
+    def test_no_room_skips_player_archive_and_reports(self):
+        write(os.path.join(self.cfg.data, str(AID), "p%d.json" % AID), {"matches": [1] * 50000})
+        out = self.fill(1, 1, 1000)
+        db_need = sum(os.path.getsize(p) for p in (self.cfg.db, self.cfg.db + "-wal") if os.path.exists(p))
+        # диск как настоящий: свободное убывает с каждой записью в папку копий
+        base = 200 * 1024 * 1024 + db_need + 20 * 1024 + backup._size(out)  # база влезет, архив (≈150 КБ) — нет
+        st = backup.make(self.cfg, self.db, now=1_900_000_000 + 30 * DAY, env={},
+                         disk_usage=lambda p: SimpleNamespace(free=base - backup._size(out)))
+        self.assertIsNotNone(st["db"])
+        self.assertIsNone(st["tar"])
+        self.assertEqual(len(st["skipped"]), 1)
+        self.assertIn("архив папок игроков пропущен", st["skipped"][0])
+        self.assertEqual(len(backup.copies(out, "tar.gz")), 1)  # старый архив не тронут: это минимум
+        saved = backup.last_status(self.db)
+        self.assertEqual(saved["skipped"], st["skipped"])
+        self.assertIn("архив папок игроков пропущен", admin.backup_line(saved))
+        self.assertIn("архив папок игроков пропущен", admin.page(self.db))
+        # места нет совсем: пропускается и база, сервер не падает
+        st = backup.make(self.cfg, self.db, now=1_900_000_000 + 31 * DAY, env={},
+                         disk_usage=lambda p: SimpleNamespace(free=0))
+        self.assertIsNone(st["db"])
+        self.assertIn("копия базы пропущен", st["skipped"][0])
+        self.assertEqual(len(backup.copies(out, "db")), 1)
 
     def test_failure_goes_to_queue_not_server(self):
         bad = SimpleNamespace(db=os.path.join(self.tmp, "nope", "x.db"), data=self.cfg.data)

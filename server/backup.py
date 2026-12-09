@@ -1,11 +1,20 @@
-"""Ночная резервная копия: VACUUM INTO базы и tar.gz каталогов игроков в <DT_DATA>/../backups, 7 последних."""
+"""Ночная резервная копия в <DT_DATA>/../backups, бережно к диску (на бесплатной площадке весь диск 1 ГБ):
+копия базы (VACUUM INTO) — каждую ночь, хранятся 7; tar.gz папок игроков — раз в неделю, хранятся 2.
+Перед записью считается место: после копии должно остаться не меньше DT_BACKUP_MIN_FREE_MB свободного, а папка
+копий — не больше DT_BACKUP_MAX_MB. Не влезает — удаляются старейшие копии сверх минимума (1 база + 1 архив);
+и так не влезает — копия пропускается, причина пишется в kv (видна на /admin) и в журнал сервера."""
+import calendar
+import json
 import os
 import re
+import shutil
 import sqlite3
 import tarfile
 import time
 
-KEEP = 7
+KEEP = {"db": 7, "tar.gz": 2}
+TAR_EVERY = 7 * 86400
+MB = 1024 * 1024
 STAMP = re.compile(r"^dota-(\d{8}-\d{6})\.(db|tar\.gz)$")
 
 
@@ -13,43 +22,133 @@ def folder(cfg):
     return os.path.join(os.path.dirname(os.path.abspath(cfg.data)), "backups")
 
 
-def make(cfg, db=None, key=None, run=None, now=None):
-    """Задача backup: копия базы и архив каталогов игроков (папки с числовыми именами); старые копии сверх KEEP
-    удаляются. Возвращает (путь базы, путь архива). Сбой — исключение: очередь повторит, сервер работает дальше."""
-    out = folder(cfg)
-    os.makedirs(out, exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(now if now is not None else time.time()))
-    db_path = os.path.join(out, "dota-%s.db" % stamp)
-    tar_path = os.path.join(out, "dota-%s.tar.gz" % stamp)
-    for p in (db_path, db_path + ".tmp"):
-        if os.path.exists(p):
-            os.unlink(p)
-    src = sqlite3.connect(cfg.db, timeout=30)
-    try:
-        src.execute("VACUUM INTO ?", (db_path + ".tmp",))
-    finally:
-        src.close()
-    os.replace(db_path + ".tmp", db_path)
-    with tarfile.open(tar_path + ".tmp", "w:gz") as tar:
-        if os.path.isdir(cfg.data):
-            for name in sorted(os.listdir(cfg.data)):
-                full = os.path.join(cfg.data, name)
-                if name.isdigit() and os.path.isdir(full):
-                    tar.add(full, arcname=name)
-    os.replace(tar_path + ".tmp", tar_path)
-    rotate(out)
-    return db_path, tar_path
+def limits(env=os.environ):
+    """(минимум свободного, максимум папки копий) в байтах из DT_BACKUP_MIN_FREE_MB и DT_BACKUP_MAX_MB."""
+    def mb(name, default):
+        try:
+            return max(0, int(env.get(name, default))) * MB
+        except ValueError:
+            return default * MB
+    return mb("DT_BACKUP_MIN_FREE_MB", 200), mb("DT_BACKUP_MAX_MB", 300)
 
 
-def rotate(out, keep=KEEP):
-    """Оставляет keep самых свежих копий каждого вида."""
-    for ext in ("db", "tar.gz"):
-        names = sorted(n for n in os.listdir(out) if STAMP.match(n) and STAMP.match(n).group(2) == ext)
-        for name in names[:-keep]:
+def copies(out, ext):
+    """Имена копий вида ext от старых к новым."""
+    return sorted(n for n in os.listdir(out) if STAMP.match(n) and STAMP.match(n).group(2) == ext)
+
+
+def _size(path):
+    if os.path.isfile(path):
+        return os.path.getsize(path)
+    total = 0
+    for base, _dirs, files in os.walk(path):
+        for name in files:
             try:
-                os.unlink(os.path.join(out, name))
+                total += os.path.getsize(os.path.join(base, name))
             except OSError:
                 pass
+    return total
+
+
+def _remove(out, name):
+    try:
+        os.unlink(os.path.join(out, name))
+    except OSError:
+        pass
+
+
+def player_dirs(cfg):
+    if not os.path.isdir(cfg.data):
+        return []
+    return [os.path.join(cfg.data, n) for n in sorted(os.listdir(cfg.data))
+            if n.isdigit() and os.path.isdir(os.path.join(cfg.data, n))]
+
+
+def make_room(out, ext, need, min_free, max_bytes, disk_usage=shutil.disk_usage):
+    """Освобождает место под новую копию вида ext размером need. Сначала — ротация (новая займёт одно место из
+    KEEP), потом старейшие сверх минимума (1 база + 1 архив). True — влезает."""
+    for name in copies(out, ext)[:-(KEEP[ext] - 1) or None]:
+        _remove(out, name)
+
+    def fits():
+        return disk_usage(out).free - need >= min_free and _size(out) + need <= max_bytes
+    while not fits():
+        spare = [n for e in ("db", "tar.gz") for n in copies(out, e)[:-1]]
+        if not spare:
+            return False
+        _remove(out, min(spare, key=lambda n: (STAMP.match(n).group(1), n)))
+    return True
+
+
+def tar_due(out, now):
+    """Архив игроков нужен раз в неделю: свежего (моложе TAR_EVERY без часа запаса) нет."""
+    tars = copies(out, "tar.gz")
+    if not tars:
+        return True
+    last = calendar.timegm(time.strptime(STAMP.match(tars[-1]).group(1), "%Y%m%d-%H%M%S"))
+    return now - last >= TAR_EVERY - 3600
+
+
+def make(cfg, db=None, key=None, run=None, now=None, env=os.environ, disk_usage=shutil.disk_usage):
+    """Задача backup. Возвращает итог {"db": путь|None, "tar": путь|None, "skipped": [причины]}; он же пишется в
+    kv backup_status. Сбой записи — исключение: очередь повторит, сервер работает дальше."""
+    now = int(now if now is not None else time.time())
+    out = folder(cfg)
+    os.makedirs(out, exist_ok=True)
+    min_free, max_bytes = limits(env)
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(now))
+    status = {"t": now, "db": None, "tar": None, "skipped": []}
+
+    def skip(what, need):
+        status["skipped"].append("%s пропущен: нужно %.0f МБ, свободно %.0f МБ, папка копий %.0f МБ (пределы: "
+                                 "свободно не меньше %d МБ, папка не больше %d МБ)" % (what, need / MB, disk_usage(out).free / MB,
+                                                                     _size(out) / MB, min_free // MB, max_bytes // MB))
+
+    need = sum(_size(p) for p in (cfg.db, cfg.db + "-wal") if os.path.exists(p))
+    if make_room(out, "db", need, min_free, max_bytes, disk_usage):
+        path = os.path.join(out, "dota-%s.db" % stamp)
+        for p in (path, path + ".tmp"):
+            if os.path.exists(p):
+                os.unlink(p)
+        src = sqlite3.connect(cfg.db, timeout=30)
+        try:
+            src.execute("VACUUM INTO ?", (path + ".tmp",))
+        finally:
+            src.close()
+        os.replace(path + ".tmp", path)
+        status["db"] = path
+    else:
+        skip("копия базы", need)
+    if tar_due(out, now):
+        dirs = player_dirs(cfg)
+        need = sum(_size(d) for d in dirs)  # сверху: сжатый архив меньше
+        if make_room(out, "tar.gz", need, min_free, max_bytes, disk_usage):
+            path = os.path.join(out, "dota-%s.tar.gz" % stamp)
+            with tarfile.open(path + ".tmp", "w:gz") as tar:
+                for d in dirs:
+                    tar.add(d, arcname=os.path.basename(d))
+            os.replace(path + ".tmp", path)
+            status["tar"] = path
+        else:
+            skip("архив папок игроков", need)
+    if status["skipped"]:
+        try:  # журнал сервера; консоль Windows может не знать кириллицу — копия из-за этого не падает
+            print("backup:", "; ".join(status["skipped"]), flush=True)
+        except (OSError, UnicodeError):
+            pass
+    if db is not None:
+        db.execute("INSERT INTO kv(key, value) VALUES ('backup_status', ?) ON CONFLICT(key) DO UPDATE SET "
+                   "value=excluded.value", (json.dumps(status, ensure_ascii=False),))
+    return status
+
+
+def last_status(db):
+    """Итог последней копии для /admin или None."""
+    row = db.execute("SELECT value FROM kv WHERE key='backup_status'").fetchone()
+    try:
+        return json.loads(row[0]) if row else None
+    except ValueError:
+        return None
 
 
 def restore(db_copy, tar_copy, db_path, data_dir):
