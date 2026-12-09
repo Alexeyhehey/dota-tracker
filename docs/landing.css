@@ -80,12 +80,15 @@
 .landing .match-next-goal h3 {
   margin: 0 0 8px; color: var(--muted); font-size: 15px; font-weight: 500; letter-spacing: 0; text-transform: none;
 }
-.landing .match-next-goal .goal-say { font-size: 20px; font-weight: 500; line-height: 1.4; }
-.landing .goal-pair { gap: 20px; margin-top: 24px; }
-.landing .goal-pair b { font-size: 56px; font-weight: 600; letter-spacing: -.02em; }
-.landing .goal-pair small { margin-top: 8px; font-size: 14px; }
-.landing .goal-arrow { align-self: flex-start; margin-top: 12px; font-size: 28px; }
-.landing .bar.goal-bar { height: 8px; margin: 20px 0 0; border-radius: 4px; background: var(--line); overflow: hidden; }
+.landing .match-next-goal .goal-say { margin: 0; max-width: 62ch; color: var(--text); font-size: 20px; font-weight: 500; line-height: 1.4; }
+/* Пара «сейчас → цель» задана здесь целиком: стили карточки цели в style.css меняются вместе со страницей матча
+   (09.12 ветка B сняла с неё рамку и полосу), а главная должна выглядеть одинаково. Рамка и фон — у .landing-example. */
+.landing .goal-pair { display: flex; align-items: center; gap: 20px; margin-top: 24px; }
+.landing .goal-pair b { display: block; font-size: 56px; font-weight: 600; line-height: 1; letter-spacing: -.02em; color: var(--text); }
+.landing .goal-pair .goal-target b { color: var(--accent); }
+.landing .goal-pair small { display: block; margin-top: 8px; color: var(--muted); font-size: 14px; }
+.landing .goal-arrow { align-self: flex-start; margin-top: 12px; color: var(--muted); font-size: 28px; }
+.landing .bar.goal-bar { position: relative; height: 8px; margin: 20px 0 0; border-radius: 4px; background: var(--line); overflow: hidden; }
 .landing .goal-bar svg { display: block; }
 .landing .goal-bar rect { fill: var(--accent); }
 .example-note { margin-top: 12px; color: var(--muted); font-size: 15px; }

@@ -244,9 +244,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path == "/auth/steam":
                 state = secrets.token_urlsafe(16)
-                code = device_code(urllib.parse.parse_qs(url.query).get("device", [""])[0])
+                query = urllib.parse.parse_qs(url.query)
+                code = device_code(query.get("device", [""])[0])
+                lang = query.get("lang", [""])[0]  # язык страницы, с которой пришли: для нового аккаунта
                 self.redirect(steam.login_url(self.server.cfg.base_url, state),
-                              [self.cookie("login_state", state, 600), self.cookie("login_device", code, 600)])
+                              [self.cookie("login_state", state, 600), self.cookie("login_device", code, 600),
+                               self.cookie("login_lang", lang if lang in texts.LANGS else "", 600)])
             elif url.path == "/auth/steam/callback":
                 self.callback(db, urllib.parse.parse_qs(url.query))
             elif url.path == "/api/me":
@@ -312,13 +315,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def home(self, db, url):
         """Главная гостя. /en — всегда английская (её видят поиск и превью ссылок: они не шлют Accept-Language),
-        / — по аккаунту, cookie lang и языку браузера; /?lang=ru|en — выбор переключателя. Выбор пишется в cookie
-        lang, чтобы вход через Steam создал аккаунт на этом языке."""
+        / — по аккаунту, cookie lang и языку браузера. Cookie lang ставит только явный выбор в переключателе
+        (/?lang=ru, /en?lang=en), сам заход на /en её не трогает. Язык нового аккаунта при входе с главной
+        передаёт ссылка /auth/steam?lang=…"""
         u = user_of(db, self.token("sid"), int(time.time()))
         if u:
             return self.redirect("/u/%d/" % u["account_id"])
-        chosen = "en" if url.path == "/en" else urllib.parse.parse_qs(url.query).get("lang", [""])[0]
-        lang = chosen if chosen in texts.LANGS else self.lang()
+        chosen = urllib.parse.parse_qs(url.query).get("lang", [""])[0]  # явный выбор в переключателе RU/EN
+        if url.path == "/en" and chosen == "ru":
+            return self.redirect("/?lang=ru")
+        lang = "en" if url.path == "/en" else chosen if chosen in texts.LANGS else self.lang()
         headers = [("Vary", "Cookie") if url.path == "/en" else ("Vary", "Accept-Language, Cookie")]
         if chosen in texts.LANGS and self.token("lang") != chosen:
             headers.append(self.lang_cookie(chosen))
@@ -375,10 +381,13 @@ class Handler(BaseHTTPRequestHandler):
             sid = steam.verify(params, self.server.cfg.base_url, db, self.server.opener, state=state)
         except steam.LoginError:
             return self.send(403, (texts.tr(self.lang(), "login.failed") + "\n").encode())
-        token = login(db, sid, int(time.time()), self.server.cfg.admins, self.server.cfg, self.lang())
+        chosen = self.token("login_lang")
+        token = login(db, sid, int(time.time()), self.server.cfg.admins, self.server.cfg,
+                      chosen if chosen in texts.LANGS else self.lang())
         code = device_code(self.token("login_device"))
         self.redirect("/link?code=" + code if code else "/", [self.cookie("sid", token, SESSION_TTL),
-                      self.cookie("login_state", "", 0), self.cookie("login_device", "", 0)])
+                      self.cookie("login_state", "", 0), self.cookie("login_device", "", 0),
+                      self.cookie("login_lang", "", 0)])
 
     def link(self, db, code):
         """Страница подтверждения кода устройства; без входа — сначала вход."""

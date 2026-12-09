@@ -21,14 +21,15 @@ def pick(user=None, cookie=None, accept=None):
 STRINGS = {
     "ru": {
         "landing.title": "DotaImprove — разбор матчей Dota 2 и цель на следующую катку",
-        "landing.desc": "Бесплатный тренер Dota 2: входишь через Steam, мы берём твои открытые матчи из OpenDota, "
-                        "сравниваем каждую катку с профи на твоём герое и даём одну цель на следующую игру.",
+        "landing.desc": "Бесплатный тренер Dota 2: входишь через Steam, мы берём твои открытые матчи из OpenDota "
+                        "и после каждой катки даём разбор и одну цель на следующую игру.",
         "landing.og.alt": "Карточка разбора: Spectre, цель на следующую игру — 50 крипов к 10-й минуте",
         "landing.nav": "Язык и вход",
         "landing.signin": "Войти",
         "landing.h1": "Разбор каждой катки и одна цель на следующую",
-        "landing.lead": "Войди через Steam, и матчи подтянутся из OpenDota сами. Каждую катку сравним с профи "
-                        "на твоём герое и оставим одно число, которое стоит побить в следующей игре.",
+        "landing.lead": "Войди через Steam, и матчи подтянутся из OpenDota сами. После каждой катки — разбор "
+                        "и одно число, которое стоит побить в следующей игре. На героях позиций 1–3 цель сверяем "
+                        "с профи на том же герое.",
         "landing.login": "Войти через Steam",
         "landing.look": "Посмотреть пример разбора",
         "landing.need": "Нужна общедоступная история матчей в настройках Dota 2.",
@@ -58,8 +59,8 @@ STRINGS = {
         "landing.fact4": "Код",
         "landing.fact4.text": "Открыт на GitHub: можно проверить, что сайт и клиент делают с данными.",
         "landing.overlay": "Оверлей в игре, по желанию",
-        "landing.overlay.what": "Отдельное окно поверх Dota 2 для Windows: крипы против профи по ходу катки, "
-                                "тайминг ключевого предмета и советы по драфту.",
+        "landing.overlay.what": "Отдельное окно поверх Dota 2 для Windows: советы по драфту, а на героях "
+                                "позиций 1–3 ещё крипы против профи по ходу катки и тайминг ключевого предмета.",
         "landing.overlay.safe": "Данные берёт из официальной интеграции Valve Game State Integration и снимка окна "
                                 "игры на драфте. В процесс игры ничего не внедряет и файлы игры не меняет, кроме "
                                 "файла настроек интеграции.",
@@ -91,14 +92,15 @@ STRINGS = {
     },
     "en": {
         "landing.title": "DotaImprove — Dota 2 match review with one goal for your next game",
-        "landing.desc": "A free Dota 2 coach: sign in with Steam, we pull your public matches from OpenDota, "
-                        "compare every game with pros on your hero and give you one goal for the next one.",
+        "landing.desc": "A free Dota 2 coach: sign in with Steam, we pull your public matches from OpenDota "
+                        "and give you a review and one goal for the next game after every match.",
         "landing.og.alt": "Match review card: Spectre, goal for the next game is 50 last hits by minute 10",
         "landing.nav": "Language and sign in",
         "landing.signin": "Sign in",
         "landing.h1": "One thing to fix in your next Dota 2 game",
-        "landing.lead": "Sign in with Steam and we pull your public matches from OpenDota. Every game is checked "
-                        "against pros on your hero, and you get a single number to beat next time, not fifty charts.",
+        "landing.lead": "Sign in with Steam and we pull your public matches from OpenDota. After every game you "
+                        "get a review and a single number to beat next time, not fifty charts. On position 1–3 "
+                        "heroes the goal is checked against pros on the same hero.",
         "landing.login": "Sign in with Steam",
         "landing.look": "See a real review",
         "landing.need": "Requires Expose Public Match Data in your Dota 2 settings.",
@@ -129,8 +131,8 @@ STRINGS = {
         "landing.fact4": "Code",
         "landing.fact4.text": "Open source on GitHub, so you can check what the site and the client do with your data.",
         "landing.overlay": "Optional in-game overlay",
-        "landing.overlay.what": "A separate window on top of Dota 2, Windows only: your last hits against pros as the "
-                                "game goes, the timing of your key item, and draft tips.",
+        "landing.overlay.what": "A separate window on top of Dota 2, Windows only: draft tips, and on position 1–3 "
+                                "heroes your last hits against pros as the game goes and the timing of your key item.",
         "landing.overlay.safe": "It reads Valve's official Game State Integration and a screenshot of the game window "
                                 "during the draft. Nothing is injected into the game process, and no game files are "
                                 "changed apart from the integration config.",

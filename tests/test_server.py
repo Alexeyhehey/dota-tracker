@@ -621,7 +621,7 @@ class TestAccount(ServerCase):
     def test_pages_have_header_and_who(self):
         landing = self.req("/", headers={})[2].decode()
         self.assertIn('<header class="top">\n  <a class="brand" href="/">DotaImprove</a>', landing)
-        self.assertIn('class="btn" href="/auth/steam"', landing)
+        self.assertIn('class="btn" href="/auth/steam?lang=ru"', landing)
         self.assertIn('href="' + app.SETUP_URL + '"', landing)
         self.assertIn("общедоступную историю матчей", landing)
         self.assertNotIn("Вы вошли как", landing)
@@ -664,60 +664,85 @@ class TestAccount(ServerCase):
         self.assertIn('property="og:image" content="%s/og-en.png"' % self.base, en)
         for asset in ("/og-en.png", "/og-ru.png", "/favicon.svg"):  # превью ссылок и значок лежат в docs/
             self.assertEqual(self.req(asset, headers={})[0], 200, asset)
-        self.assertIn('<a href="/en" hreflang="en" lang="en" aria-current="page">EN</a>', en)
-        # выбор языка — в cookie без HttpOnly: переключатель app.js перезаписывает её из document.cookie
-        cookie = r.getheader("Set-Cookie")
-        self.assertIn("lang=en;", cookie)
-        self.assertNotIn("HttpOnly", cookie)
+        self.assertIn('<a href="/en?lang=en" hreflang="en" lang="en" aria-current="page">EN</a>', en)
+        self.assertIn('href="/auth/steam?lang=en"', en)
+        self.assertIsNone(r.getheader("Set-Cookie"))  # сам заход на /en выбор языка не запоминает
         ru = self.req("/", headers={})[2].decode()
         self.assertIn('<html lang="ru">', ru)  # без заголовка «/» по-прежнему русская
         self.assertIn('rel="canonical" href="%s/"' % self.base, ru)
         self.assertIn('hreflang="x-default" href="%s/en"' % self.base, ru)
         self.assertIn('property="og:locale" content="ru_RU"', ru)
+        self.assertIn('href="/auth/steam?lang=ru"', ru)
         self.assertIsNone(self.req("/", headers={})[1].getheader("Set-Cookie"))  # угаданный язык не запоминаем
 
     def test_language_switch_on_landing(self):
         status, r, body = self.req("/?lang=ru", headers={"Cookie": "lang=en", "Accept-Language": "en"})
         self.assertIn('<html lang="ru">', body.decode())
         self.assertIn("lang=ru;", r.getheader("Set-Cookie"))
+        # явный выбор — в cookie без HttpOnly: переключатель app.js перезаписывает её из document.cookie
+        status, r, body = self.req("/en?lang=en", headers={"Accept-Language": "ru"})
+        self.assertIn('<html lang="en">', body.decode())
+        self.assertIn("lang=en;", r.getheader("Set-Cookie"))
+        self.assertNotIn("HttpOnly", r.getheader("Set-Cookie"))
         self.assertIn('<html lang="en">', self.req("/?lang=en", headers={})[2].decode())
         self.assertIn('<html lang="ru">', self.req("/?lang=xx", headers={})[2].decode())  # чужое значение — угадываем
-        self.assertIsNone(self.req("/en", headers={"Cookie": "lang=en"})[1].getheader("Set-Cookie"))
+        self.assertIsNone(self.req("/en?lang=en", headers={"Cookie": "lang=en"})[1].getheader("Set-Cookie"))
+        status, r, _ = self.req("/en?lang=ru", headers={})
+        self.assertEqual((status, r.getheader("Location")), (302, "/?lang=ru"))
 
     def test_sign_in_from_en_landing_creates_english_account(self):
         self.db.execute("DELETE FROM users")
-        cookie = self.req("/en", headers={"Accept-Language": "ru-RU"})[1].getheader("Set-Cookie").split(";")[0]
+        status, r, _ = self.req("/auth/steam?lang=en", headers={"Accept-Language": "ru-RU"})
+        self.assertEqual(status, 302)
+        sent = {v.split("=", 1)[0]: v.split(";")[0] for k, v in r.getheaders() if k == "Set-Cookie"}
+        self.assertEqual(sent["login_lang"], "login_lang=en")
         q = urllib.parse.urlencode({**openid_params(self.base, **{"openid.response_nonce": nonce(tail="en")}),
                                     "state": "s1"})
-        self.req("/auth/steam/callback?" + q, headers={"Cookie": "login_state=s1; " + cookie,
-                                                       "Accept-Language": "ru-RU"})
+        status, r, _ = self.req("/auth/steam/callback?" + q, headers={
+            "Cookie": "login_state=s1; " + sent["login_lang"], "Accept-Language": "ru-RU"})
         self.assertEqual(self.db.execute("SELECT lang FROM users").fetchone()[0], "en")
+        self.assertTrue(any(v.startswith("login_lang=;") for k, v in r.getheaders() if k == "Set-Cookie"))
+        # чужое значение параметра не пишется: язык снова по браузеру
+        self.assertTrue(any(v.startswith("login_lang=;") for k, v in
+                            self.req("/auth/steam?lang=xx", headers={})[1].getheaders() if k == "Set-Cookie"))
 
     def test_signed_in_player_skips_en_landing(self):
         status, r, _ = self.req("/en", headers=self.h)
         self.assertEqual((status, r.getheader("Location")), (302, "/u/%d/" % self.aid))
 
-    def test_landing_example_is_a_real_match(self):
+    def example_file(self, matches):
         from server import landing
-        ex, aid = landing.EXAMPLE, landing.EXAMPLE["account_id"]
-        # те же числа, что карточка цели app.js выводит из файла игрока: lh5 на 10-й минуте → ceil(pro_p50)
-        with open(os.path.join(os.path.dirname(__file__), "..", "docs", "data", "p%d.json" % aid), encoding="utf-8") as f:
-            snap = json.load(f)
-        m = next(m for m in snap["matches"] if m["id"] == ex["match_id"])
-        self.assertEqual(landing.from_match(m, ex["rule"]), {"win": True, "k": 10, "d": 4, "a": 24, "dur": 3081,
-                                                             "minute": 10, "now": 39, "target": 48})
-        self.assertEqual(snap["account_id"], aid)
-        # нет файла игрока — снимок с живого сайта, а ссылки на разбор нет: профиля на этом сервере нет
-        page = self.req("/", headers={})[2].decode()
-        self.assertIn("<b>39</b>", page)
-        self.assertIn("<b>%d</b>" % landing.SNAPSHOT["target"], page)
-        self.assertNotIn("/#/match/", page)
-        # файл есть и профиль открыт — числа из файла и ссылка «Открыть этот разбор»
-        m["flags"] = [{**f, "ev": {**f["ev"], "pro_p50": 52.4}} if f["id"] == "R-CS10" else f for f in m["flags"]]
+        aid = landing.EXAMPLE["account_id"]
         folder = pipeline.player_dir(self.srv.cfg, aid)
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, "p%d.json" % aid), "w", encoding="utf-8") as f:
-            json.dump({"matches": [m]}, f)
+            f.write(matches if isinstance(matches, str) else json.dumps({"matches": matches}))
+        landing._cache.clear()
+
+    def real_example_match(self):
+        from server import landing
+        aid = landing.EXAMPLE["account_id"]
+        with open(os.path.join(os.path.dirname(__file__), "..", "docs", "data", "p%d.json" % aid), encoding="utf-8") as f:
+            snap = json.load(f)
+        self.assertEqual(snap["account_id"], aid)
+        return next(m for m in snap["matches"] if m["id"] == landing.EXAMPLE["match_id"])
+
+    def test_landing_example_is_a_real_match(self):
+        from server import landing
+        ex, aid = landing.EXAMPLE, landing.EXAMPLE["account_id"]
+        # те же числа, что карточка цели app.js выводит из файла игрока: первая проблема — R-CS10, lh5 → ceil(pro_p50)
+        m = self.real_example_match()
+        self.assertEqual(landing.goal_of(m), ("R-CS10", {"minute": 10, "now": 39, "target": 48}))
+        self.assertEqual(landing.from_match(m, ex["rule"]), {"win": True, "k": 10, "d": 4, "a": 24, "dur": 3081,
+                                                             "goal": {"minute": 10, "now": 39, "target": 48}})
+        # профиля на этом сервере нет — снимок с живого сайта и без ссылки на разбор
+        page = self.req("/", headers={})[2].decode()
+        self.assertIn("<b>39</b>", page)
+        self.assertIn("<b>%d</b>" % landing.SNAPSHOT["goal"]["target"], page)
+        self.assertNotIn("/#/match/", page)
+        # файл есть и профиль открыт — числа из файла и ссылка «Открыть этот разбор»
+        m["flags"] = [{**f, "ev": {**f["ev"], "pro_p50": 52.4}} if f["id"] == "R-CS10" else f for f in m["flags"]]
+        self.example_file([m])
         self.db.execute("INSERT INTO users(steam_id, account_id, created, last_seen) VALUES (?, ?, 0, 0)",
                         (76561197960265728 + aid, aid))
         page = self.req("/", headers={})[2].decode()
@@ -726,11 +751,50 @@ class TestAccount(ServerCase):
         self.assertIn('href="/u/%d/#/match/%d"' % (aid, ex["match_id"]), page)
         self.assertIn("Открыть этот разбор", page)
         self.assertEqual(self.req("/u/%d/data/p%d.json" % (aid, aid), headers={})[0], 200)  # ссылка ведёт в открытое
-        # профиль закрыли — пример остаётся, ссылок на закрытое нет
+        # профиль закрыли — живой файл не читается: снимок, ссылок на закрытое нет
         self.db.execute("UPDATE users SET visibility='private' WHERE account_id=?", (aid,))
         page = self.req("/en", headers={})[2].decode()
         self.assertNotIn("/#/match/", page)
-        self.assertIn("Get at least 53 last hits by minute 10.", page)
+        self.assertNotIn("<b>53</b>", page)
+        self.assertIn("Get at least %d last hits by minute 10." % landing.SNAPSHOT["goal"]["target"], page)
+
+    def test_landing_example_follows_app_goal_order(self):
+        from server import landing
+        aid = landing.EXAMPLE["account_id"]
+        m = self.real_example_match()
+        self.db.execute("INSERT INTO users(steam_id, account_id, created, last_seen) VALUES (?, ?, 0, 0)",
+                        (76561197960265728 + aid, aid))
+        # смерти стали bad — в app.js цель теперь про смерти: главная не подставляет чужую цель из снимка
+        deaths = {"id": "R-DEATHS", "sev": "bad", "text": "4 смерти.", "ev": {"deaths": 4}}
+        self.assertEqual(landing.goal_of({**m, "flags": m["flags"] + [deaths]}), ("R-DEATHS", None))
+        self.example_file([{**m, "flags": m["flags"] + [deaths]}])
+        page = self.req("/", headers={})[2].decode()
+        self.assertNotIn('class="match-next-goal"', page)
+        self.assertNotIn("goal-pair", page)
+        self.assertIn('href="/u/%d/#/match/%d"' % (aid, landing.EXAMPLE["match_id"]), page)  # своя цель — в разборе
+        # флаг без текста или хорошая отметка целью не становятся — как reviewOf в app.js
+        quiet = [dict(f, text="") if f["id"] == "R-CS10" else f for f in m["flags"]]
+        self.assertEqual(landing.goal_of({**m, "flags": quiet})[0], "R-CS20")
+        good = [dict(f, sev="good") if f["id"] == "R-CS10" else f for f in m["flags"]]
+        self.assertNotEqual(landing.goal_of({**m, "flags": good})[0], "R-CS10")
+
+    def test_broken_player_file_keeps_landing_alive(self):
+        from server import landing
+        aid = landing.EXAMPLE["account_id"]
+        m = self.real_example_match()
+        self.db.execute("INSERT INTO users(steam_id, account_id, created, last_seen) VALUES (?, ?, 0, 0)",
+                        (76561197960265728 + aid, aid))
+        broken = ["{not json", json.dumps({"matches": None}), json.dumps([1, 2]), json.dumps({"matches": [7, None]}),
+                  [{**m, "lh5": "39"}], [{**m, "lh5": {"1": 39}}], [{**m, "win": "yes"}], [{**m, "k": None}],
+                  [{**m, "flags": "R-CS10"}], [{**m, "flags": [None, 5, {"id": 10, "sev": "warn", "text": "x"}]}],
+                  [{**m, "buys": [1]}], [{**m, "dur": "long"}], [{**m, "id": 1}]]
+        for data in broken:
+            self.example_file(data)
+            status, _, body = self.req("/", headers={})
+            label = data if isinstance(data, str) else str({k: v for k, v in data[0].items() if v != m.get(k)})
+            self.assertEqual(status, 200, label)
+            self.assertIn("<b>39</b>", body.decode(), label)  # снимок с целью, а не карточка без неё
+            self.assertNotIn("/#/match/", body.decode(), label)
 
     def test_server_pages_use_account_language(self):
         self.db.execute("UPDATE users SET lang='en'")
