@@ -117,7 +117,8 @@ def atomic_write_json(path, data, *, ensure_ascii=True, separators=None):
         with tempfile.NamedTemporaryFile(dir=directory, suffix=".tmp", mode="w", encoding="utf-8",
                                          delete=False) as file:
             tmp = file.name
-            json.dump(data, file, ensure_ascii=ensure_ascii, separators=separators)
+            # dumps, а не dump: dump идёт чистым Python-кодировщиком, dumps — быстрым C (в 2–3 раза), байты те же
+            file.write(json.dumps(data, ensure_ascii=ensure_ascii, separators=separators))
             file.flush()
             os.fsync(file.fileno())
         os.replace(tmp, path)

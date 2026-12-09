@@ -28,6 +28,19 @@ class AtomicWriteTest(unittest.TestCase):
             self.assertEqual('{"a":"я"}', f.read())
         self.assertEqual(["data.json"], os.listdir(self.tmp.name))
 
+    def test_bytes_equal_to_json_dump_for_real_snapshot(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "docs", "data", "p149662075.json"), encoding="utf-8") as f:
+            data = json.load(f)
+        data["matches"][0]["name"] = "Ёж   😀 \"q\""  # не-ASCII, суррогатная пара, кавычки
+        for ascii_only, seps in ((True, None), (False, (",", ":")), (False, None)):
+            with self.subTest(ensure_ascii=ascii_only, separators=seps):
+                od.atomic_write_json(self.path, data, ensure_ascii=ascii_only, separators=seps)
+                reference = io.StringIO()
+                json.dump(data, reference, ensure_ascii=ascii_only, separators=seps)  # прежняя реализация
+                with open(self.path, "rb") as f:
+                    self.assertEqual(reference.getvalue().encode("utf-8"), f.read())
+
     def test_failure_keeps_old_content_and_leaves_no_tmp(self):
         od.atomic_write_json(self.path, {"old": 1})
         with self.assertRaises(TypeError):
