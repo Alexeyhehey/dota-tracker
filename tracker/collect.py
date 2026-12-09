@@ -563,7 +563,7 @@ def hero_block(hid, hc, ms, bench_h, I, deaths_max=4, hpos=None, hpos_source=Non
             "pos": hpos, "pos_source": hpos_source, "pos_counts": hpos_counts or {}, "support": support}
 
 
-def collect_player(p, cfg, H, I, by_id, bench, refetch=None):
+def collect_player(p, cfg, H, I, by_id, bench, refetch=None, catalog_version=None):
     refetch = refetch or set()
     aid = p["account_id"]
     path = os.path.join(DATA, "p%d.json" % aid)
@@ -687,6 +687,8 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None):
              if isinstance(info.get(src), str)}
     if shown:
         out["profile"] = shown
+    if catalog_version is not None:  # ключ идёт после profile, как раньше; снимок пишется один раз
+        out["catalog_version"] = catalog_version
     save(path, out)
     print("игрок %d: матчей %d, загружено деталей %d, разобрано %d" % (
         aid, len(matches), fetched, sum(1 for m in matches if m.get("parsed"))))
@@ -785,10 +787,8 @@ def main():
     loaded = set()
     hero_pos_of = {}
     for p in cfg["players"]:
-        out, done = collect_player(p, cfg, H, I, by_id, bench, refetch)
-        if cat_root:
-            out["catalog_version"] = cfg["catalog_version"]
-            save(os.path.join(DATA, "p%d.json" % p["account_id"]), out)
+        out, done = collect_player(p, cfg, H, I, by_id, bench, refetch,
+                                   cfg["catalog_version"] if cat_root else None)
         loaded.update(done)
         players.append({"account_id": p["account_id"], "name": p["name"]})
         for m in out["matches"]:

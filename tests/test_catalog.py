@@ -327,6 +327,20 @@ class PoolCase(unittest.TestCase):
         self.assertEqual(snap["catalog_version"], "v3")
         self.assertEqual(list(snap["heroes"]), ["1", "4", "2", "3", "5"])
 
+    def test_snapshot_is_written_once_with_catalog_version_after_profile(self):
+        writes = []
+        real = collect.od.atomic_write_json
+
+        def spy(path, *args, **kwargs):
+            writes.append(os.path.basename(path))
+            return real(path, *args, **kwargs)
+
+        with patch.object(collect.od, "atomic_write_json", side_effect=spy):
+            data = self.run_main(self.games({1: [1] * 3}))
+        self.assertEqual(1, writes.count("p1.json"))  # раньше collect_player и main писали снимок по очереди
+        self.assertEqual(["account_id", "name", "updated", "rules_version", "overview", "heroes", "matches", "state",
+                          "catalog_version"], list(read(os.path.join(data, "p1.json"))))
+
     def test_manual_pool_from_cabinet(self):
         self.cfg["pool"] = [{"hero_id": 3, "role": 3}, {"hero_id": 7}, {"hero_id": 3}, {"hero_id": 1, "role": None}]
         cat.write_json(self.cfg_path, self.cfg)
