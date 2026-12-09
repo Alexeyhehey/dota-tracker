@@ -27,6 +27,10 @@ PAUSE = 30
 BOOTS = catalog_pack.BOOTS
 URL_MAX = 9000       # запрос explorer длиннее (после кодирования) режем по героям: сервер не принимает длинных адресов
 PATCH_PAD = 3 * 86400
+# Формат каталога: поднимать при каждой смене правил сборки (что и как считается). Сервер пересобирает каталог,
+# как только current.json старее формата кода (server/pipeline.CATALOG_FORMAT держится равным, тест).
+# 1 — окно 365 дней (08.12); 2 — патчи, варианты сборки, ядро по свежему патчу, гейт текстов (09.12).
+FORMAT = 2
 MAX_PATCHES = 3      # окно роли — до трёх патчей (текущий, предыдущий, перед ним); дальше роль в пакет не идёт
 CUR_MIN = 20         # игр на текущем патче, с которых ядро и вариант по умолчанию выбираются по его доле
 PROGRESS = "_progress"   # сделанные запросы сборки: после 429 следующий запуск продолжает с них
@@ -508,7 +512,7 @@ def _build(root, min_games, only, authored_dir, now):
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
-    od.atomic_write_json(os.path.join(root, "current.json"), {"version": version, "built": built})
+    od.atomic_write_json(os.path.join(root, "current.json"), {"version": version, "built": built, "format": FORMAT})
     for n in versions(root)[:-KEEP]:
         shutil.rmtree(os.path.join(root, "v%d" % n), ignore_errors=True)
     if progress:
