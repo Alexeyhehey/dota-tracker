@@ -222,11 +222,58 @@ def decode_png(data):
     return Image(width, height, b"".join(rows))
 
 
+_LANE_LIMIT = 65536  # 16-битная полоса на байт в resize_rgb: сумма блока должна быть меньше
+
+
 def resize_rgb(image, width=SAMPLE_W, height=SAMPLE_H):
-    """Усреднение исходных пикселей по прямоугольным блокам. Суммы по каналам — срезами байтов с шагом 3 (в C):
-    в ~4 раза быстрее попиксельного цикла, результат тот же."""
+    """Усреднение исходных пикселей по прямоугольным блокам (результат бит в бит как у _resize_slices, ~3× быстрее).
+    Каждый байт строки — 16-битная полоса большого целого: строки блока складываются одним сложением целых, а
+    столбцы блока — сдвигами того же целого на пиксель (48 бит): полоса суммы S_n = Σ acc >> 48k, k < n, в пикселе x0
+    — сумма канала по пикселям x0..x0+n-1. Переноса между полосами нет, пока 255 · строк · столбцов блока < 65536
+    (слоты полосы и эталоны 256×144 — с запасом); иначе — прежний путь срезами."""
     if width <= 0 or height <= 0 or not image.width or not image.height:
         raise ValueError("размер изображения")
+    src, sw, sh = image.rgb, image.width, image.height
+    columns = []
+    for ox in range(width):
+        x0 = ox * sw // width
+        x1 = min(sw, max(x0 + 1, (ox + 1) * sw // width))
+        columns.append((x0 * 3, x1 - x0))
+    widths = sorted({n for _start, n in columns})
+    tallest = max(min(sh, max(oy * sh // height + 1, (oy + 1) * sh // height)) - oy * sh // height
+                  for oy in range(height))
+    if 255 * tallest * widths[-1] >= _LANE_LIMIT:
+        return _resize_slices(image, width, height)
+    row_len = sw * 3
+    size = row_len * 2 + 8
+    out = bytearray(width * height * 3)
+    wide = bytearray(row_len * 2)
+    dst = 0
+    for oy in range(height):
+        y0 = oy * sh // height
+        y1 = min(sh, max(y0 + 1, (oy + 1) * sh // height))
+        acc = 0
+        for y in range(y0, y1):
+            wide[0::2] = src[y * row_len:(y + 1) * row_len]
+            acc += int.from_bytes(wide, "little")
+        sums, total, k = {}, 0, 0
+        for n in widths:
+            while k < n:
+                total += acc >> (48 * k)
+                k += 1
+            sums[n] = memoryview(total.to_bytes(size, "little")).cast("H")
+        rows = y1 - y0
+        for start, n in columns:
+            lanes, count = sums[n], n * rows
+            out[dst] = round(lanes[start] / count)
+            out[dst + 1] = round(lanes[start + 1] / count)
+            out[dst + 2] = round(lanes[start + 2] / count)
+            dst += 3
+    return Image(width, height, bytes(out))
+
+
+def _resize_slices(image, width=SAMPLE_W, height=SAMPLE_H):
+    """Прежний resize_rgb: суммы по каналам срезами байтов с шагом 3. Запасной путь для крупных блоков."""
     out = bytearray(width * height * 3)
     src, sw, sh = image.rgb, image.width, image.height
     columns = []
