@@ -328,7 +328,9 @@ class Handler(BaseHTTPRequestHandler):
                 if u:
                     self.redirect("/u/%d/" % u["account_id"])
                 else:
-                    self.send(200, landing(self.lang()).encode(), TYPES[".html"])
+                    # язык главной зависит от Accept-Language и cookie: кэши не должны отдать её не тому
+                    self.send(200, landing(self.lang()).encode(), TYPES[".html"],
+                              headers=[("Vary", "Accept-Language, Cookie")])
             elif USER_PATH.match(url.path):
                 account_id, rest = USER_PATH.match(url.path).groups()
                 owner = db.execute("SELECT * FROM users WHERE account_id=?", (int(account_id),)).fetchone()

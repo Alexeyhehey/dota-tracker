@@ -323,3 +323,16 @@ class VoteTest(unittest.TestCase):
         valid = {"title": "vote 12 B " + PAIR, "number": 101, "user": {"login": votes.OWNER}}
         api.side_effect = [[unrelated] * 100, [valid, {**valid, "user": {"login": "someone"}}]]
         self.assertEqual(list(votes.open_votes()), [("12", "B", PAIR, 101)])
+
+
+class EnglishPromptFallbackTest(unittest.TestCase):
+    def test_missing_english_file_falls_back_to_russian_with_instruction(self):
+        with TemporaryDirectory() as root:
+            (Path(root) / "prompts").mkdir()
+            (Path(root) / "prompts" / "v1.en.md").write_text("EN PROMPT", encoding="utf-8")
+            with patch.object(ai, "ROOT", root):
+                self.assertEqual(ai.english_prompt("v1", "РУ"), "EN PROMPT")
+                fallback = ai.english_prompt("v9", "РУССКИЙ ПРОМПТ")
+        self.assertTrue(fallback.startswith("Answer in English"))
+        self.assertTrue(fallback.endswith("РУССКИЙ ПРОМПТ"))
+

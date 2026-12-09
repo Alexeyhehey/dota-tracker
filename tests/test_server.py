@@ -240,7 +240,7 @@ class TestLogin(ServerCase):
         self.assertDenied(params)
 
     def test_denied_nonce_stale_or_malformed(self):
-        for n in (nonce(-301), nonce(301), "garbage", ""):
+        for n in (nonce(-310), nonce(310), "garbage", ""):  # запас на переход секунды
             self.assertDenied(openid_params(self.base, **{"openid.response_nonce": n}))
 
     def test_fresh_nonce_edge_ok_and_old_nonces_cleaned(self):
@@ -643,6 +643,9 @@ class TestAccount(ServerCase):
         cookie = self.req("/", headers={"Accept-Language": "en-US", "Cookie": "lang=ru"})[2].decode()
         self.assertIn('<html lang="ru">', cookie)  # выбор на сайте сильнее языка браузера
         self.assertIn('<html lang="en">', self.req("/", headers={"Cookie": "lang=en"})[2].decode())
+        vary = ", ".join(self.req("/", headers={})[1].headers.get_all("Vary") or [])
+        self.assertIn("Accept-Language", vary)  # язык главной зависит от заголовка и cookie
+        self.assertIn("Cookie", vary)
 
     def test_server_pages_use_account_language(self):
         self.db.execute("UPDATE users SET lang='en'")

@@ -362,6 +362,20 @@ def write_inputs(cfg, exp, prompts, const, bench, ai):
     return len(out)
 
 
+
+EN_FALLBACK = ("Answer in English. Keep every number exactly as given in the facts; the JSON keys stay as specified "
+               "below even if their names end in Ru.\n\n")
+
+
+def english_prompt(name, russian):
+    """Английский промпт варианта; нет файла .en.md (новый вариант в experiment.json) — русский с английской
+    инструкцией, чтобы английские игроки не теряли разбор из-за одного забытого перевода."""
+    try:
+        with open(os.path.join(ROOT, "prompts", name + ".en.md"), encoding="utf-8") as f:
+            return f.read()
+    except FileNotFoundError:
+        return EN_FALLBACK + russian
+
 def main():
     args = sys.argv[1:]
     limit = int(args[args.index("--limit") + 1]) if "--limit" in args else 8
@@ -375,8 +389,7 @@ def main():
     # язык разбора — язык игрока из его config.json (write_config кладёт users.lang); сайту для разбора в браузере
     # (ai_inputs.json) по-прежнему отдаются русские промпты и факты: английскую инструкцию он добавляет сам
     lang = cfg.get("lang") if cfg.get("lang") in ("ru", "en") else "ru"
-    ask = prompts if lang == "ru" else {a["prompt"]: open(os.path.join(ROOT, "prompts", a["prompt"] + ".en.md"),
-                                                          encoding="utf-8").read() for a in exp["arms"].values()}
+    ask = prompts if lang == "ru" else {name: english_prompt(name, text) for name, text in prompts.items()}
     const = load(os.path.join(DATA, "const.json"), {})
     bench = load(os.path.join(DATA, "bench.json"), {}).get("heroes", {})
     path = os.path.join(DATA, "ai.json")
