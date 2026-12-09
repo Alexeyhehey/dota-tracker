@@ -1,4 +1,4 @@
-"""Распознавание драфта, когда оверлей рисуется внутри кадра игры (счётчик FPS RTSS/Afterburner, Steam, NVIDIA).
+"""Распознавание драфта, когда оверлей рисуется внутри кадра игры (монитор производительности Steam, RTSS/Afterburner).
 
 Настоящие полосы матчей 09.12 (2560×1440, 125 %) лежат ужатыми в tests/fixtures/occlusion (tools/occlusion_fixtures.py),
 там же образцы портретов всех героев. Синтетика — плашки и текст поверх чистой настоящей полосы.
@@ -19,6 +19,10 @@ OSD_TRUTH = {"radiant": {0: "lion", 1: "sniper", 2: "warlock", 3: "razor", 4: "j
              "dire": {0: "spectre", 1: "bounty_hunter", 2: "sand_king", 3: "oracle", 4: "necrolyte"}}
 CLEAN_TRUTH = {"radiant": {0: "chaos_knight", 1: "bloodseeker", 2: "nevermore", 3: "oracle", 4: "dazzle"},
                "dire": {0: "spectre", 1: "skeleton_king", 2: "crystal_maiden", 3: "necrolyte", 4: "jakiro"}}
+# Лобби с ботами 09.12, клиент 0.1.11, стадия планирования: монитор производительности Steam (полный, левый верхний
+# угол) закрывает верх всех пяти портретов Radiant — видно 64 %. Состав сверен по самой полосе и драфту без монитора.
+STEAM_TRUTH = {"radiant": {0: "phantom_assassin", 1: "lina", 2: "vengefulspirit", 3: "omniknight", 4: "lion"},
+               "dire": {0: "spectre", 1: "axe", 2: "death_prophet", 3: "zuus", 4: "jakiro"}}
 # Портреты, которые и без оверлея читаются с отрывом меньше 400 (Spectre 289, Necrophos 360, Jakiro 151): при закрытой
 # части их честно не узнаём («close»/«far»), ложными они не становятся — это проверяется для всех.
 WEAK_WHEN_CLEAN = {"spectre", "necrolyte", "jakiro"}
@@ -102,13 +106,20 @@ class RealStripTest(unittest.TestCase):
                 self.assertEqual(key, truth[side][pos], "%s слот %d: ложный герой" % (side, pos))
 
     def test_rtss_counter_over_radiant_portraits(self):
-        # Живая игра 09.12, клиент 0.1.10: плашка RTSS на строках 9–32 поверх верхней трети пяти портретов Radiant.
+        # Живая игра 09.12, клиент 0.1.10: монитор Steam на строках 9–32 поверх верхней трети пяти портретов Radiant.
         # До правки Razor («far», 1230) и Juggernaut («close») не читались. Sand King (Dire, без оверлея) — «close»
         # против Invoker (379 и 430) и без оверлея: это не про перекрытие, ложным он стать не должен.
         result = read(load_strip("osd_9129596070.strip.xz"), self.refs)
         self.assertEqual(result["slots"]["radiant"], OSD_TRUTH["radiant"])
         self.assert_no_false_heroes(result["slots"], OSD_TRUTH)
         self.assertGreaterEqual(len(result["slots"]["dire"]), 4)
+        self.assertEqual(set(result["masked"]["radiant"]), set(range(5)))
+        self.assertEqual(result["masked"]["dire"], {})
+
+    def test_live_steam_performance_monitor_over_radiant(self):
+        # Живой кадр PrintWindow: монитор Steam рисуется внутри кадра Dota, съёмка окна его не убирает.
+        result = read(load_strip("steam_9129668942.strip.xz"), self.refs)
+        self.assertEqual(result["slots"], STEAM_TRUTH)
         self.assertEqual(set(result["masked"]["radiant"]), set(range(5)))
         self.assertEqual(result["masked"]["dire"], {})
 

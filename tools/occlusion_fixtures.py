@@ -19,9 +19,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import screen_draft as sd  # noqa: E402
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "fixtures", "occlusion")
-STRIPS = {"topbar_9129596070_last.bmp": "osd_9129596070.strip.xz",   # счётчик RTSS поверх пяти портретов Radiant
+STRIPS = {"topbar_9129596070_last.bmp": "osd_9129596070.strip.xz",   # монитор Steam поверх пяти портретов Radiant
           "topbar_9129596070.bmp": "osd_empty_9129596070.strip.xz",  # тот же счётчик над пустыми слотами
-          "topbar_9129593361_last.bmp": "clean_9129593361.strip.xz"}  # без оверлея: основа для синтетики
+          "topbar_9129593361_last.bmp": "clean_9129593361.strip.xz",  # без оверлея: основа для синтетики
+          "topbar_9129668942_steam-monitor_strategy.bmp": "steam_9129668942.strip.xz"}  # лобби 09.12, монитор Steam
 
 
 def slots_only(image):
