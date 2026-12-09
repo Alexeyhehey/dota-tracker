@@ -1,10 +1,12 @@
-"""Страница оператора /admin: только сводки по неделям, без списков игроков и их действий."""
+"""Страницы оператора: /admin — сводка (гости, игроки, клиенты, воронка, источники, удержание, недельная таблица),
+/admin/players — таблица игроков, /admin/players/<account_id> — карточка игрока (мини-CRM). Только role=admin."""
 import html
 import json
 import statistics
 import time
+import urllib.parse
 
-from . import backup, beta, budget
+from . import accounts, backup, beta, budget, crm, pipeline
 
 DAY = 86400
 WEEKS = 12
@@ -176,13 +178,14 @@ def invites_section(db, base_url="", now=None):
             % (beta.seats_taken(db), conf["seats"], mode, budget.used(db, now), conf["opendota_day"], rows))
 
 
-def page(db, now=None, base_url=""):
+def page(db, now=None, base_url="", cfg=None):
     """HTML-тело страницы (вставляется в общий шаблон сервера)."""
     m = metrics(db, now)
     weeks = m["weeks"]
     head = "".join("<th>%s</th>" % _date(w) for w in weeks)
-    parts = ['<p class="muted">Только сводки по неделям (начало недели — понедельник). В очереди задач: %d.</p>'
-             % m["queue"], "<p>%s</p>" % html.escape(backup_line(m["backup"]))]
+    parts = [overview_html(db, now, cfg), '<h2 style="margin-top:24px">По неделям</h2>'
+             '<p class="muted">Начало недели — понедельник. В очереди задач: %d.</p>' % m["queue"],
+             "<p>%s</p>" % html.escape(backup_line(m["backup"]))]
     for title, rows in ROWS:
         body = "".join("<tr><th>%s</th>%s</tr>" % (html.escape(label), "".join(
             "<td>%s</td>" % html.escape(str(m[key].get(w, "—"))) for w in weeks)) for label, key in rows)
@@ -191,3 +194,434 @@ def page(db, now=None, base_url=""):
                      % (html.escape(title), head, body))
     parts.append(invites_section(db, base_url, now))
     return "<h2>Оператор</h2>" + "".join(parts)
+
+
+# ---------- мини-CRM: сводка, игроки, карточка ----------
+
+STAGES = (("login", "Вошёл"), ("consent", "Принял условия"), ("client", "Клиент привязан"),
+          ("match", "Первый матч разобран"), ("overlay", "Матч с оверлеем"), ("goal", "Цель выполнена"))
+STAGE_NAMES = dict(STAGES)
+STATUS_NAMES = {"new": "новый", "contacted": "написали", "active": "активный", "tester": "тестер",
+                "churned": "ушёл"}
+RETENTION_WEEKS = 8
+COHORTS = 12
+TOP = 10
+GAME_MODES = {23: "Turbo", 18: "Ability Draft", 20: "All Random Deathmatch", 21: "1v1 Mid", 19: "Event"}
+STEAM_PROFILE = "https://steamcommunity.com/profiles/%d"
+OPENDOTA = "https://www.opendota.com/players/%d"
+SORTS = ("name", "created", "last", "source", "stage", "client", "matches", "status")
+
+
+def _e(v):
+    return html.escape("" if v is None else str(v))
+
+
+def _dt(t, fmt="%d.%m.%Y"):
+    return time.strftime(fmt, time.gmtime(t)) if t else "—"
+
+
+def _share(part, whole):
+    return "—" if not whole else "%d %%" % round(100 * part / whole)
+
+
+def traffic(db, today, days):
+    """Гости за days суток по сегодня включительно: visits (хиты), uniques (сумма суточных уникальных — за неделю
+    и месяц это оценка сверху: ключ меняется каждые сутки), разрезы section/ref/utm по уникальным."""
+    out = {"visits": 0, "uniques": 0, "section": {}, "ref": {}, "utm": {}}
+
+    def add(kind, key, visits, uniques):
+        if kind == "all":
+            out["visits"] += visits
+            out["uniques"] += uniques
+        elif kind in out:
+            out[kind][key] = out[kind].get(key, 0) + uniques
+
+    for r in db.execute("SELECT kind, key, visits, uniques FROM traffic_daily WHERE day >= ? AND day < ?",
+                        (today - days + 1, today)):
+        add(*r)
+    row = db.execute("SELECT COALESCE(SUM(n), 0), COUNT(DISTINCT hash) FROM visits WHERE day=?", (today,)).fetchone()
+    add("all", "", row[0], row[1])
+    for kind in ("section", "ref", "utm"):
+        for r in db.execute("SELECT %s, COUNT(DISTINCT hash) FROM visits WHERE day=? GROUP BY %s" % (kind, kind),
+                            (today,)):
+            if kind != "utm" or r[0]:
+                add(kind, r[0], 0, r[1])
+    return out
+
+
+def _stage(steps):
+    """Последний шаг воронки, пройденный подряд от входа."""
+    reached = "login"
+    for key, _ in STAGES:
+        if not steps[key]:
+            break
+        reached = key
+    return reached
+
+
+def player_rows(cfg, db, now=None):
+    """Строка на каждого игрока (без удалённых): всё для таблицы /admin/players и воронки. Запросы — по таблицам
+    целиком, не по игроку; матчи — из users.matches (пишет sync), пусто — один раз из снимка."""
+    now = int(now if now is not None else time.time())
+    users = db.execute("SELECT * FROM users WHERE deleted IS NULL").fetchall()
+    devs = {}
+    for r in db.execute("SELECT user_id, revoked, last_seen, version, created FROM devices"):
+        devs.setdefault(r["user_id"], []).append(r)
+    overlay = {r[0] for r in db.execute("SELECT DISTINCT u.id FROM events e JOIN users u ON u.account_id = "
+                                        "e.account_id WHERE e.kind='gsi_ok'")}
+    overlay |= {r[0] for r in db.execute("SELECT DISTINCT user_id FROM usage WHERE kind='overlay_match' "
+                                         "AND user_id IS NOT NULL")}
+    goal = {r[0] for r in db.execute("SELECT DISTINCT user_id FROM usage WHERE kind='goal_result' AND props LIKE ?",
+                                     ('%"met": true%',))}
+    last_day = {r[0]: r[1] for r in db.execute("SELECT user_id, MAX(day) FROM user_days GROUP BY user_id")}
+    rows = []
+    for u in users:
+        matches, new = u["matches"], u["new_matches"]
+        if matches is None and cfg is not None:
+            snap = pipeline.matches(cfg, u["account_id"])
+            if snap is not None:
+                matches, new = crm.match_counts(snap, u["created"])
+                db.execute("UPDATE users SET matches=?, new_matches=? WHERE id=?", (matches, new, u["id"]))
+        ds = devs.get(u["id"], [])
+        live = [d for d in ds if not d["revoked"]]
+        client = max(live, key=lambda d: (d["last_seen"] or 0, d["created"]), default=None)
+        steps = {"login": True, "consent": bool(u["consent_version"]), "client": bool(ds), "match": (new or 0) > 0,
+                 "overlay": u["id"] in overlay, "goal": u["id"] in goal}
+        last = max(u["last_seen"], (last_day.get(u["id"]) or 0) * DAY)
+        rows.append({"id": u["id"], "account_id": u["account_id"], "steam_id": u["steam_id"], "name": u["name"],
+                     "avatar": u["avatar"], "created": u["created"], "last": last, "source": u["source"] or "",
+                     "steps": steps, "stage": _stage(steps), "matches": matches, "new_matches": new,
+                     "client_version": client["version"] if client else None,
+                     "client_seen": client["last_seen"] if client else None, "status": u["crm_status"] or "new",
+                     "seat": u["beta"] is not None})
+    return rows
+
+
+def overview(cfg, db, now=None):
+    """Все цифры сводки /admin (тест — tests/backend/test_crm.py: каждая цифра на фикстурной базе)."""
+    now = int(now if now is not None else time.time())
+    today = now // DAY
+    crm.prune(db, now)  # визиты прошлых суток — в traffic_daily, даже если гостей сегодня ещё не было
+    out = {"guests": {n: traffic(db, today, n) for n in (1, 7, 30)}}
+    rows = player_rows(cfg, db, now)
+    out["players"] = len(rows)
+    out["new"] = {n: sum(1 for r in rows if r["created"] // DAY > today - n) for n in (1, 7, 30)}
+    out["active"] = {n: db.execute("SELECT COUNT(DISTINCT user_id) FROM user_days WHERE day > ?",
+                                   (today - n,)).fetchone()[0] for n in (1, 7, 30)}
+    out["seats"] = (beta.seats_taken(db), beta.settings()["seats"])
+    live = db.execute("SELECT version, last_seen FROM devices WHERE revoked=0 AND last_seen >= ?",
+                      (now - 7 * DAY,)).fetchall()
+    out["clients"] = {"7d": len(live), "24h": sum(1 for r in live if r["last_seen"] >= now - DAY),
+                      "versions": {}}
+    for r in live:
+        key = r["version"] or "?"
+        out["clients"]["versions"][key] = out["clients"]["versions"].get(key, 0) + 1
+    cohort = [r for r in rows if r["created"] >= now - 30 * DAY]
+    order = [k for k, _ in STAGES]
+    out["funnel"] = [("guests", out["guests"][30]["uniques"])] + [
+        (key, sum(1 for r in cohort if order.index(r["stage"]) >= i)) for i, key in enumerate(order)]
+    sources = {}
+    for r in rows:
+        key = r["source"] or "—"
+        sources[key] = sources.get(key, 0) + 1
+    out["signup_sources"] = sorted(sources.items(), key=lambda x: (-x[1], x[0]))[:TOP]
+    g = out["guests"][30]
+    out["guest_sources"] = sorted(((k, v) for k, v in g["ref"].items() if k != crm.INTERNAL),
+                                  key=lambda x: (-x[1], x[0]))[:TOP]
+    out["guest_utm"] = sorted(g["utm"].items(), key=lambda x: (-x[1], x[0]))[:TOP]
+    out["guest_sections"] = sorted(g["section"].items(), key=lambda x: (-x[1], x[0]))
+    out["retention"] = retention(db, rows, today)
+    return out
+
+
+def retention(db, rows, today):
+    """Недельные когорты по неделе входа (последние 12): [(неделя, игроков, [доля активных на неделе 1..8 или
+    None — неделя ещё не началась])]. Активен — есть строка user_days (сайт или клиент) в ту неделю."""
+    first = week_start(today) - 7 * (COHORTS - 1)
+    days = {}
+    for r in db.execute("SELECT user_id, day FROM user_days WHERE day >= ?", (first,)):
+        days.setdefault(r[0], set()).add(r[1])
+    cohorts = {}
+    for r in rows:
+        w = week_start(r["created"] // DAY)
+        if w >= first:
+            cohorts.setdefault(w, []).append(r["id"])
+    out = []
+    for w in sorted(cohorts, reverse=True):
+        ids, cells = cohorts[w], []
+        for k in range(1, RETENTION_WEEKS + 1):
+            lo = w + 7 * k
+            if lo > today:
+                cells.append(None)
+                continue
+            n = sum(1 for uid in ids if any(lo <= d < lo + 7 for d in days.get(uid, ())))
+            cells.append((n, len(ids)))
+        out.append((w, len(ids), cells))
+    return out
+
+
+def _source_name(key):
+    return "прямой заход" if key == "" else key
+
+
+def _kv_table(title, items, empty="пока нет"):
+    body = "".join("<tr><td>%s</td><td class=\"r\">%d</td></tr>" % (_e(k), v) for k, v in items)
+    return ('<div><h3>%s</h3><table><tbody>%s</tbody></table></div>' % (_e(title), body or
+                                                                       "<tr><td class=\"muted\">%s</td></tr>" % empty))
+
+
+def overview_html(db, now=None, cfg=None):
+    o = overview(cfg, db, now)
+    g = o["guests"]
+    c = o["clients"]
+    versions = ", ".join("%s: %d" % (k, v) for k, v in sorted(c["versions"].items(), key=lambda x: (-x[1], x[0])))
+    cards = [("Гости сегодня", "%d" % g[1]["uniques"], "хитов %d" % g[1]["visits"]),
+             ("Гости за 7 дней", "%d" % g[7]["uniques"], "хитов %d" % g[7]["visits"]),
+             ("Гости за 30 дней", "%d" % g[30]["uniques"], "хитов %d" % g[30]["visits"]),
+             ("Новые входы", "%d / %d / %d" % (o["new"][1], o["new"][7], o["new"][30]), "сегодня / 7 д / 30 д"),
+             ("Активные игроки", "%d / %d / %d" % (o["active"][1], o["active"][7], o["active"][30]),
+              "сегодня / 7 д / 30 д"),
+             ("Игроков всего", "%d" % o["players"], "места беты: %d из %d" % o["seats"]),
+             ("Живые клиенты", "%d / %d" % (c["7d"], c["24h"]), "7 д / 24 ч; " + (versions or "версий нет"))]
+    tiles = "".join('<tr><th>%s</th><td class="r"><b>%s</b></td><td class="muted">%s</td></tr>' % (_e(a), _e(b), _e(n))
+                    for a, b, n in cards)
+    names = dict(STAGES, guests="Гости (уникальные)")
+    funnel, prev = [], None
+    for key, n in o["funnel"]:
+        funnel.append("<tr><th>%s</th><td class=\"r\">%d</td><td class=\"r\">%s</td></tr>" % (
+            _e(names[key]), n, "" if prev is None else _share(n, prev)))
+        prev = n
+    head = "".join("<th class=\"r\">%d</th>" % k for k in range(1, RETENTION_WEEKS + 1))
+    ret = "".join("<tr><th>%s</th><td class=\"r\">%d</td>%s</tr>" % (_date(w), n, "".join(
+        "<td class=\"r\">%s</td>" % ("" if cell is None else "%s<span class=\"muted\"> %d</span>" % (
+            _share(*cell), cell[0])) for cell in cells)) for w, n, cells in o["retention"])
+    sources = "".join((
+        _kv_table("Источники гостей, 30 д", [(_source_name(k), v) for k, v in o["guest_sources"]]),
+        _kv_table("utm_source, 30 д", o["guest_utm"]),
+        _kv_table("Разделы, 30 д", o["guest_sections"]),
+        _kv_table("Источники регистраций", o["signup_sources"])))
+    grid = 'style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px"'
+    return ('<p><a class="btn" href="/admin/players">Игроки →</a></p>'
+            '<section class="panel" style="margin-top:16px;overflow-x:auto"><h2>Сводка</h2><table><tbody>%s</tbody>'
+            '</table><p class="muted">Гости — без cookie, по суточному ключу (не люди: за 7 и 30 дней это сумма '
+            'суточных). «Не отслеживать», боты и вошедшие игроки не считаются.</p></section>'
+            '<section class="panel" style="margin-top:16px;overflow-x:auto"><h2>Воронка за 30 дней</h2>'
+            '<p class="muted">Игроки, вошедшие за 30 дней; шаг считается, если пройдены все прошлые. %% — от прошлого '
+            'шага.</p><table><tbody>%s</tbody></table></section>'
+            '<section class="panel" style="margin-top:16px;overflow-x:auto"><h2>Источники</h2><div %s>%s</div></section>'
+            '<section class="panel" style="margin-top:16px;overflow-x:auto"><h2>Удержание по неделе входа</h2>'
+            '<p class="muted">Доля игроков когорты, заходивших на сайт или в клиент на N-й неделе после недели '
+            'входа.</p><table><thead><tr><th>Неделя</th><th class="r">Игроков</th>%s</tr></thead><tbody>%s</tbody>'
+            '</table></section>' % (tiles, "".join(funnel), grid, sources, head, ret))
+
+
+def _query(params, **over):
+    q = {k: v for k, v in {**params, **over}.items() if v}
+    return "?" + urllib.parse.urlencode(q) if q else ""
+
+
+def players_html(cfg, db, params, now=None):
+    """/admin/players: все игроки; сортировка ?sort=<колонка>&dir=asc|desc, фильтр ?stage= и ?status=."""
+    rows = player_rows(cfg, db, now)
+    stage, status = params.get("stage", ""), params.get("status", "")
+    if stage in STAGE_NAMES:
+        rows = [r for r in rows if r["stage"] == stage]
+    if status in STATUS_NAMES:
+        rows = [r for r in rows if r["status"] == status]
+    sort = params.get("sort") if params.get("sort") in SORTS else "last"
+    desc = params.get("dir", "desc") != "asc"
+    order = [k for k, _ in STAGES]
+    key = {"name": lambda r: (r["name"] or "").lower(), "created": lambda r: r["created"],
+           "last": lambda r: r["last"], "source": lambda r: r["source"], "stage": lambda r: order.index(r["stage"]),
+           "client": lambda r: r["client_seen"] or 0, "matches": lambda r: r["matches"] or 0,
+           "status": lambda r: r["status"]}[sort]
+    rows.sort(key=lambda r: (key(r), r["account_id"]), reverse=desc)
+    base = {"stage": stage if stage in STAGE_NAMES else "", "status": status if status in STATUS_NAMES else ""}
+    cols = (("name", "Игрок"), ("created", "Вход"), ("last", "Последний визит"), ("source", "Источник"),
+            ("stage", "Стадия"), ("client", "Клиент"), ("matches", "Матчей"), ("status", "Статус"))
+    head = "".join('<th><a href="/admin/players%s">%s%s</a></th>' % (
+        _e(_query(base, sort=c, dir="asc" if c == sort and desc else "desc")), _e(t),
+        (" ↓" if desc else " ↑") if c == sort else "") for c, t in cols)
+    body = []
+    for r in rows:
+        avatar = ('<img src="%s" alt="" width="24" height="24" style="vertical-align:middle;border-radius:4px"> '
+                  % _e(r["avatar"]) if (r["avatar"] or "").startswith(pipeline.AVATAR_PREFIX) else "")
+        client = ("%s, %s" % (r["client_version"] or "?", _dt(r["client_seen"], "%d.%m %H:%M"))
+                  if r["client_seen"] or r["client_version"] else ("отозван/не на связи" if r["steps"]["client"]
+                                                                   else "—"))
+        body.append('<tr><td>%s<a href="/admin/players/%d">%s</a> <a class="muted" href="%s">Steam</a> '
+                    '<a class="muted" href="/u/%d/">сайт</a></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td>'
+                    '<td>%s</td><td class="r">%s</td><td>%s</td></tr>' % (
+                        avatar, r["account_id"], _e(r["name"] or r["account_id"]),
+                        STEAM_PROFILE % r["steam_id"], r["account_id"], _dt(r["created"]),
+                        _dt(r["last"]), _e(r["source"] or "—"), _e(STAGE_NAMES[r["stage"]]),
+                        _e(client), "—" if r["matches"] is None else r["matches"], _e(STATUS_NAMES[r["status"]])))
+    options = lambda names, chosen: "".join('<option value="%s"%s>%s</option>' % (  # noqa: E731
+        _e(k), " selected" if k == chosen else "", _e(v)) for k, v in [("", "все")] + list(names.items()))
+    form = ('<form method="get" action="/admin/players"><input type="hidden" name="sort" value="%s">'
+            '<input type="hidden" name="dir" value="%s"> Стадия <select name="stage">%s</select> '
+            'Статус <select name="status">%s</select> <button>Показать</button></form>'
+            % (_e(sort), "desc" if desc else "asc", options(STAGE_NAMES, stage), options(STATUS_NAMES, status)))
+    return ('<p><a href="/admin">← Сводка</a></p><h2>Игроки: %d</h2>%s'
+            '<section class="panel" style="margin-top:16px;overflow-x:auto"><table><thead><tr>%s</tr></thead>'
+            '<tbody>%s</tbody></table></section>' % (len(rows), form, head, "".join(body)))
+
+
+def _hero_names(cfg):
+    index = accounts.catalog_index(cfg) or {}
+    heroes = index.get("heroes") if isinstance(index.get("heroes"), dict) else {}
+    return {k: v.get("name") for k, v in heroes.items() if isinstance(v, dict) and isinstance(v.get("name"), str)}
+
+
+def card(cfg, db, account_id, now=None):
+    """Данные карточки игрока или None (нет такого)."""
+    now = int(now if now is not None else time.time())
+    u = db.execute("SELECT * FROM users WHERE account_id=?", (account_id,)).fetchone()
+    if u is None:
+        return None
+    uid, first = u["id"], now // DAY - crm.KEEP_DAYS
+    out = {"user": dict(u)}
+    out["invite"] = [dict(r) for r in db.execute("SELECT code, note, used_at FROM invites WHERE used_by=?", (uid,))]
+    out["devices"] = [dict(r) for r in db.execute(
+        "SELECT name, version, created, last_seen, revoked FROM devices WHERE user_id=? ORDER BY created DESC", (uid,))]
+    out["pool"] = accounts.pool(db, uid)
+    snap = pipeline.snapshot(cfg, account_id) or {}
+    matches = [m for m in snap.get("matches") or [] if isinstance(m, dict) and type(m.get("t")) is int]
+    matches.sort(key=lambda m: -m["t"])
+    out["matches"] = {"total": len(matches), "new": sum(1 for m in matches if m["t"] >= u["created"]),
+                      "special": sum(1 for m in matches if m.get("gm") is not None), "last": matches[:10]}
+    usage_rows = db.execute("SELECT day, kind, props FROM usage WHERE user_id=? AND day >= ?", (uid, first)).fetchall()
+    goals = {"shown": 0, "checked": 0, "met": 0}
+    errors = []
+    for r in usage_rows:
+        p = _props(r["props"])
+        if r["kind"] == "goal_shown":
+            goals["shown"] += 1
+        elif r["kind"] == "goal_result":
+            goals["checked"] += 1
+            goals["met"] += p.get("met") is True
+        elif r["kind"] == "client_error":
+            errors.append((r["day"], p))
+    out["goals"] = goals
+    out["errors"] = sorted(errors, key=lambda x: -x[0])[:20]
+    from .app import status as sync_status  # app импортирует admin: здесь — поздно, без цикла при загрузке
+    out["sync"] = sync_status(db, account_id)
+    out["jobs"] = [dict(r) for r in db.execute(
+        "SELECT kind, state, error, attempts, created, finished FROM jobs WHERE key=? OR key GLOB ? "
+        "ORDER BY id DESC LIMIT 10", (str(account_id), "%d:*" % account_id))]
+    out["failed"] = db.execute("SELECT COUNT(*) FROM jobs WHERE state='failed' AND (key=? OR key GLOB ?)",
+                               (str(account_id), "%d:*" % account_id)).fetchone()[0]
+    out["notes"] = [dict(r) for r in db.execute("SELECT t, text FROM admin_notes WHERE user_id=? ORDER BY t DESC, id DESC",
+                                                (uid,))]
+    out["timeline"] = timeline(db, u, usage_rows, out["devices"], out["notes"], first)
+    return out
+
+
+def timeline(db, u, usage_rows, devs, notes, first):
+    """{день: [строки]} за 90 дней: вход, сайт/клиент, визиты по разделам, матчи с оверлеем, цели, ошибки,
+    сборы, новые матчи, привязка клиента, заметки."""
+    days = {}
+
+    def add(day, text, n=1):
+        if day >= first:
+            bucket = days.setdefault(day, {})
+            bucket[text] = bucket.get(text, 0) + n
+
+    add(u["created"] // DAY, "вход (регистрация)")
+    for r in db.execute("SELECT day, site, client FROM user_days WHERE user_id=? AND day >= ?", (u["id"], first)):
+        if r["site"]:
+            add(r["day"], "сайт")
+        if r["client"]:
+            add(r["day"], "клиент на связи")
+    names = {"overlay_match": "матч с оверлеем", "goal_shown": "цель показана", "client_error": "ошибка клиента"}
+    for r in usage_rows:
+        p = _props(r["props"])
+        if r["kind"] == "visit":
+            add(r["day"], "раздел %s" % p.get("section", "?"))
+        elif r["kind"] == "goal_result":
+            add(r["day"], "цель выполнена" if p.get("met") is True else "цель не выполнена")
+        elif r["kind"] == "client_update":
+            add(r["day"], "обновление клиента → %s%s" % (p.get("to", "?"), "" if p.get("ok") else " (сбой)"))
+        elif r["kind"] in names:
+            add(r["day"], names[r["kind"]])
+    ev = {"synced": "сбор матчей", "match_seen": "новый матч", "gsi_ok": "первый матч с оверлеем",
+          "analyzed": "разбор"}
+    for r in db.execute("SELECT t, kind FROM events WHERE account_id=? AND t >= ?", (u["account_id"], first * DAY)):
+        if r["kind"] in ev:
+            add(r["t"] // DAY, ev[r["kind"]])
+    for d in devs:
+        add(d["created"] // DAY, "привязан клиент «%s»" % (d["name"] or "?"))
+    for n in notes:
+        add(n["t"] // DAY, "заметка администратора")
+    return {d: sorted(v.items()) for d, v in days.items()}
+
+
+def card_html(cfg, db, account_id, now=None):
+    c = card(cfg, db, account_id, now)
+    if c is None:
+        return None
+    u = c["user"]
+    names = _hero_names(cfg)
+    hero = lambda h: names.get(str(h)) or "герой %s" % h  # noqa: E731
+    avatar = ('<img src="%s" alt="" width="64" height="64" style="border-radius:8px;float:left;margin-right:16px">'
+              % _e(u["avatar"]) if (u["avatar"] or "").startswith(pipeline.AVATAR_PREFIX) else "")
+    invite = "; ".join("%s (%s)" % (i["note"] or i["code"], _dt(i["used_at"])) for i in c["invite"]) or "—"
+    status_opts = "".join('<option value="%s"%s>%s</option>' % (k, " selected" if k == u["crm_status"] else "", v)
+                          for k, v in STATUS_NAMES.items())
+    head = ('%s<h2>%s</h2><p><a href="%s">Steam</a> · <a href="%s">OpenDota</a> · <a href="/u/%d/">профиль на сайте</a>'
+            ' · id %d</p><p>Вход %s · последний визит %s · место в бете: %s · согласие: %s · приглашение: %s · '
+            'источник: %s · язык: %s · видимость: %s%s</p>'
+            '<form method="post" action="/admin/players/%d/status">Статус <select name="status">%s</select> '
+            '<button>Сохранить</button></form>' % (
+                avatar, _e(u["name"] or u["account_id"]), STEAM_PROFILE % u["steam_id"], OPENDOTA % u["account_id"],
+                u["account_id"], u["account_id"], _dt(u["created"]), _dt(u["last_seen"], "%d.%m.%Y %H:%M"),
+                _dt(u["beta"]) if u["beta"] else "нет (лист ожидания)", _e(u["consent_version"] or "нет"), _e(invite),
+                _e(u["source"] or "—"), _e(u["lang"]), _e(u["visibility"]),
+                " · <b>удаляется с %s</b>" % _dt(u["deleted"]) if u["deleted"] else "", u["account_id"], status_opts))
+    devs = "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+        _e(d["name"] or "—"), _e(d["version"] or "?"), _dt(d["created"]), _dt(d["last_seen"], "%d.%m.%Y %H:%M"),
+        "отозвано" if d["revoked"] else "активно") for d in c["devices"])
+    pool = "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+        _e(hero(p["hero_id"])), _e(p["pos"]), _e(p["source"]),
+        _e(", ".join(p["build"]) if isinstance(p.get("build"), list) else p.get("build") or "авто")) for p in c["pool"])
+    m = c["matches"]
+    last = "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+        _dt(x["t"], "%d.%m %H:%M"), _e(hero(x.get("hero"))),
+        {True: "победа", False: "поражение"}.get(x.get("win"), "—"),
+        _e(GAME_MODES.get(x.get("gm"), "режим %s" % x.get("gm")) if x.get("gm") is not None else ""),
+        '<a href="https://www.opendota.com/matches/%d">%d</a>' % (x["id"], x["id"]) if type(x.get("id")) is int else "")
+        for x in m["last"])
+    s, g = c["sync"], c["goals"]
+    jobs_rows = "".join("<tr><td>%s</td><td>%s</td><td>%d</td><td>%s</td><td>%s</td></tr>" % (
+        _e(j["kind"]), _e(j["state"]), j["attempts"], _dt(j["finished"] or j["created"], "%d.%m %H:%M"),
+        _e((j["error"] or "")[:120])) for j in c["jobs"])
+    errors = "".join("<li>%s: %s / %s / %s</li>" % (_date(d), _e(p.get("version", "?")), _e(p.get("place")),
+                                                     _e(p.get("code"))) for d, p in c["errors"]) or "<li>нет</li>"
+    tl = "".join("<tr><th>%s</th><td style=\"white-space:normal\">%s</td></tr>" % (
+        time.strftime("%d.%m.%Y", time.gmtime(d * DAY)),
+        _e(", ".join(t if n == 1 else "%s ×%d" % (t, n) for t, n in items)))
+        for d, items in sorted(c["timeline"].items(), reverse=True))
+    notes = "".join("<li><span class=\"muted\">%s</span> %s</li>" % (_dt(n["t"], "%d.%m.%Y %H:%M"),
+                                                                      _e(n["text"]).replace("\n", "<br>"))
+                    for n in c["notes"]) or "<li class=\"muted\">пока нет</li>"
+    panel = '<section class="panel" style="margin-top:16px;overflow-x:auto"><h2>%s</h2>%s</section>'
+    return "".join((
+        '<p><a href="/admin/players">← Игроки</a></p>', panel % ("Игрок", head),
+        panel % ("Устройства", "<table><thead><tr><th>Имя</th><th>Версия</th><th>Создано</th><th>На связи</th>"
+                 "<th></th></tr></thead><tbody>%s</tbody></table>" % (devs or "<tr><td>нет</td></tr>")),
+        panel % ("Пул героев и сборки", "<table><thead><tr><th>Герой</th><th>Позиция</th><th>Пул</th>"
+                 "<th>Сборка</th></tr></thead><tbody>%s</tbody></table>" % (pool or "<tr><td>пусто</td></tr>")),
+        panel % ("Матчи", "<p>Всего в снимке %d, после входа %d, особых режимов %d.</p><table><tbody>%s</tbody>"
+                 "</table>" % (m["total"], m["new"], m["special"], last)),
+        panel % ("Цели (90 дней)", "<p>Показано %d, проверено %d, выполнено %d.</p>" % (
+            g["shown"], g["checked"], g["met"])),
+        panel % ("Сбор", "<p>Последний сбор: %s. В очереди: %s. Ошибка: %s. Задач с ошибкой: %d.</p><table><tbody>%s"
+                 "</tbody></table>" % (_dt(s["synced"], "%d.%m.%Y %H:%M"), "да" if s["queued"] else "нет",
+                                       _e(s["error"] or "нет"), c["failed"], jobs_rows)),
+        panel % ("Ошибки клиента и обращения", "<ul>%s</ul><p class=\"muted\">«Сообщить о проблеме» в клиенте "
+                 "открывает форму GitHub Issues — сервер эти обращения не получает.</p>" % errors),
+        panel % ("Таймлайн за 90 дней", "<table><tbody>%s</tbody></table>" % tl),
+        panel % ("Заметки администратора", "<ul>%s</ul><form method=\"post\" action=\"/admin/players/%d/note\">"
+                 "<textarea name=\"text\" rows=\"3\" maxlength=\"%d\" style=\"width:100%%\"></textarea>"
+                 "<p><button>Добавить заметку</button></p></form><p class=\"muted\">Игрок видит заметки в выгрузке "
+                 "своих данных.</p>" % (notes, u["account_id"], crm.NOTE_MAX))))

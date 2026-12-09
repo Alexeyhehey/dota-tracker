@@ -12,7 +12,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG = os.path.join(ROOT, "tools", "beta.json")
-CONSENT_VERSION = "2026-12-09"  # версия условий и политики (docs/terms, docs/privacy); новая — новая дата
+CONSENT_VERSION = "2026-12-10"  # версия условий и политики (docs/terms, docs/privacy); новая — новая дата
 DEFAULTS = {"seats": 25, "new_per_day": 8, "open": False, "opendota_day": 2200}
 CODE = re.compile(r"^[A-Za-z0-9_-]{8,32}$")
 NOTE_MAX = 200

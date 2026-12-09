@@ -6,7 +6,7 @@ import subprocess
 import sys
 import time
 
-from . import accounts, backup, beta, budget, jobs, usage
+from . import accounts, backup, beta, budget, crm, jobs, usage
 from . import db as dbm
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -195,6 +195,7 @@ def sync(cfg, db, account_id, run=run, *, refetch=None):
                 if m["id"] not in known:
                     event(db, account_id, "match_seen", m["id"], {"ended": m["t"] + (m.get("dur") or 0)})
     save_profile(cfg, db, account_id)
+    crm.save_match_counts(db, account_id, matches(cfg, account_id))  # матчи для /admin без чтения снимков
     accounts.save_auto_pool(cfg, db, account_id)
     run(cfg, account_id, "draft.py", ["build"])
     event(db, account_id, "synced")

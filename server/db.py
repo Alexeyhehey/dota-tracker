@@ -84,6 +84,41 @@ def _migration7(db):
 MIGRATIONS.append(_migration7)  # тест — TestMigration7
 
 
+def _migration8(db):
+    """Мини-CRM /admin: источник регистрации и статус игрока, матчи из снимка, версия и связь клиента, дни
+    активности игрока (user_days), заметки администратора, обезличенный счёт гостей (visits живёт ≤ 2 суток,
+    дальше только traffic_daily). user_days заполняется из прошлой статистики usage и дня регистрации."""
+    _add_column(db, "users", "source", "TEXT")
+    _add_column(db, "users", "crm_status", "TEXT NOT NULL DEFAULT 'new'")
+    _add_column(db, "users", "matches", "INTEGER")       # матчей в снимке после последнего сбора
+    _add_column(db, "users", "new_matches", "INTEGER")   # из них сыгранных после входа
+    _add_column(db, "devices", "last_seen", "INTEGER")
+    _add_column(db, "devices", "version", "TEXT")
+    db.execute("CREATE TABLE IF NOT EXISTS user_days (user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, "
+               "day INTEGER NOT NULL, site INTEGER NOT NULL DEFAULT 0, client INTEGER NOT NULL DEFAULT 0, "
+               "PRIMARY KEY (user_id, day))")
+    db.execute("CREATE INDEX IF NOT EXISTS user_days_day ON user_days(day)")
+    db.execute("CREATE TABLE IF NOT EXISTS admin_notes (id INTEGER PRIMARY KEY, "
+               "user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, t INTEGER NOT NULL, text TEXT NOT NULL)")
+    db.execute("CREATE INDEX IF NOT EXISTS admin_notes_user ON admin_notes(user_id, t)")
+    db.execute("CREATE TABLE IF NOT EXISTS visits (day INTEGER NOT NULL, hash TEXT NOT NULL, section TEXT NOT NULL, "
+               "ref TEXT NOT NULL DEFAULT '', utm TEXT NOT NULL DEFAULT '', n INTEGER NOT NULL DEFAULT 1, "
+               "PRIMARY KEY (day, hash, section))")
+    db.execute("CREATE TABLE IF NOT EXISTS traffic_daily (day INTEGER NOT NULL, kind TEXT NOT NULL, "
+               "key TEXT NOT NULL DEFAULT '', visits INTEGER NOT NULL, uniques INTEGER NOT NULL, "
+               "PRIMARY KEY (day, kind, key))")
+    db.execute("INSERT INTO user_days(user_id, day, site, client) "
+               "SELECT user_id, day, MAX(CASE WHEN kind IN ('visit', 'goal_shown') THEN 1 ELSE 0 END), "
+               "MAX(CASE WHEN kind IN ('overlay_match', 'client_error', 'client_update') THEN 1 ELSE 0 END) "
+               "FROM usage WHERE user_id IN (SELECT id FROM users) GROUP BY user_id, day "
+               "ON CONFLICT(user_id, day) DO NOTHING")
+    db.execute("INSERT INTO user_days(user_id, day, site) SELECT id, created / 86400, 1 FROM users WHERE 1 = 1 "
+               "ON CONFLICT(user_id, day) DO UPDATE SET site=1")
+
+
+MIGRATIONS.append(_migration8)  # тест — tests/backend/test_crm.py TestMigration8
+
+
 def connect(path):
     """Новое соединение (одно на поток). Автокоммит: транзакции — явным BEGIN."""
     db = sqlite3.connect(path, timeout=5, isolation_level=None)

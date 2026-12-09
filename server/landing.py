@@ -13,6 +13,7 @@ import json
 import os
 import re
 import struct
+import urllib.parse
 
 from . import accounts, pipeline, texts
 
@@ -155,15 +156,18 @@ def head(lang, base):
   <link rel="stylesheet" href="{CSS[1]}">"""
 
 
-def page(lang, base, url, site):
-    """Главная на языке lang; url — адрес настоящего разбора (или None), site — папка docs/ со снимками."""
+def page(lang, base, url, site, src=""):
+    """Главная на языке lang; url — адрес настоящего разбора (или None), site — папка docs/ со снимками;
+    src — источник захода (crm.source_of: utm:… / ref:…): едет в ссылке входа, чтобы записать источник
+    регистрации без cookie."""
     def t(key):
         return texts.tr(lang, key)
+    auth = "/auth/steam?lang=%s" % lang + ("&amp;src=" + html.escape(urllib.parse.quote(src, safe=":")) if src else "")
     current = ' aria-current="page"'
     switch = "".join('<a href="%s" hreflang="%s" lang="%s"%s>%s</a>' % (
         href, code, code, current if code == lang else "", code.upper()) for code, href in (("ru", "/?lang=ru"),
                                                                                          ("en", "/en?lang=en")))
-    login = f'<a class="btn" href="/auth/steam?lang={lang}">{t("landing.login")}</a>'
+    login = f'<a class="btn" href="{auth}">{t("landing.login")}</a>'
     look = f'<a class="btn-quiet" href="{html.escape(url)}">{t("landing.look")}</a>' if url else ""
     game = figure(site, lang, "game", "shot-game", lazy=False, mobile=True)
     panels = "".join(figure(site, lang, name, "shot-panel") for name in ("draft", "strategy", "midgame"))
@@ -180,7 +184,7 @@ def page(lang, base, url, site):
   <a class="brand" href="{"/en" if lang == "en" else "/"}">DotaImprove</a>
   <nav class="landing-nav" aria-label="{t("landing.nav")}">
     <span class="lang-switch">{switch}</span>
-    <a href="/auth/steam?lang={lang}">{t("landing.signin")}</a>
+    <a href="{auth}">{t("landing.signin")}</a>
   </nav>
 </header>
 <main class="landing">

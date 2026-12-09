@@ -19,7 +19,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import db as dbm
-from . import accounts, admin, beta, budget, devices, jobs, landing, pipeline, steam, texts, usage
+from . import accounts, admin, beta, budget, crm, devices, jobs, landing, pipeline, steam, texts, usage
 
 ROOT = Path(__file__).resolve().parent.parent
 SESSION_TTL = 30 * 86400
@@ -36,6 +36,8 @@ USER_PATH = re.compile(r"^/u/(\d{1,10})(/.*)?$")
 SHARE_PATH = re.compile(r"^/s/([A-Za-z0-9_-]{8,64})(/.*)?$")
 STATUS_PATH = re.compile(r"^/api/u/(\d{1,10})/status$")
 JOIN_PATH = re.compile(r"^/join/([A-Za-z0-9_-]{8,32})$")
+ADMIN_PLAYER = re.compile(r"^/admin/players/(\d{1,10})$")
+ADMIN_PLAYER_POST = re.compile(r"^/admin/players/(\d{1,10})/(status|note)$")
 CATALOG_PATH = re.compile(r"^/catalog/(v\d{1,6})/(index|heroes/\d{1,4})\.json$")
 JOIN_TTL = 7 * 86400  # столько код приглашения ждёт входа через Steam в cookie
 VOTE_VALUES = ("A", "B", "=")
@@ -186,7 +188,7 @@ def _hash(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def login(db, steam_id, now, admins=(), cfg=None, lang="ru", invite=None):
+def login(db, steam_id, now, admins=(), cfg=None, lang="ru", invite=None, source=None):
     """Создаёт или обновляет пользователя, открывает сессию; возвращает токен для cookie.
     Роль admin — только у Steam ID из DT_ADMIN_STEAM_IDS. Вход в 7 дней после запроса на удаление отменяет его;
     позже — удаление уже обещано: данные стираются сразу, и вход начинает аккаунт с нуля.
@@ -196,6 +198,7 @@ def login(db, steam_id, now, admins=(), cfg=None, lang="ru", invite=None):
     old = db.execute("SELECT deleted FROM users WHERE steam_id=?", (steam_id,)).fetchone()
     if cfg is not None and old and old["deleted"] and old["deleted"] <= now - accounts.PURGE_AFTER:
         accounts.purge(cfg, db, steam.account_id(steam_id), now=now)
+        old = None
     # язык задаётся при первом входе (по cookie или языку браузера); дальше его меняет только сам игрок
     db.execute("INSERT INTO users(steam_id, account_id, created, last_seen, role, lang) VALUES (?, ?, ?, ?, ?, ?) "
                "ON CONFLICT(steam_id) DO UPDATE SET last_seen=excluded.last_seen, role=excluded.role",
@@ -203,6 +206,9 @@ def login(db, steam_id, now, admins=(), cfg=None, lang="ru", invite=None):
     uid = db.execute("SELECT id FROM users WHERE steam_id=?", (steam_id,)).fetchone()[0]
     accounts.undelete(db, uid, now)
     beta.grant(db, uid, now, admin=role == "admin", code=invite)
+    if old is None:  # новый аккаунт: откуда пришёл (приглашение, utm/ref со ссылки входа или direct)
+        crm.signup_source(db, uid, invite, source)
+    crm.mark_user(db, uid, "site", now)
     if beta.can_sync(db.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()):
         jobs.enqueue(db, "sync", str(steam.account_id(steam_id)), now=now)
     db.execute("DELETE FROM sessions WHERE expires < ?", (now,))
@@ -220,6 +226,8 @@ def user_of(db, token, now):
                    "WHERE s.token_hash=? AND s.expires > ?", (_hash(token), now)).fetchone()
     if u and u["last_seen"] < now - 3600:  # по этой отметке планировщик решает, кого опрашивать
         db.execute("UPDATE users SET last_seen=? WHERE id=?", (now, u["id"]))
+    if u:
+        crm.mark_user(db, u["id"], "site", now)  # день активности на сайте: запись раз в сутки на процесс
     return u
 
 
@@ -398,6 +406,9 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
+        if self.visit_section and code in (200, 304) and ctype.startswith("text/html"):
+            self.wfile.flush()
+            self.count_visit()
 
     def send_file(self, body, ctype, cache="no-cache", entry=None):
         """Файл с меткой содержимого: браузер с той же меткой получает 304 без тела. Метка слабая (W/): сжатый
@@ -405,7 +416,7 @@ class Handler(BaseHTTPRequestHandler):
         etag = entry.etag if entry is not None else 'W/"%s"' % hashlib.sha256(body).hexdigest()[:16]
         headers = [("Cache-Control", cache), ("ETag", etag)]
         if etag_matches(self.headers.get("If-None-Match", ""), etag):
-            return self.send(304, headers=headers)
+            return self.send(304, ctype=ctype, headers=headers)
         self.send(200, body, ctype, headers, entry)
 
     def cookie(self, name, value, max_age):
@@ -430,14 +441,23 @@ class Handler(BaseHTTPRequestHandler):
         self.extra, self.cache_scope = (), ""
         url = urllib.parse.urlsplit(self.path)
         db = LazyDB(self.server.cfg.db)
+        # раздел для счёта гостей: считается только ответ 200/304 text/html (каркас сайта, главная, ожидание),
+        # редиректы, 404, данные и статика — нет
+        self.visit_section, self.visit_db = crm.section(url.path), db
         try:
             if url.path == "/auth/steam":
                 state = secrets.token_urlsafe(16)
                 query = urllib.parse.parse_qs(url.query)
                 code = device_code(query.get("device", [""])[0])
                 lang = query.get("lang", [""])[0]  # язык страницы, с которой пришли: для нового аккаунта
+                # источник регистрации: src со ссылки главной (её Referer/utm), иначе utm/внешний Referer самого
+                # входа; едет в той же cookie login_state (после точки) — новой cookie нет
+                src = query.get("src", [""])[0]
+                if not crm.SOURCE.fullmatch(src):
+                    src = crm.source_of(self.headers.get("Referer"), url.query, self.own_host())
                 self.redirect(steam.login_url(self.server.cfg.base_url, state),
-                              [self.cookie("login_state", state, 600), self.cookie("login_device", code, 600),
+                              [self.cookie("login_state", state + ("." + src if src else ""), 600),
+                               self.cookie("login_device", code, 600),
                                self.cookie("login_lang", lang if lang in texts.LANGS else "", 600)])
             elif url.path == "/auth/steam/callback":
                 self.callback(db, urllib.parse.parse_qs(url.query))
@@ -485,9 +505,12 @@ class Handler(BaseHTTPRequestHandler):
                 u = user_of(db, self.token("sid"), int(time.time()))
                 if u is None or u["role"] != "admin":
                     return self.send(404, b"not found\n")  # страницу оператора чужим не показываем вовсе
-                body = page("ru", "", admin.page(db, base_url=self.server.cfg.base_url)).replace(WHO, who(u))  # только по-русски
+                body = page("ru", "", admin.page(db, base_url=self.server.cfg.base_url, cfg=self.server.cfg)
+                            ).replace(WHO, who(u))  # только по-русски
                 self.send(200, body.encode(), TYPES[".html"], [("Cache-Control", "no-store"),
                                                                 ("X-Robots-Tag", "noindex")])
+            elif url.path == "/admin/players" or ADMIN_PLAYER.match(url.path):
+                self.admin_players(db, url)
             elif url.path == "/admin/health":
                 self.health(db)
             elif url.path in ("/terms", "/privacy"):
@@ -509,6 +532,21 @@ class Handler(BaseHTTPRequestHandler):
                 self.static(url.path)
         finally:
             db.close()
+
+    def admin_players(self, db, url):
+        """/admin/players и /admin/players/<account_id>: только role=admin, иначе 404 (как /admin)."""
+        u = user_of(db, self.token("sid"), int(time.time()))
+        if u is None or u["role"] != "admin":
+            return self.send(404, b"not found\n")
+        m = ADMIN_PLAYER.match(url.path)
+        if m:
+            inner = admin.card_html(self.server.cfg, db, int(m.group(1)))
+            if inner is None:
+                return self.send(404, b"not found\n")
+        else:
+            inner = admin.players_html(self.server.cfg, db, {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()})
+        body = page("ru", "", inner).replace(WHO, who(u))
+        self.send(200, body.encode(), TYPES[".html"], [("Cache-Control", "no-store"), ("X-Robots-Tag", "noindex")])
 
     def health(self, db):
         """GET /admin/health для будильника: под секретом DT_HEALTH_TOKEN (Bearer). Секрета нет или он не тот — 404,
@@ -565,7 +603,8 @@ class Handler(BaseHTTPRequestHandler):
         if chosen in texts.LANGS and self.token("lang") != chosen:
             headers.append(self.lang_cookie(chosen))
         cfg = self.server.cfg
-        body = landing.page(lang, cfg.base_url, landing.example_url(cfg, db), cfg.site)
+        src = crm.source_of(self.headers.get("Referer"), url.query, self.own_host())
+        body = landing.page(lang, cfg.base_url, landing.example_url(cfg, db), cfg.site, src)
         self.send(200, body.encode(), TYPES[".html"], headers)
 
     def lang_cookie(self, lang):
@@ -583,6 +622,21 @@ class Handler(BaseHTTPRequestHandler):
             if real:
                 return real
         return self.client_address[0]
+
+    def own_host(self):
+        return crm.host_of(self.server.cfg.base_url)
+
+    def count_visit(self):
+        """Гость на каркасе сайта (crm.count_visit) — после ответа, чтобы запись не задерживала страницу. Сбой
+        записи только в журнал: счёт гостей не должен ломать сайт."""
+        sec, self.visit_section = self.visit_section, None
+        if not sec or self.command != "GET" or not crm.countable(self.headers):
+            return
+        try:
+            crm.count_visit(self.visit_db, sec, self.addr(), self.headers.get("User-Agent", ""),
+                            self.headers.get("Referer"), urllib.parse.urlsplit(self.path).query, self.own_host())
+        except Exception as e:  # noqa: BLE001
+            self.server.log("visit: %s" % type(e).__name__)
 
     def too_often(self):
         self.send(429, accounts.TOO_OFTEN.encode(), headers=[("Retry-After", "60")])
@@ -608,7 +662,7 @@ class Handler(BaseHTTPRequestHandler):
     def callback(self, db, query):
         if not accounts.allow(db, accounts.addr_key(db, "login", self.addr()), 10, 60):
             return self.too_often()
-        state, mine = query.get("state", [""])[0], self.token("login_state")
+        state, (mine, _, src) = query.get("state", [""])[0], self.token("login_state").partition(".")
         params = {k: v[0] for k, v in query.items() if k.startswith("openid.")}
         try:
             if len(query.get("state", ())) != 1 or not mine or not hmac.compare_digest(state.encode(), mine.encode()):
@@ -620,7 +674,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403, (texts.tr(self.lang(), "login.failed") + "\n").encode())
         chosen = self.token("login_lang")
         token = login(db, sid, int(time.time()), self.server.cfg.admins, self.server.cfg,
-                      chosen if chosen in texts.LANGS else self.lang(), invite=self.token("join") or None)
+                      chosen if chosen in texts.LANGS else self.lang(), invite=self.token("join") or None,
+                      source=src if crm.SOURCE.fullmatch(src) else None)
         code = device_code(self.token("login_device"))
         self.redirect("/link?code=" + code if code else "/", [self.cookie("sid", token, SESSION_TTL),
                       self.cookie("login_state", "", 0), self.cookie("login_device", "", 0),
@@ -682,6 +737,11 @@ class Handler(BaseHTTPRequestHandler):
         u = devices.user_of(db, self.bearer())
         if u is None:
             return self.send(401, b"device token required\n")
+        # клиент на связи: день активности игрока (раз в сутки) и last_seen/версия устройства (раз в час или при
+        # смене версии); версия — из полей, которые клиент уже шлёт (неудачное обновление версию не меняет)
+        failed_update = data.get("kind") == "client_update" and data.get("ok") is not True
+        crm.mark_user(db, u["id"], "client", now)
+        crm.touch_device(db, devices._hash(self.bearer()), None if failed_update else crm.version_of(data), now)
         if path == "/api/v1/client/usage":
             return self.client_usage(db, u, data, now)
         if path == "/api/v1/client/me":
@@ -774,6 +834,7 @@ class Handler(BaseHTTPRequestHandler):
         self.static(rest, absolute=rest in ("/", "/index.html"))
 
     extra = ()          # заголовки ответа для закрытого профиля
+    visit_section = None  # раздел сайта для счёта гостей (do_GET), см. count_visit
     cache_scope = ""
 
     def static(self, path, absolute=False):
@@ -819,7 +880,8 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 db.close()
         if path not in ("/api/logout", "/api/sync", "/api/device/approve", "/api/device/revoke", "/api/vote",
-                        "/api/me/export", "/api/me/delete", "/api/me/undelete", "/api/me/consent", "/admin/invites"):
+                        "/api/me/export", "/api/me/delete", "/api/me/undelete", "/api/me/consent", "/admin/invites"
+                        ) and not ADMIN_PLAYER_POST.match(path):
             return self.send(404, b"not found\n")
         db = dbm.connect(self.server.cfg.db)
         try:
@@ -863,6 +925,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(404, b"not found\n")
                 beta.create_invite(db, (self.body() or {}).get("note"), now)
                 return self.send(303, headers=[("Location", "/admin")])
+            if ADMIN_PLAYER_POST.match(path):
+                return self.admin_player_post(db, u, path, now)
             if not beta.can_sync(u):  # ручной сбор — только с местом и согласием
                 return self.send(403, b"consent required\n" if u["beta"] is not None else b"no seat\n")
             key = str(u["account_id"])  # собрать свои матчи вне расписания, не чаще раза в минуту
@@ -873,6 +937,21 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, b'{"ok": true}', JSON)
         finally:
             db.close()
+
+    def admin_player_post(self, db, u, path, now):
+        """Формы карточки игрока: статус CRM и заметка. Только admin (иначе 404); Origin уже проверен."""
+        if u["role"] != "admin":
+            return self.send(404, b"not found\n")
+        account_id, action = ADMIN_PLAYER_POST.match(path).groups()
+        player = db.execute("SELECT id FROM users WHERE account_id=?", (int(account_id),)).fetchone()
+        if player is None:
+            return self.send(404, b"not found\n")
+        data = self.body() or {}
+        ok = (crm.set_status(db, player["id"], data.get("status")) if action == "status"
+              else crm.add_note(db, player["id"], data.get("text"), now))
+        if not ok:
+            return self.send(400, b"bad request\n")
+        self.send(303, headers=[("Location", "/admin/players/%d" % int(account_id))])
 
     def consent(self, db, u, now):
         """POST /api/me/consent {"version": …}: согласие с условиями; с местом — сразу первый сбор."""

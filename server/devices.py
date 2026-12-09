@@ -56,8 +56,8 @@ def poll(db, device_code, now):
     if db.execute("DELETE FROM device_codes WHERE device_hash=?", (key,)).rowcount != 1:
         return "expired", None  # токен уже забрал параллельный запрос
     token = secrets.token_urlsafe(32)
-    db.execute("INSERT INTO devices(token_hash, user_id, name, created) VALUES (?, ?, ?, ?)",
-               (_hash(token), row["user_id"], row["name"], now))
+    db.execute("INSERT INTO devices(token_hash, user_id, name, created, last_seen) VALUES (?, ?, ?, ?, ?)",
+               (_hash(token), row["user_id"], row["name"], now, now))
     return "ok", token
 
 
