@@ -57,29 +57,72 @@ def constants():
 
 # ---------- эталоны профи ----------
 
-def bench_sql(ids, since):
-    """SQL ориентиров профи (крипы к 10/20/30-й, GPM, смерти) по героям ids (строка «1,2,3»)."""
-    base = ("FROM matches m JOIN player_matches pm ON m.match_id = pm.match_id "
-            "WHERE pm.hero_id IN (%s) AND m.start_time > %d AND pm.lh_t IS NOT NULL" % (ids, since))
+def _window(since, patches):
+    """Условие по времени и патчу матчей: JOIN match_patch только если патчи заданы (иначе — окно по дате)."""
+    if not patches:
+        return "", "m.start_time > %d" % since
+    for p in patches:
+        if not all(c.isalnum() or c == "." for c in p):
+            raise ValueError("странное имя патча %r" % p)
+    return (" JOIN match_patch mp ON mp.match_id = m.match_id",
+            "m.start_time > %d AND mp.patch IN (%s)" % (since, ",".join("'%s'" % p for p in patches)))
+
+
+def bench_sql(ids, since, patches=None):
+    """SQL ориентиров профи (крипы к 10/20/30-й, GPM, смерти) по героям ids (строка «1,2,3»).
+    patches — имена патчей («7.42»): тогда матчи только этих патчей, иначе окно since по дате."""
+    join, when = _window(since, patches)
+    base = ("FROM matches m JOIN player_matches pm ON m.match_id = pm.match_id%s "
+            "WHERE pm.hero_id IN (%s) AND %s AND pm.lh_t IS NOT NULL" % (join, ids, when))
     pc = lambda q, col: "percentile_cont(%s) within group (order by %s)" % (q, col)
     cols = []
     for minute in (10, 20, 30):
         for q in (0.5, 0.75, 0.9):
             cols.append("%s l%d_%d" % (pc(q, "pm.lh_t[%d]" % (minute + 1)), minute, int(q * 100)))
     win = "((pm.player_slot < 128) = m.radiant_win)"
+    if patches:  # сколько из игр роли сыграно на текущем (первом) патче — для подписи «мало игр на новом патче»
+        cols.append("count(*) FILTER (WHERE mp.patch = '%s') ncur" % patches[0])
     return ("SELECT pm.hero_id, pm.lane_role, count(*) n, %s, %s g50, %s g75, "
             "avg(CASE WHEN %s THEN pm.deaths END) dw, avg(CASE WHEN NOT %s THEN pm.deaths END) dl %s GROUP BY 1, 2"
             % (", ".join(cols), pc(0.5, "pm.gold_per_min"), pc(0.75, "pm.gold_per_min"), win, win, base))
 
 
-def timing_sql(ids, keys, since):
+def timing_sql(ids, keys, since, patches=None):
     """SQL медианы минуты первой покупки предметов keys по героям ids и ролям."""
+    join, when = _window(since, patches)
     return ("SELECT hero_id, lane_role, it, count(*) n, percentile_cont(0.5) within group (order by t) med FROM ("
             "SELECT pm.hero_id, pm.lane_role, x->>'key' it, min((x->>'time')::int) t "
-            "FROM matches m JOIN player_matches pm ON m.match_id = pm.match_id, unnest(pm.purchase_log) x "
-            "WHERE pm.hero_id IN (%s) AND m.start_time > %d AND pm.lh_t IS NOT NULL AND x->>'key' IN (%s) "
+            "FROM matches m JOIN player_matches pm ON m.match_id = pm.match_id%s, unnest(pm.purchase_log) x "
+            "WHERE pm.hero_id IN (%s) AND %s AND pm.lh_t IS NOT NULL AND x->>'key' IN (%s) "
             "GROUP BY pm.match_id, pm.hero_id, pm.lane_role, x->>'key') s GROUP BY 1, 2, 3"
-            % (ids, since, ",".join("'%s'" % k for k in keys)))
+            % (join, ids, when, ",".join("'%s'" % k for k in keys)))
+
+
+def builds_sql(ids, keys, since, patches, pool):
+    """SQL вариантов сборки: для каждого матча ядро = первый купленный предмет пула героя на его роли;
+    дальше по ядру — сколько матчей купили предмет и медиана минуты его первой покупки.
+    pool — {(hero_id, lane_role): [предметы-кандидаты]}; в ответе только ядра минимум из 30 матчей."""
+    join, when = _window(since, patches)
+    lines = []
+    for (hid, role), items in sorted(pool.items()):
+        if items:
+            lines.append("'%d:%d:%s'" % (int(hid), int(role), ",".join(items)))
+    return ("WITH pool AS (SELECT split_part(s, ':', 1)::int hero_id, split_part(s, ':', 2)::int lane_role, "
+            "unnest(string_to_array(split_part(s, ':', 3), ',')) it FROM unnest(ARRAY[%s]) s), "
+            "purch AS (SELECT pm.match_id, pm.hero_id, pm.lane_role, mp.patch pt, x->>'key' it, min((x->>'time')::int) t "
+            "FROM matches m JOIN player_matches pm ON m.match_id = pm.match_id%s, unnest(pm.purchase_log) x "
+            "WHERE pm.hero_id IN (%s) AND %s AND pm.lh_t IS NOT NULL AND x->>'key' IN (%s) "
+            "GROUP BY pm.match_id, pm.hero_id, pm.lane_role, mp.patch, x->>'key'), "
+            "first AS (SELECT DISTINCT ON (p.match_id, p.hero_id, p.lane_role) p.match_id, p.hero_id, p.lane_role, "
+            "p.pt, p.it core FROM purch p JOIN pool q ON q.hero_id = p.hero_id AND q.lane_role = p.lane_role AND q.it = p.it "
+            "ORDER BY p.match_id, p.hero_id, p.lane_role, p.t, p.it), "
+            "big AS (SELECT hero_id, lane_role, core FROM first GROUP BY 1, 2, 3 HAVING count(*) >= %d) "
+            "SELECT f.hero_id, f.lane_role, f.core, p.it, count(*) n, count(*) FILTER (WHERE f.pt = '%s') ncur, "
+            "percentile_cont(0.5) within group (order by p.t) med "
+            "FROM first f JOIN big b ON b.hero_id = f.hero_id AND b.lane_role = f.lane_role AND b.core = f.core "
+            "JOIN purch p ON p.match_id = f.match_id AND p.hero_id = f.hero_id AND p.lane_role = f.lane_role "
+            "GROUP BY 1, 2, 3, 4 HAVING count(*) >= 3"
+            % (",".join(lines), join, ids, when, ",".join("'%s'" % k for k in keys), catalog_pack.CAND_MIN, patches[0]))
 
 
 def update_bench(cfg, force=False):
@@ -473,14 +516,55 @@ def support_goals(series):
     return goals
 
 
-def hero_block(hid, hc, ms, bench_h, I, deaths_max=4, hpos=None, hpos_source=None, hpos_counts=None):
+BUILD_WINDOW = 20    # сборка игрока — по стольким последним подробным матчам героя
+BUILD_MIN = 3        # и если одно ядро начато не меньше стольких раз
+
+
+def player_build(hc, bench_h, ms, I):
+    """Сборка игрока на герое (design/builds-contract.md, раздел 2) или None, если ядра нет.
+
+    Ядро матча — первый купленный предмет-кандидат героя на роли (catalog_pack.match_core). Авто: самое частое ядро
+    последних BUILD_WINDOW подробных матчей, если оно в ≥ BUILD_MIN матчах (при равенстве — то, что играно позже);
+    иначе default — ядро роли. Ручной выбор из пула (hc["build_manual"]) побеждает авто. catalog — есть ли у профи
+    вариант с этим ядром; тайминг — варианта каталога, иначе медиана своих покупок."""
+    window = sorted(ms, key=lambda m: m["t"])[-BUILD_WINDOW:]
+    pool = catalog_pack.candidate_pool((bench_h or {}).get("n") or 0, (bench_h or {}).get("share"), I) if bench_h else []
+    cores = [catalog_pack.match_core(m.get("buys") or {}, pool, I) for m in window]
+    counts, last = {}, {}
+    for i, core in enumerate(cores):
+        if core:
+            counts[core] = counts.get(core, 0) + 1
+            last[core] = i
+    manual = hc.get("build_manual")
+    if isinstance(manual, str) and manual in I:
+        core, source = manual, "manual"
+    else:
+        best = max(counts, key=lambda k: (counts[k], last[k])) if counts else None
+        if best and counts[best] >= BUILD_MIN:
+            core, source = best, "auto"
+        else:
+            core, source = hc.get("core"), "default"
+    if not core:
+        return None
+    variant = catalog_pack.variant_of(bench_h, core, I)
+    own = [m["buys"][core] for m in window if isinstance((m.get("buys") or {}).get(core), (int, float))]
+    if variant is not None:
+        timing = (variant.get("timing") or {}).get(core)
+    else:
+        timing = round(statistics.median(own), 1) if own else None
+    return {"core": core, "source": source, "n": counts.get(core, 0), "catalog": variant is not None,
+            "timing": timing}
+
+
+def hero_block(hid, hc, ms, bench_h, I, deaths_max=4, hpos=None, hpos_source=None, hpos_counts=None, build=None):
     ms = sorted(ms, key=lambda m: m["t"])
+    core_key = build["core"] if build else hc["core"]
     series = []
     for m in ms:
         b = m.get("buys") or {}
         series.append({"id": m["id"], "t": m["t"], "win": m["win"], "gpm": m["gpm"], "d": m["d"],
                        "lh10": rules.lh_at(m, 10), "lh20": rules.lh_at(m, 20), "lh30": rules.lh_at(m, 30),
-                       "core": b.get(hc["core"]), "boots": b.get(hc["boots"]), "ranked": m["ranked"],
+                       "core": b.get(core_key), "boots": b.get(hc["boots"]), "ranked": m["ranked"],
                        "pos": m.get("pos"), "kp": m.get("kp"), "wards": wards_of(m), "stacks": stacks_of(m)})
     support = hpos in SUPPORT
     # цели героя — по матчам его позиции: на 4–5 без матчей на корах, на 1–3 без матчей на поддержке
@@ -544,12 +628,15 @@ def hero_block(hid, hc, ms, bench_h, I, deaths_max=4, hpos=None, hpos_source=Non
                           "target_note_en": rules.GOAL_LEVELS_EN[level] + role_en,
                           "norm_note_en": rules.GOAL_LEVELS_EN[other], "step_note_en": step_en,
                           "value": avg(values[-5:]), "n": min(len(values), 5), "more": True})
-        med = bench_h["timing"].get(hc["core"])
+        med = build["timing"] if build else bench_h["timing"].get(hc["core"])
         if med:
-            goals.append({"key": "core", "label": "%s, минута" % I.get(hc["core"], {}).get("dname", hc["core"]),
-                          "target": med, "target_note": "медиана профи" + role, "norm": None,
-                          "label_en": "%s, minute" % I.get(hc["core"], {}).get("dname", hc["core"]),
-                          "target_note_en": "pro median" + role_en,
+            pro = not build or build["catalog"]
+            goals.append({"key": "core", "label": "%s, минута" % I.get(core_key, {}).get("dname", core_key),
+                          "target": med, "target_note": ("медиана профи" + role) if pro else
+                          "мало игр профи — сравниваем с твоими играми", "norm": None,
+                          "label_en": "%s, minute" % I.get(core_key, {}).get("dname", core_key),
+                          "target_note_en": ("pro median" + role_en) if pro else
+                          "few pro games — comparing with your own games",
                           "value": avg([s["core"] for s in last5_all]), "more": False})
     goals.insert(0 if support else len(goals), {"key": "d", "label": "Смертей за игру", "target": deaths_max, "target_note": "личная цель",
                   "label_en": "Deaths per game", "target_note_en": "personal goal",
@@ -562,7 +649,8 @@ def hero_block(hid, hc, ms, bench_h, I, deaths_max=4, hpos=None, hpos_source=Non
             "last10": [sum(m["win"] for m in last10), len(last10)],
             "avg": {"all": stats(series), "last10": stats(series[-10:])},
             "series": series, "items": items, "matchups": mu, "goals": goals,
-            "pos": hpos, "pos_source": hpos_source, "pos_counts": hpos_counts or {}, "support": support}
+            "pos": hpos, "pos_source": hpos_source, "pos_counts": hpos_counts or {}, "support": support,
+            **({"build": build} if build else {})}
 
 
 def list_query(aid):
@@ -662,6 +750,10 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None, catalog_version=Non
     iname = lambda k: I.get(k, {}).get("dname", k)
     detailed = {hid: [m for m in matches if str(m["hero"]) == hid and not m.get("lite")] for hid in cfg["heroes"]}
     positions = {hid: hero_pos(hc, detailed[hid]) for hid, hc in cfg["heroes"].items()}
+    # сборка игрока: у поддержки (4–5) ядра нет, у кора — по последним подробным матчам героя
+    builds = {hid: None if positions[hid][0] in SUPPORT else
+              player_build(hc, (bench.get("heroes") or {}).get(hid), detailed[hid], I)
+              for hid, hc in cfg["heroes"].items()}
     hist, shist = {}, {}
     for m in matches:
         hid = str(m["hero"])
@@ -677,7 +769,7 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None, catalog_version=Non
             tmp["ec"] = dict(m["ec"], key=H.get(m["ec"]["hero"], {}).get("key"))
         m["flags"] = rules.flags(tmp, cfg["heroes"][hid], (bench.get("heroes") or {}).get(hid), base,
                                  lambda k: hname(next((i for i, h in H.items() if h["key"] == k), k)), iname,
-                                 support=support, norms=norms)
+                                 support=support, norms=norms, build=builds[hid])
         m["rv"] = rules.RULES_VERSION
         if support:
             for key, value in (("kp", m.get("kp")), ("wards", wards_of(m)), ("stacks", stacks_of(m))):
@@ -696,7 +788,7 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None, catalog_version=Non
         prof = od.cached("players/%d" % aid) or {}
     deaths_max = (cfg.get("goals") or {}).get("deaths_max", 4)
     heroes = {hid: hero_block(hid, hc, detailed[hid], (bench.get("heroes") or {}).get(hid), I, deaths_max,
-                              *positions[hid])
+                              *positions[hid], build=builds[hid])
               for hid, hc in cfg["heroes"].items()}
     # позиции подробных матчей за 60 дней; без позиции — "null" (в знаменателе, как у героя)
     pos_counts = pos_counts_of([m for m in matches if not m.get("lite") and now - m["t"] <= 60 * 86400])
@@ -786,6 +878,8 @@ def manual_pool(pool, folder, index, limit=8):
         heroes[str(hid)], bench_h = catalog_pack.hero_config(pack, pos if pos in (1, 2, 3) else None)
         if pos is not None:
             heroes[str(hid)]["pos_manual"] = pos
+        if isinstance(item.get("build"), str) and item["build"]:
+            heroes[str(hid)]["build_manual"] = item["build"]
         if bench_h:
             bench[str(hid)] = bench_h
         if len(heroes) >= limit:
@@ -824,7 +918,7 @@ def main():
             bench = load(os.path.join(DATA, "bench.json"), {})
     used_i, players = set(), []
     loaded = set()
-    hero_pos_of = {}
+    hero_pos_of, build_of = {}, {}
     for p in cfg["players"]:
         out, done = collect_player(p, cfg, H, I, by_id, bench, refetch,
                                    cfg["catalog_version"] if cat_root else None,
@@ -838,13 +932,17 @@ def main():
         for hid, hb in out["heroes"].items():
             used_i.update(x[0] for x in hb["items"])
             hero_pos_of.setdefault(hid, (hb.get("pos"), hb.get("pos_source")))
+            if hb.get("build"):
+                build_of.setdefault(hid, hb["build"])
     for hc in cfg["heroes"].values():
         used_i.update(hc["key_items"])
+    used_i.update(b["core"] for b in build_of.values())
     const = {"hero_order": list(cfg["heroes"]), "heroes": {str(h): [v["name"], v["img"]] for h, v in H.items()},
              "items": {k: [I[k].get("dname", k), (I[k].get("img") or "").split("?")[0]] for k in used_i if k in I},
-             "costs": {k: I[k].get("cost") for hc in cfg["heroes"].values() for k in hc["key_items"]
-                       if k in I and I[k].get("cost")},
-             "cfg_heroes": {hid: {"core": hc["core"], "boots": hc["boots"], "lane_role": hc["lane_role"],
+             "costs": {k: I[k].get("cost") for k in [k for hc in cfg["heroes"].values() for k in hc["key_items"]]
+                       + [b["core"] for b in build_of.values()] if k in I and I[k].get("cost")},
+             "cfg_heroes": {hid: {"core": build_of[hid]["core"] if hid in build_of else hc["core"],
+                                  "boots": hc["boots"], "lane_role": hc["lane_role"],
                                   "pos": hero_pos_of.get(hid, (None, None))[0],
                                   "pos_source": hero_pos_of.get(hid, (None, None))[1]}
                             for hid, hc in cfg["heroes"].items()}}

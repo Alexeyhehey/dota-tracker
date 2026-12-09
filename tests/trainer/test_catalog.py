@@ -1,4 +1,5 @@
 """Тесты каталога героев: сборка (tools/catalog.py), пакет -> настройки (catalog_pack), пул игрока в collect."""
+import calendar
 import importlib.util
 import io
 import json
@@ -27,6 +28,12 @@ ITEMS = {"power_treads": {"id": 1, "cost": 1400}, "phase_boots": {"id": 2, "cost
          "cheap": {"id": 9, "cost": 500, "components": ["x"]}, "bfury": {"id": 10, "cost": 4100, "components": ["x"]}}
 
 
+PATCHES = [{"name": "7.41", "date": "2020-03-24T00:50:59.580Z", "id": 60},
+           {"name": "7.42", "date": "2020-11-18T21:28:07.019Z", "id": 61},
+           {"name": "7.43", "date": "2999-01-01T00:00:00.000Z", "id": 62}]  # ещё не вышел: текущим не считается
+CUR, WIDE = ("7.42",), ("7.42", "7.41")
+
+
 def lh_cols(l10=(50, 58, 65)):
     out = {}
     for mm, k in ((10, 1), (20, 2.6), (30, 4.8)):
@@ -43,15 +50,21 @@ def trow(hid, role, item, n, minutes):
     return {"hero_id": hid, "lane_role": role, "it": item, "n": n, "med": minutes * 60}
 
 
-class FakeOD:
-    """Подмена od.get и od.explorer: строки отдаются по героям из IN (...) в SQL."""
+def brow2(hid, role, core, item, n, minutes, ncur=None):
+    return {"hero_id": hid, "lane_role": role, "core": core, "it": item, "n": n, "med": minutes * 60,
+            "ncur": n if ncur is None else ncur}
 
-    def __init__(self, bench, timing, fail=None):
-        self.bench, self.timing, self.fail, self.sqls = bench, timing, fail, []
+
+class FakeOD:
+    """Подмена od.get и od.explorer: строки отдаются по героям из IN (...) в SQL. bench, timing, builds — список
+    (одинаков для обоих окон патчей) или {кортеж патчей: список}."""
+
+    def __init__(self, bench, timing, fail=None, builds=()):
+        self.bench, self.timing, self.builds, self.fail, self.sqls = bench, timing, builds, fail, []
         self.explorer_calls = 0
 
     def get(self, path, ttl=0):
-        return {"constants/heroes": HEROES, "constants/items": ITEMS}[path]
+        return {"constants/heroes": HEROES, "constants/items": ITEMS, "constants/patch": PATCHES}[path]
 
     def explorer(self, sql):
         self.explorer_calls += 1
@@ -59,7 +72,10 @@ class FakeOD:
         if self.fail:
             raise RuntimeError(self.fail)
         ids = {int(x) for x in re.search(r"hero_id IN \(([\d,]+)\)", sql).group(1).split(",")}
-        src = self.timing if "unnest(pm.purchase_log)" in sql else self.bench
+        src = self.builds if "WITH pool" in sql else self.timing if "unnest(pm.purchase_log)" in sql else self.bench
+        if isinstance(src, dict):
+            window = tuple(re.search(r"mp\.patch IN \(([^)]*)\)", sql).group(1).replace("'", "").split(","))
+            src = src.get(window, [])
         return [r for r in src if r["hero_id"] in ids]
 
     def __enter__(self):
@@ -79,7 +95,7 @@ def read(path):
         return json.load(f)
 
 
-class BuildCase(unittest.TestCase):
+class BuildBase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -101,6 +117,8 @@ class BuildCase(unittest.TestCase):
     def current(self):
         return read(os.path.join(self.root, "current.json"))["version"]
 
+
+class BuildCase(BuildBase):
     def test_thresholds_roles_and_key_items(self):
         bench = [brow(1, 1, 300), brow(1, 2, 199), brow(1, 3, 250, l10=(20, 25, 30)), brow(1, 4, 900),
                  brow(2, 3, 150)]
@@ -111,7 +129,8 @@ class BuildCase(unittest.TestCase):
         self.assertEqual(self.current(), "v1")
         index = read(os.path.join(self.root, "v1", "index.json"))
         self.assertEqual(list(index["heroes"]), ["1"])  # герой 2 ниже порога, 3 и 4 без ролей
-        self.assertEqual(index["heroes"]["1"], {"name": "Hero1", "level": "auto", "roles": [1], "main_role": 1})
+        self.assertEqual(index["heroes"]["1"], {"name": "Hero1", "level": "auto", "roles": [1], "main_role": 1,
+                                                "patches": ["7.42"]})
         pack = read(os.path.join(self.root, "v1", "heroes", "1.json"))
         self.assertEqual(list(pack["roles"]), ["1"])  # роль 2 (199 игр), 3 (крипы к 10-й 20) и 4 отсечены
         role = pack["roles"]["1"]
@@ -128,7 +147,8 @@ class BuildCase(unittest.TestCase):
         timing = [trow(1, 1, "yasha", 200, 14.0), trow(1, 1, "manta", 180, 19.0),
                   trow(1, 1, "radiance", 150, 18.0)]
         fake = FakeOD([brow(1, 1, 300)], timing)
-        fake.get = lambda path, ttl=0: {"constants/heroes": HEROES, "constants/items": items}[path]
+        fake.get = lambda path, ttl=0: {"constants/heroes": HEROES, "constants/items": items,
+                                        "constants/patch": PATCHES}[path]
         self.build(fake)
         role = read(os.path.join(self.root, "v1", "heroes", "1.json"))["roles"]["1"]
         self.assertEqual((role["core"], role["key_items"]), ("radiance", ["radiance", "manta"]))
@@ -204,8 +224,9 @@ class BuildCase(unittest.TestCase):
         fake = FakeOD([brow(7, 1, 300)], [])
         with patch.dict(HEROES, many, clear=True):
             self.build(fake)
-        bench_calls = [s for s in fake.sqls if "unnest" not in s]
-        self.assertEqual([len(re.search(r"IN \(([\d,]+)\)", s).group(1).split(",")) for s in bench_calls], [20, 20, 5])
+        bench_calls = [s for s in fake.sqls if "unnest" not in s]  # по два окна патчей на пачку героев
+        self.assertEqual([len(re.search(r"IN \(([\d,]+)\)", s).group(1).split(",")) for s in bench_calls],
+                         [20, 20, 20, 20, 5, 5])
 
     def test_bench_sql_is_shared_with_update_bench(self):
         self.assertIn("pm.hero_id IN (1,2) AND m.start_time > 5 AND pm.lh_t IS NOT NULL", collect.bench_sql("1,2", 5))
@@ -213,6 +234,126 @@ class BuildCase(unittest.TestCase):
                 patch.object(collect.od, "explorer", return_value=[]) as ex:
             collect.update_bench({"heroes": {"67": {"key_items": ["radiance"], "lane_role": 1}}}, force=True)
         self.assertTrue(ex.call_args_list[0].args[0].startswith("SELECT pm.hero_id, pm.lane_role, count(*) n"))
+
+
+class PatchesAndBuildsCase(BuildBase):
+    """Окна патчей (текущий, потом «+ предыдущий») и варианты сборки (design/builds-contract.md)."""
+
+    def pack(self, hid=1):
+        return read(os.path.join(self.root, self.current(), "heroes", "%d.json" % hid))
+
+    def test_current_patch_is_last_released_and_enough_games_stay_in_it(self):
+        fake = FakeOD([brow(1, 1, 300)], [])
+        self.build(fake)
+        pack = self.pack()
+        self.assertEqual((pack["patches"], pack["roles"]["1"]["patches"]), (["7.42"], ["7.42"]))  # 7.43 не вышел
+        self.assertEqual(pack["sources"]["bench"], "opendota explorer, турнирные матчи патча 7.42")
+        self.assertTrue(all("mp.patch IN ('7.42')" in s or "mp.patch IN ('7.42','7.41')" in s for s in fake.sqls))
+        # окно 365 дней заменено датой выхода предыдущего патча (7.41, 2020-03-24 00:50:59) минус трое суток
+        since = calendar.timegm((2020, 3, 24, 0, 50, 59)) - 3 * 86400
+        self.assertTrue(all("m.start_time > %d " % since in s for s in fake.sqls))
+
+    def test_thin_current_patch_adds_the_previous_one(self):
+        bench = {CUR: [brow(1, 1, 150), brow(1, 3, 260)], WIDE: [brow(1, 1, 410), brow(1, 3, 500)]}
+        self.build(FakeOD(bench, [trow(1, 1, "radiance", 200, 18.0)]))
+        pack = self.pack()
+        self.assertEqual(pack["patches"], ["7.42", "7.41"])  # роль 1 взяла оба патча, роль 3 хватило одного
+        self.assertEqual((pack["roles"]["1"]["n"], pack["roles"]["1"]["patches"]), (410, ["7.42", "7.41"]))
+        self.assertEqual((pack["roles"]["3"]["n"], pack["roles"]["3"]["patches"]), (260, ["7.42"]))
+        self.assertIn("(+7.41: мало игр)", pack["sources"]["bench"])
+        self.assertEqual(read(os.path.join(self.root, "v1", "index.json"))["heroes"]["1"]["patches"], ["7.42", "7.41"])
+
+    def test_role_without_enough_games_in_two_patches_is_dropped_unless_authored(self):
+        bench = {CUR: [brow(1, 1, 50), brow(2, 1, 50)], WIDE: [brow(1, 1, 199), brow(2, 1, 199)]}
+        self.author(2)
+        self.build(FakeOD(bench, []))
+        self.assertEqual(list(read(os.path.join(self.root, "v1", "index.json"))["heroes"]), ["2"])
+        pack = self.pack(2)
+        self.assertEqual((pack["roles"]["1"]["n"], pack["patches"]), (199, ["7.42", "7.41"]))  # авторский — несмотря на порог
+
+    def test_variants_threshold_default_and_key_items(self):
+        timing = [trow(1, 1, "radiance", 150, 18.0), trow(1, 1, "manta", 90, 25.0), trow(1, 1, "bfury", 60, 12.0),
+                  trow(1, 1, "abyssal_blade", 28, 14.0), trow(1, 1, "power_treads", 270, 7.0),
+                  trow(1, 1, "skadi", 20, 30.0)]
+        builds = [brow2(1, 1, "radiance", "radiance", 150, 18.0, ncur=40), brow2(1, 1, "radiance", "manta", 70, 25.0),
+                  brow2(1, 1, "radiance", "power_treads", 140, 7.0), brow2(1, 1, "radiance", "bfury", 30, 12.0),
+                  brow2(1, 1, "bfury", "bfury", 60, 11.0), brow2(1, 1, "bfury", "skadi", 20, 20.0),
+                  brow2(1, 1, "abyssal_blade", "abyssal_blade", 28, 14.0), brow2(1, 1, "manta", "manta", 40, 21.0)]
+        fake = FakeOD([brow(1, 1, 300)], timing, builds=builds)
+        self.build(fake)
+        role = self.pack()["roles"]["1"]
+        by_core = {v["core"]: v for v in role["builds"]}
+        self.assertEqual(list(by_core), ["radiance", "bfury", "manta"])  # по убыванию n; abyssal 28 < 30 игр отброшен
+        self.assertEqual((role["core"], by_core["radiance"].get("default")), ("radiance", True))
+        self.assertTrue(all("default" not in by_core[c] for c in ("bfury", "manta")))
+        r = by_core["radiance"]
+        self.assertEqual((r["n"], r["share"], r["n_cur"]), (150, 0.5, 40))
+        # доля предметов — от игр варианта: manta 70/150 ≥ 0,25, bfury 30/150 = 0,2 не ключевой, сапоги первыми
+        self.assertEqual(r["key_items"], ["power_treads", "radiance", "manta"])
+        self.assertEqual(r["timing"], {"power_treads": 7.0, "radiance": 18.0, "manta": 25.0})
+        self.assertEqual(by_core["manta"]["share"], 0.13)  # 40 из 300 ≥ 8 %
+        # SQL вариантов получил пул: radiance (0.50), manta (0.30), bfury (0.20); abyssal 28 игр не проходит
+        sql = next(s for s in fake.sqls if "WITH pool" in s)
+        self.assertIn("'1:1:bfury,manta,radiance'", sql)
+
+    def test_variant_share_threshold_and_cap_of_four(self):
+        timing = [trow(1, 1, k, 100, 15.0) for k in ("radiance", "manta", "skadi", "black_king_bar", "bfury", "abyssal_blade")]
+        sizes = {"radiance": 100, "manta": 90, "skadi": 80, "black_king_bar": 70, "bfury": 60, "abyssal_blade": 23}
+        builds = [brow2(1, 1, k, k, n, 15.0) for k, n in sizes.items()]
+        self.build(FakeOD([brow(1, 1, 300)], timing, builds=builds))
+        cores = [v["core"] for v in self.pack()["roles"]["1"]["builds"]]
+        self.assertEqual(cores, ["radiance", "manta", "skadi", "black_king_bar"])  # не больше 4; abyssal 23/300 < 8 %
+        self.build(FakeOD([brow(1, 1, 400)], timing, builds=[brow2(1, 1, "manta", "manta", 31, 20.0)]))
+        self.assertEqual(self.pack()["roles"]["1"]["builds"], [])  # 31/400 < 8 %: вариантов нет, но поле есть
+
+    def test_core_not_among_variants_gives_no_default(self):
+        timing = [trow(1, 1, "radiance", 200, 18.0), trow(1, 1, "manta", 100, 25.0)]
+        self.build(FakeOD([brow(1, 1, 300)], timing, builds=[brow2(1, 1, "manta", "manta", 100, 25.0)]))
+        builds = self.pack()["roles"]["1"]["builds"]
+        self.assertEqual([v["core"] for v in builds], ["manta"])
+        self.assertFalse(any(v.get("default") for v in builds))
+
+    def test_sql_without_patches_is_the_old_one_and_with_patches_filters_by_them(self):
+        old = collect.bench_sql("1,2", 5)
+        self.assertNotIn("match_patch", old)
+        self.assertIn("FROM matches m JOIN player_matches pm ON m.match_id = pm.match_id WHERE pm.hero_id IN (1,2) "
+                      "AND m.start_time > 5 AND pm.lh_t IS NOT NULL GROUP BY 1, 2", old)
+        self.assertNotIn("match_patch", collect.timing_sql("1", ["radiance"], 5))
+        for sql in (collect.bench_sql("1", 5, ["7.42", "7.41"]), collect.timing_sql("1", ["radiance"], 5, ["7.42", "7.41"])):
+            self.assertIn("JOIN match_patch mp ON mp.match_id = m.match_id", sql)
+            self.assertIn("mp.patch IN ('7.42','7.41')", sql)
+        with self.assertRaises(ValueError):
+            collect.bench_sql("1", 5, ["7.42'; drop"])
+        pool = {(1, 1): ["manta", "radiance"], (1, 3): []}
+        sql = collect.builds_sql("1", ["radiance", "manta"], 5, ["7.42"], pool)
+        self.assertIn("ARRAY['1:1:manta,radiance']", sql)
+        self.assertIn("DISTINCT ON (p.match_id, p.hero_id, p.lane_role)", sql)
+        self.assertIn("ORDER BY p.match_id, p.hero_id, p.lane_role, p.t, p.it", sql)  # при равной секунде — по ключу
+
+    def test_long_explorer_request_is_split_by_heroes(self):
+        calls = []
+        with patch.object(od, "explorer", lambda sql: calls.append(sql) or [{"hero_id": 0}]), \
+                patch.object(cat, "URL_MAX", 60):
+            rows = cat.explorer_split(lambda hs: "SELECT " + ",".join(str(h) for h in hs), [1, 2, 3, 4])
+        self.assertEqual(len(rows), 1)
+        calls.clear()
+        with patch.object(od, "explorer", lambda sql: calls.append(sql) or [{"hero_id": 0}]), \
+                patch.object(cat, "URL_MAX", 20):
+            rows = cat.explorer_split(lambda hs: "SELECT " + ",".join(str(h) for h in hs) + " FROM x", [1, 2, 3, 4])
+        self.assertEqual((len(calls), len(rows)), (4, 4))
+
+    def test_check_rejects_unknown_core_in_builds(self):
+        timing = [trow(1, 1, "radiance", 200, 18.0)]
+        self.build(FakeOD([brow(1, 1, 300)], timing, builds=[brow2(1, 1, "radiance", "radiance", 200, 18.0)]))
+        folder = os.path.join(self.root, "v1")
+        cat.check(folder, ITEMS, {})
+        path = os.path.join(folder, "heroes", "1.json")
+        pack = read(path)
+        pack["roles"]["1"]["builds"][0]["core"] = "no_such_item"
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(pack, f)
+        with self.assertRaises(ValueError):
+            cat.check(folder, ITEMS, {})
 
 
 def pack_for(role_n=300, authored=None, roles=None):
@@ -228,7 +369,7 @@ class HeroConfigCase(unittest.TestCase):
     def test_auto_hero(self):
         hcfg, bench = catalog_pack.hero_config(pack_for(), 3)
         self.assertEqual((hcfg["lane_role"], hcfg["core"], hcfg["stages"], hcfg["name"]), (3, "blink", [], "Five"))
-        self.assertEqual(sorted(bench), ["deaths", "gpm", "lane_role", "lh", "n", "share", "timing"])
+        self.assertEqual(sorted(bench), ["deaths", "gpm", "lane_role", "lh", "n", "share", "timing"])  # v1: без builds
         self.assertEqual(bench["n"], 100)
 
     def test_role_missing_in_pack_goes_to_main_role(self):
@@ -367,6 +508,21 @@ class PoolCase(unittest.TestCase):
         self.assertEqual((cfg["heroes"]["3"]["lane_role"], cfg["heroes"]["1"]["lane_role"]), (3, 1))
         self.assertEqual(list(read(os.path.join(data, "bench.json"))["heroes"]), ["3", "1"])
 
+    def test_manual_build_reaches_snapshot_config_and_const(self):
+        self.cfg["pool"] = [{"hero_id": 3, "role": 1, "build": "skadi"}, {"hero_id": 1, "role": 1}]
+        cat.write_json(self.cfg_path, self.cfg)
+        data = self.run_main(self.games({3: [1] * 2}))
+        cfg = read(self.cfg_path)
+        self.assertEqual((cfg["heroes"]["3"]["build_manual"], "build_manual" in cfg["heroes"]["1"]), ("skadi", False))
+        snap = read(os.path.join(data, "p1.json"))["heroes"]
+        # skadi в пакете нет: вне каталога, у профи нет тайминга, своих покупок нет
+        self.assertEqual(snap["3"]["build"], {"core": "skadi", "source": "manual", "n": 0, "catalog": False, "timing": None})
+        self.assertEqual(snap["1"]["build"], {"core": "radiance", "source": "default", "n": 0, "catalog": True, "timing": 18.0})
+        const = read(os.path.join(data, "const.json"))
+        self.assertEqual([const["cfg_heroes"]["3"]["core"], const["cfg_heroes"]["1"]["core"]], ["skadi", "radiance"])
+        self.assertIn("skadi", const["items"])
+        self.assertEqual(const["costs"]["skadi"], 5300)
+
     def test_manual_pool_all_gone_from_catalog_falls_back_to_auto(self):
         self.cfg["pool"] = [{"hero_id": 7}, {"hero_id": 99}]
         cat.write_json(self.cfg_path, self.cfg)
@@ -414,14 +570,15 @@ class EqualFlagsCase(unittest.TestCase):
                 json.dump(auth, f)
 
             def get(path, ttl=0):
-                return {"constants/heroes": heroes, "constants/items": items}[path]
+                return {"constants/heroes": heroes, "constants/items": items, "constants/patch": PATCHES}[path]
             root = os.path.join(tmp, "_catalog")
             with patch.object(od, "get", get), patch.object(
-                    od, "explorer", lambda sql: trows if "unnest" in sql else [r]):
+                    od, "explorer", lambda sql: [] if "WITH pool" in sql else trows if "unnest" in sql else [r]):
                 cat.build(root, authored_dir=authored_dir)
             folder, _ = catalog_pack.load_current(root)
             hcfg, bench_h = catalog_pack.hero_config(catalog_pack.load_hero(folder, 67), 1)
-        self.assertEqual(bench_h, bench_old)
+        self.assertEqual({k: v for k, v in bench_h.items() if k not in ("patches", "builds", "n_cur")}, bench_old)
+        self.assertEqual(bench_h["patches"], ["7.42"])
         for k in ("name", "lane_role", "core", "boots", "key_items", "stages"):
             self.assertEqual(hcfg[k], hc[k], k)
 
