@@ -5,8 +5,8 @@ import subprocess
 import sys
 import time
 
+from . import accounts, jobs
 from . import db as dbm
-from . import jobs
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODEL_KEYS = ("GROQ_API_KEY", "GEMINI_API_KEY")
@@ -51,8 +51,9 @@ def save_profile(cfg, db, account_id):
     db.execute("UPDATE users SET avatar=? WHERE account_id=?", (avatar or None, account_id))
 
 
-def write_config(cfg, user):
-    """config.json игрока: герои и цели из корневого конфига, players — только этот игрок."""
+def write_config(cfg, user, pool=None):
+    """config.json игрока: герои и цели из корневого конфига, players — только этот игрок.
+    С каталогом героев выбирает collect.py: pool — свой список игрока, без него — топ его героев."""
     with open(os.path.join(ROOT, "config.json"), encoding="utf-8") as f:
         conf = json.load(f)
     own = json.loads(user["config_json"] or "{}")
@@ -63,6 +64,8 @@ def write_config(cfg, user):
     if os.path.exists(os.path.join(root, "current.json")):  # героев и эталоны collect.py берёт из каталога
         conf["heroes"] = {}
         conf["catalog"] = root
+        if pool:
+            conf["pool"] = pool
     folder = player_dir(cfg, user["account_id"])
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, "config.json")
@@ -93,13 +96,14 @@ def event(db, account_id, kind, match_id=None, payload=None, now=None):
 def sync(cfg, db, account_id, run=run, *, refetch=None):
     """Сбор матчей игрока и таблиц драфта; новые матчи отмечаются в events, разбор ставится в очередь."""
     user = db.execute("SELECT * FROM users WHERE account_id=?", (account_id,)).fetchone()
-    if user is None:
+    if user is None or user["deleted"]:
         return
-    write_config(cfg, user)
+    write_config(cfg, user, accounts.manual_pool(db, user["id"]))
     before = matches(cfg, account_id)
     args = ["--refetch", str(refetch)] if refetch is not None else ()
     run(cfg, account_id, "collect.py", args)
     save_profile(cfg, db, account_id)
+    accounts.save_auto_pool(cfg, db, account_id)
     run(cfg, account_id, "draft.py", ["build"])
     if before is not None:  # первая синхронизация приносит историю, а не новые матчи
         known = {m["id"] for m in before}
@@ -170,20 +174,23 @@ def handlers(cfg, run=run, run_catalog=run_catalog):
                 db.close()
         return handler
     return {"sync": wrap(sync, int), "analyze": wrap(analyze, int), "followup": wrap(followup, str),
-            "catalog_refresh": lambda job: run_catalog(cfg)}
+            "catalog_refresh": lambda job: run_catalog(cfg),
+            "export": wrap(accounts.export, int), "purge": wrap(accounts.purge, int)}
 
 
 def schedule(db, now=None, cfg=None):
     """Ставит sync игрокам, которые заходили за 7 дней и не собирались 3 часа; возвращает их число.
-    С cfg ещё ставит catalog_refresh, если каталога нет или ему больше 7 дней."""
+    С cfg ещё ставит catalog_refresh, если каталога нет или ему больше 7 дней, чистит старые выгрузки
+    и ставит purge удалениям, у которых вышел срок."""
     now = int(now or time.time())
     rows = db.execute(
-        "SELECT account_id FROM users u WHERE last_seen > ? AND NOT EXISTS (SELECT 1 FROM events e "
+        "SELECT account_id FROM users u WHERE last_seen > ? AND deleted IS NULL AND NOT EXISTS (SELECT 1 FROM events e "
         "WHERE e.account_id = u.account_id AND e.kind = 'synced' AND e.t > ?)", (now - ACTIVE, now - SYNC_EVERY))
     ids = [r[0] for r in rows]
     for account_id in ids:
         jobs.enqueue(db, "sync", str(account_id), now=now)
     if cfg is not None:
+        accounts.cleanup(cfg, db, now)
         try:
             with open(os.path.join(cfg.data, "_catalog", "current.json"), encoding="utf-8") as f:
                 age = now - int(json.load(f)["built"])

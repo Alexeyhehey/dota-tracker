@@ -17,7 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import db as dbm
-from . import devices, jobs, pipeline, steam
+from . import accounts, devices, jobs, pipeline, steam
 
 ROOT = Path(__file__).resolve().parent.parent
 SESSION_TTL = 30 * 86400
@@ -31,6 +31,7 @@ DATA_FILES = ("index", "const", "bench", "ai", "ai_inputs", "draft", "votes")  #
 CLIENT_PATHS = ("/api/v1/device/start", "/api/v1/device/poll", "/api/v1/device/revoke", "/api/v1/client/match_end",
                 "/api/v1/client/me")
 USER_PATH = re.compile(r"^/u/(\d{1,10})(/.*)?$")
+SHARE_PATH = re.compile(r"^/s/([A-Za-z0-9_-]{8,64})(/.*)?$")
 STATUS_PATH = re.compile(r"^/api/u/(\d{1,10})/status$")
 VOTE_VALUES = ("A", "B", "=")
 WHO = '<!--who-->'  # место строки «Вы вошли как …» в шапке
@@ -123,19 +124,24 @@ def config(env=os.environ):
         host=env.get("DT_HOST", "127.0.0.1"),  # площадка с собственным HTTPS-прокси задаёт свой адрес, например ::
         port=int(env.get("DT_PORT") or env.get("PORT") or 8080), db=env.get("DT_DB", str(cache / "dota.db")),
         data=env.get("DT_DATA", str(cache / "data")), site=ROOT / "docs",
-        admins={int(s) for s in env.get("DT_ADMIN_STEAM_IDS", "").replace(" ", "").split(",") if s})
+        admins={int(s) for s in env.get("DT_ADMIN_STEAM_IDS", "").replace(" ", "").split(",") if s},
+        # За HTTPS-прокси площадки адрес клиента приходит в X-Forwarded-For; без прокси заголовку не верим.
+        trust_proxy=env.get("DT_TRUST_PROXY", "") == "1")
 
 
 def _hash(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def login(db, steam_id, now):
-    """Создаёт или обновляет пользователя, открывает сессию; возвращает токен для cookie."""
-    db.execute("INSERT INTO users(steam_id, account_id, created, last_seen) VALUES (?, ?, ?, ?) "
-               "ON CONFLICT(steam_id) DO UPDATE SET last_seen=excluded.last_seen",
-               (steam_id, steam.account_id(steam_id), now, now))
+def login(db, steam_id, now, admins=()):
+    """Создаёт или обновляет пользователя, открывает сессию; возвращает токен для cookie.
+    Роль admin — только у Steam ID из DT_ADMIN_STEAM_IDS; вход в 7 дней после запроса на удаление отменяет его."""
+    role = "admin" if steam_id in admins else "player"
+    db.execute("INSERT INTO users(steam_id, account_id, created, last_seen, role) VALUES (?, ?, ?, ?, ?) "
+               "ON CONFLICT(steam_id) DO UPDATE SET last_seen=excluded.last_seen, role=excluded.role",
+               (steam_id, steam.account_id(steam_id), now, now, role))
     uid = db.execute("SELECT id FROM users WHERE steam_id=?", (steam_id,)).fetchone()[0]
+    accounts.undelete(db, uid)
     jobs.enqueue(db, "sync", str(steam.account_id(steam_id)), now=now)
     db.execute("DELETE FROM sessions WHERE expires < ?", (now,))
     token = secrets.token_urlsafe(32)
@@ -168,6 +174,28 @@ def status(db, account_id):
                  else "Не получилось собрать матчи.") + (" Повторим сами." if job["state"] == "queued" else "")
     return {"synced": synced, "queued": bool(job and job["state"] in ("queued", "running")),
             "followup": followup is not None, "error": error}
+
+
+def me(cfg, db, u, now):
+    """Ответ GET /api/me для вошедшего игрока."""
+    share = "/s/%s/" % u["share_token"] if u["visibility"] == "link" and u["share_token"] else None
+    return {"account_id": u["account_id"], "steam_id": str(u["steam_id"]), "name": u["name"], "avatar": u["avatar"],
+            "admin": u["role"] == "admin", "visibility": u["visibility"], "share": share, "lang": u["lang"],
+            "email": u["email"], "plan": u["plan"], "limits": accounts.entitlements(u), "deleted": u["deleted"],
+            "pool": accounts.pool(db, u["id"]), "export": accounts.export_state(cfg, db, u["account_id"], now),
+            "devices": [dict(r) for r in db.execute(
+                "SELECT rowid AS id, name, created FROM devices WHERE user_id=? AND revoked=0 "
+                "ORDER BY created DESC, rowid DESC", (u["id"],))]}
+
+
+def catalog(cfg):
+    """GET /api/catalog: какие герои есть в каталоге и в каком они состоянии; каталога нет — пустой список."""
+    index = accounts.catalog_index(cfg)
+    if index is None:
+        return {"version": None, "heroes": {}}
+    keep = ("name", "level", "roles", "main_role")
+    return {"version": index.get("version"),
+            "heroes": {hid: {k: v[k] for k in keep if k in v} for hid, v in index["heroes"].items() if isinstance(v, dict)}}
 
 
 def votes(db, user_id):
@@ -203,6 +231,7 @@ class Handler(BaseHTTPRequestHandler):
             body = gzip.compress(body, 5)
             headers = [*headers, ("Content-Encoding", "gzip"), ("Vary", "Accept-Encoding")]
         self.send_response(code)
+        headers = [*headers, *self.extra]
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -235,6 +264,7 @@ class Handler(BaseHTTPRequestHandler):
         return c[name].value if name in c else ""
 
     def do_GET(self):
+        self.extra, self.cache_scope = (), ""
         url = urllib.parse.urlsplit(self.path)
         db = dbm.connect(self.server.cfg.db)
         try:
@@ -246,13 +276,18 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/auth/steam/callback":
                 self.callback(db, urllib.parse.parse_qs(url.query))
             elif url.path == "/api/me":
+                now = int(time.time())
+                u = user_of(db, self.token("sid"), now)
+                self.json({"user": None if u is None else me(self.server.cfg, db, u, now)})
+            elif url.path == "/api/me/heroes":
                 u = user_of(db, self.token("sid"), int(time.time()))
-                self.json({"user": None if u is None else {
-                    "account_id": u["account_id"], "steam_id": str(u["steam_id"]), "name": u["name"],
-                    "avatar": u["avatar"], "admin": u["steam_id"] in self.server.cfg.admins,
-                    "devices": [dict(r) for r in db.execute(
-                        "SELECT rowid AS id, name, created FROM devices WHERE user_id=? AND revoked=0 "
-                        "ORDER BY created DESC, rowid DESC", (u["id"],))]}})
+                if u is None:
+                    return self.send(401, b"login required\n")
+                self.json({"heroes": accounts.pool(db, u["id"])})
+            elif url.path == "/api/me/export.zip":
+                self.download(db)
+            elif url.path == "/api/catalog":
+                self.json(catalog(self.server.cfg))
             elif url.path == "/api/votes":
                 u = user_of(db, self.token("sid"), int(time.time()))
                 if u is None:
@@ -266,9 +301,22 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(200, LANDING.encode(), TYPES[".html"])
             elif USER_PATH.match(url.path):
                 account_id, rest = USER_PATH.match(url.path).groups()
-                self.player(db, int(account_id), rest)
+                owner = db.execute("SELECT * FROM users WHERE account_id=?", (int(account_id),)).fetchone()
+                if not accounts.can_read(owner, self.viewer(db)):
+                    return self.send(404, b"not found\n")  # закрытый профиль неотличим от несуществующего
+                self.player(db, owner, rest, "/u/%d/" % owner["account_id"])
+            elif SHARE_PATH.match(url.path):
+                share, rest = SHARE_PATH.match(url.path).groups()
+                owner = db.execute("SELECT * FROM users WHERE share_token=?", (share,)).fetchone()
+                if owner is None or not accounts.can_read(owner, self.viewer(db), share):
+                    return self.send(404, b"not found\n")
+                self.player(db, owner, rest, "/s/%s/" % share)
             elif STATUS_PATH.match(url.path):
-                self.json(status(db, int(STATUS_PATH.match(url.path).group(1))))
+                owner = db.execute("SELECT * FROM users WHERE account_id=?",
+                                   (int(STATUS_PATH.match(url.path).group(1)),)).fetchone()
+                if not accounts.can_read(owner, self.viewer(db)):
+                    return self.send(404, b"not found\n")
+                self.json(status(db, owner["account_id"]))
             elif url.path == "/link":
                 self.link(db, urllib.parse.parse_qs(url.query).get("code", [""])[0])
             elif url.path == "/healthz":
@@ -279,7 +327,38 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             db.close()
 
+    def addr(self):
+        """Адрес клиента — только как ключ счётчика частоты."""
+        if self.server.cfg.trust_proxy:
+            forwarded = self.headers.get("X-Forwarded-For", "").split(",")[-1].strip()
+            if forwarded:
+                return forwarded
+        return self.client_address[0]
+
+    def too_often(self):
+        self.send(429, accounts.TOO_OFTEN.encode(), headers=[("Retry-After", "60")])
+
+    def viewer(self, db):
+        """Кто смотрит: пользователь по сессии или по токену устройства; иначе None."""
+        return user_of(db, self.token("sid"), int(time.time())) or devices.user_of(db, self.bearer())
+
+    def download(self, db):
+        """Архив выгрузки: только владельцу под его входом и только 24 часа."""
+        u = user_of(db, self.token("sid"), int(time.time()))
+        if u is None:
+            return self.send(401, b"login required\n")
+        state = accounts.export_state(self.server.cfg, db, u["account_id"])
+        if not state or "ready" not in state:
+            return self.send(404, b"not found\n")
+        with open(accounts.export_path(self.server.cfg, u["account_id"]), "rb") as f:
+            body = f.read()
+        self.send(200, body, "application/zip", [
+            ("Cache-Control", "no-store"),
+            ("Content-Disposition", 'attachment; filename="dotaimprove-%d.zip"' % u["account_id"])])
+
     def callback(self, db, query):
+        if not accounts.allow(db, accounts.addr_key("login", self.addr()), 10, 60):
+            return self.too_often()
         state, mine = query.get("state", [""])[0], self.token("login_state")
         params = {k: v[0] for k, v in query.items() if k.startswith("openid.")}
         try:
@@ -290,7 +369,7 @@ class Handler(BaseHTTPRequestHandler):
             sid = steam.verify(params, self.server.cfg.base_url, db, self.server.opener, state=state)
         except steam.LoginError:
             return self.send(403, "Вход не удался. Попробуйте ещё раз.\n".encode())
-        token = login(db, sid, int(time.time()))
+        token = login(db, sid, int(time.time()), self.server.cfg.admins)
         code = device_code(self.token("login_device"))
         self.redirect("/link?code=" + code if code else "/", [self.cookie("sid", token, SESSION_TTL),
                       self.cookie("login_state", "", 0), self.cookie("login_device", "", 0)])
@@ -337,6 +416,8 @@ class Handler(BaseHTTPRequestHandler):
         if data is None:
             return self.send(400, b"bad request\n")
         if path == "/api/v1/device/start":
+            if not accounts.allow(db, accounts.addr_key("device_start", self.addr()), 5, 600, now):
+                return self.too_often()
             out = devices.start(db, data.get("name"), now)
             if out is None:
                 return self.send(429, b"too many codes\n")
@@ -348,23 +429,29 @@ class Handler(BaseHTTPRequestHandler):
         if u is None:
             return self.send(401, b"device token required\n")
         if path == "/api/v1/client/me":
-            return self.json({"account_id": u["account_id"], "name": u["name"]})
+            return self.json({"account_id": u["account_id"], "name": u["name"], "heroes": accounts.pool(db, u["id"])})
         if path == "/api/v1/device/revoke":
             devices.revoke(db, self.bearer())
             return self.json({"ok": True})
         match_id = data.get("match_id")  # /api/v1/client/match_end
         if type(match_id) is not int or not 0 < match_id < 2 ** 53:
             return self.send(400, b"bad match_id\n")
+        if not accounts.allow(db, "match_end:" + devices._hash(self.bearer())[:16], 30, 3600, now):
+            return self.too_often()
         db.execute("UPDATE users SET last_seen=? WHERE id=?", (now, u["id"]))
         pipeline.match_ended(db, u["account_id"], match_id)
         self.json({"ok": True})
 
-    def player(self, db, account_id, rest):
-        """Страница игрока: тот же сайт из docs/, а его data/*.json — из каталога игрока."""
-        if db.execute("SELECT 1 FROM users WHERE account_id=?", (account_id,)).fetchone() is None:
-            return self.send(404, b"not found\n")
+    def player(self, db, owner, rest, base):
+        """Страница игрока: тот же сайт из docs/, а его data/*.json — из каталога игрока. Доступ уже проверен
+        can_read; base — адрес страницы (/u/<id>/ или /s/<токен>/)."""
+        account_id = owner["account_id"]
         if rest is None:
-            return self.redirect("/u/%d/" % account_id)
+            return self.redirect(base)
+        if owner["visibility"] != "public":
+            # чужие кэши не хранят закрытое, а ссылка со share_token не уходит на CDN картинок в Referer
+            self.extra = [("Referrer-Policy", "no-referrer")]
+            self.cache_scope = "private, "
         folder = pipeline.player_dir(self.server.cfg, account_id)
         own = "p%d" % account_id
         if rest.startswith("/data/"):
@@ -376,7 +463,7 @@ class Handler(BaseHTTPRequestHandler):
             if os.path.isfile(path):
                 with open(path, "rb") as f:
                     body = f.read()
-            return self.send_file(body, JSON)
+            return self.send_file(body, JSON, self.cache_scope + "no-cache")
         if rest in ("/", "/index.html") and not os.path.isfile(os.path.join(folder, own + ".json")):
             activity = status(db, account_id)
             error = activity["error"]
@@ -387,6 +474,9 @@ class Handler(BaseHTTPRequestHandler):
                 message = message.replace(WHO, who(viewer))
             return self.send(200, message.encode(), TYPES[".html"], [("Cache-Control", "no-store")])
         self.static(rest)
+
+    extra = ()          # заголовки ответа для закрытого профиля
+    cache_scope = ""
 
     def static(self, path):
         site = os.path.realpath(self.server.cfg.site)
@@ -413,13 +503,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.client_api(path, db, now)
             finally:
                 db.close()
-        if self.headers.get("Origin") != self.server.cfg.base_url:
-            return self.send(403, b"bad origin\n")
-        size = self.headers.get("Content-Length") or "0"
-        if not size.isdigit() or int(size) > MAX_BODY:
-            return self.send(413, b"too large\n")
+        if not self.same_origin():
+            return
         token = self.token("sid")
-        if path not in ("/api/logout", "/api/sync", "/api/device/approve", "/api/device/revoke", "/api/vote"):
+        if path not in ("/api/logout", "/api/sync", "/api/device/approve", "/api/device/revoke", "/api/vote",
+                        "/api/me/export", "/api/me/delete", "/api/me/undelete"):
             return self.send(404, b"not found\n")
         db = dbm.connect(self.server.cfg.db)
         try:
@@ -444,11 +532,64 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, b'{"ok": true}', JSON) if ok else self.send(404, b"not found\n")
             if path == "/api/vote":
                 return self.vote(db, u, self.body(), now)
+            if path == "/api/me/export":
+                if not accounts.allow(db, "export:%d" % u["account_id"], 3, 3600, now):
+                    return self.too_often()
+                jobs.enqueue(db, "export", str(u["account_id"]), now=now)
+                return self.json({"ok": True, "export": accounts.export_state(self.server.cfg, db, u["account_id"], now)})
+            if path == "/api/me/delete":
+                accounts.request_delete(db, u, now)
+                return self.send(200, json.dumps({"ok": True, "purge": now + accounts.PURGE_AFTER}).encode(), JSON,
+                                 [self.cookie("sid", "", 0)])
+            if path == "/api/me/undelete":
+                accounts.undelete(db, u["id"])
+                return self.json({"ok": True})
             key = str(u["account_id"])  # собрать свои матчи вне расписания, не чаще раза в минуту
-            if db.execute("SELECT 1 FROM jobs WHERE kind='sync' AND key=? AND created > ?", (key, now - 60)).fetchone():
+            if (db.execute("SELECT 1 FROM jobs WHERE kind='sync' AND key=? AND created > ?", (key, now - 60)).fetchone()
+                    or not accounts.allow(db, "sync:" + key, 1, 60, now)):
                 return self.send(429, b"too often\n")
             jobs.enqueue(db, "sync", key, now=now)
             self.send(200, b'{"ok": true}', JSON)
+        finally:
+            db.close()
+
+    def same_origin(self):
+        """Изменяющий запрос с cookie: Origin сервиса и тело в пределах; иначе ответ уже отправлен."""
+        if self.headers.get("Origin") != self.server.cfg.base_url:
+            self.send(403, b"bad origin\n")
+            return False
+        size = self.headers.get("Content-Length") or "0"
+        if not size.isdigit() or int(size) > MAX_BODY:
+            self.send(413, b"too large\n")
+            return False
+        return True
+
+    def do_PUT(self):
+        """Настройки кабинета: PUT /api/me/settings и PUT /api/me/heroes."""
+        self.close_connection = True
+        path, now = urllib.parse.urlsplit(self.path).path, int(time.time())
+        if path not in ("/api/me/settings", "/api/me/heroes"):
+            return self.other()
+        if not self.same_origin():
+            return
+        db = dbm.connect(self.server.cfg.db)
+        try:
+            u = user_of(db, self.token("sid"), now)
+            if u is None:
+                return self.send(401, b"login required\n")
+            data = self.body()
+            if data is None:
+                return self.send(400, b"bad request\n")
+            if path == "/api/me/settings":
+                error = accounts.update_settings(db, u, data)
+            else:
+                error = accounts.set_pool(db, u, data.get("heroes"), accounts.catalog_index(self.server.cfg))
+                if error is None:  # личный конфиг пересоберёт ближайший сбор
+                    jobs.enqueue(db, "sync", str(u["account_id"]), now=now)
+            if error:
+                return self.send(400, (error + "\n").encode())
+            u = db.execute("SELECT * FROM users WHERE id=?", (u["id"],)).fetchone()
+            self.json({"ok": True, "user": me(self.server.cfg, db, u, now)})
         finally:
             db.close()
 
@@ -467,9 +608,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, b'{"ok": true}', JSON)
 
     def other(self):
-        self.send(405, b"method not allowed\n", headers=[("Allow", "GET, POST")])
+        self.send(405, b"method not allowed\n", headers=[("Allow", "GET, POST, PUT")])
 
-    do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = other
+    do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = other
 
 
 class Server(ThreadingHTTPServer):

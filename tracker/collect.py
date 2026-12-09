@@ -497,6 +497,8 @@ def catalog_pool(cfg, root, limit=5):
     """Пул игрока из каталога: до limit героев с пакетом по числу игр за 60 дней.
     Возвращает (версия, {hid: hcfg}, {hid: bench_h})."""
     folder, index = catalog_pack.load_current(root)
+    if cfg.get("pool"):  # свой список игрока из кабинета: OpenDota не спрашиваем, роль — его или главная героя
+        return index["version"], *manual_pool(cfg["pool"], folder, index)
     games, roles = {}, {}
     for p in cfg["players"]:
         q = "players/%d/matches?date=60&significant=0&project=hero_id&project=lane_role" % p["account_id"]
@@ -521,6 +523,24 @@ def catalog_pool(cfg, root, limit=5):
         if bench_h:
             bench[str(hid)] = bench_h
     return index["version"], heroes, bench
+
+
+def manual_pool(pool, folder, index, limit=8):
+    """Пул, выбранный игроком: порядок его, герои без пакета в каталоге пропускаются."""
+    heroes, bench = {}, {}
+    for item in pool:
+        hid = item.get("hero_id") if isinstance(item, dict) else None
+        if type(hid) is not int or str(hid) in heroes or str(hid) not in index.get("heroes", {}):
+            continue
+        pack = catalog_pack.load_hero(folder, hid)
+        if pack is None:
+            continue
+        heroes[str(hid)], bench_h = catalog_pack.hero_config(pack, item.get("role"))
+        if bench_h:
+            bench[str(hid)] = bench_h
+        if len(heroes) >= limit:
+            break
+    return heroes, bench
 
 
 def main():

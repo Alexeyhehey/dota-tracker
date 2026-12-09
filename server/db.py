@@ -33,6 +33,23 @@ CREATE TABLE votes (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, match_id INTEGER NOT NULL,
     exp TEXT NOT NULL, value TEXT NOT NULL, models TEXT, t INTEGER NOT NULL,
     PRIMARY KEY (user_id, match_id, exp));
+""", """
+ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'player';
+ALTER TABLE users ADD COLUMN visibility TEXT NOT NULL DEFAULT 'public';
+ALTER TABLE users ADD COLUMN share_token TEXT;
+ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT 'ru';
+ALTER TABLE users ADD COLUMN plan TEXT NOT NULL DEFAULT 'free';
+ALTER TABLE users ADD COLUMN plan_until INTEGER;
+ALTER TABLE users ADD COLUMN email TEXT;
+ALTER TABLE users ADD COLUMN consent_version TEXT;
+ALTER TABLE users ADD COLUMN deleted INTEGER;
+CREATE UNIQUE INDEX users_share ON users(share_token) WHERE share_token IS NOT NULL;
+CREATE TABLE user_heroes (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    hero_id INTEGER NOT NULL, role INTEGER, pos INTEGER NOT NULL,
+    source TEXT NOT NULL DEFAULT 'auto',
+    PRIMARY KEY (user_id, hero_id));
+CREATE TABLE limits (key TEXT PRIMARY KEY, n INTEGER NOT NULL, reset INTEGER NOT NULL);
 """]
 
 

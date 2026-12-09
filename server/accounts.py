@@ -1,0 +1,288 @@
+"""Аккаунты: видимость профиля, пул героев, ограничения частоты, тариф-заглушка, выгрузка и удаление данных."""
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import time
+import zipfile
+
+from . import jobs
+
+VISIBILITY = ("public", "link", "private")
+LANGS = ("ru", "en")
+ROLES = (1, 2, 3)          # 1 керри, 2 мид, 3 хард
+AUTO_POOL = 5              # столько героев набирает авто-пул
+PURGE_AFTER = 7 * 86400    # через столько после запроса данные стираются
+EXPORT_TTL = 86400         # столько живёт архив выгрузки
+EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
+TOO_OFTEN = "Слишком много запросов. Подождите немного и попробуйте снова.\n"
+
+
+def entitlements(user):
+    """Что доступно игроку по тарифу. Пока всё бесплатно: один набор для всех."""
+    return {"plan": "free", "pool_size": 8, "ai_per_day": 5}
+
+
+# ---------- ограничения частоты ----------
+
+def allow(db, key, n, per_sec, now=None):
+    """Счётчик в окне per_sec секунд: True, пока запросов по ключу не больше n. Истёкшие окна удаляются."""
+    now = int(now if now is not None else time.time())
+    db.execute("DELETE FROM limits WHERE reset <= ?", (now,))
+    db.execute("INSERT INTO limits(key, n, reset) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET n = n + 1",
+               (key, now + per_sec))
+    return db.execute("SELECT n FROM limits WHERE key=?", (key,)).fetchone()[0] <= n
+
+
+def addr_key(kind, addr):
+    """Ключ счётчика по адресу: сам адрес в базу не пишется, только короткий отпечаток, и живёт до конца окна."""
+    return kind + ":" + hashlib.sha256(str(addr).encode()).hexdigest()[:16]
+
+
+# ---------- видимость ----------
+
+def can_read(owner, viewer=None, share=None):
+    """Можно ли показать профиль owner. viewer — пользователь по сессии или токену устройства,
+    share — share_token из адреса /s/<token>/. Удалённый профиль видит только сам владелец."""
+    if owner is None:
+        return False
+    if viewer is not None and viewer["id"] == owner["id"]:
+        return True
+    if owner["deleted"]:
+        return False
+    if owner["visibility"] == "public":
+        return True
+    if owner["visibility"] == "link":
+        return bool(share) and bool(owner["share_token"]) and secrets.compare_digest(share, owner["share_token"])
+    return False
+
+
+def update_settings(db, user, data):
+    """PUT /api/me/settings: visibility, lang, email. Возвращает текст ошибки или None."""
+    fields = {}
+    if "visibility" in data:
+        if data["visibility"] not in VISIBILITY:
+            return "bad visibility"
+        fields["visibility"] = data["visibility"]
+        if data["visibility"] == "link" and not user["share_token"]:
+            fields["share_token"] = secrets.token_urlsafe(16)
+    if "lang" in data:
+        if data["lang"] not in LANGS:
+            return "bad lang"
+        fields["lang"] = data["lang"]
+    if "email" in data:
+        email = data["email"]
+        if email in (None, ""):
+            email = None
+        elif type(email) is not str or len(email) > 254 or not EMAIL.match(email):
+            return "bad email"
+        fields["email"] = email
+    if not fields:
+        return "nothing to change"
+    db.execute("UPDATE users SET %s WHERE id=?" % ", ".join(k + "=?" for k in fields), (*fields.values(), user["id"]))
+    return None
+
+
+# ---------- каталог и пул героев ----------
+
+def player_dir(cfg, account_id):
+    return os.path.join(cfg.data, str(int(account_id)))
+
+
+def catalog_index(cfg):
+    """index.json текущей версии каталога или None (каталога нет или он битый)."""
+    root = os.path.join(cfg.data, "_catalog")
+    try:
+        with open(os.path.join(root, "current.json"), encoding="utf-8") as f:
+            version = json.load(f)["version"]
+        with open(os.path.join(root, version, "index.json"), encoding="utf-8") as f:
+            index = json.load(f)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return index if isinstance(index, dict) and isinstance(index.get("heroes"), dict) else None
+
+
+def pool(db, user_id):
+    """Пул игрока по порядку: [{hero_id, role, source}]."""
+    return [dict(r) for r in db.execute(
+        "SELECT hero_id, role, source FROM user_heroes WHERE user_id=? ORDER BY pos", (user_id,))]
+
+
+def manual_pool(db, user_id):
+    """Свой список для конфига игрока или None, если пул автоматический."""
+    rows = [p for p in pool(db, user_id) if p["source"] == "manual"]
+    return [{"hero_id": p["hero_id"], "role": p["role"]} for p in rows] or None
+
+
+def set_pool(db, user, items, index):
+    """PUT /api/me/heroes: свой список (до pool_size героев каталога). Пустой список — снова авто.
+    Возвращает текст ошибки или None."""
+    if not isinstance(items, list) or len(items) > entitlements(user)["pool_size"]:
+        return "bad heroes"
+    clean, seen = [], set()
+    for item in items:
+        if not isinstance(item, dict):
+            return "bad heroes"
+        hid, role = item.get("hero_id"), item.get("role")
+        if type(hid) is not int or hid in seen or (role is not None and role not in ROLES):
+            return "bad heroes"
+        if index is None or str(hid) not in index["heroes"]:
+            return "hero not in catalog"
+        seen.add(hid)
+        clean.append((hid, role))
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        db.execute("DELETE FROM user_heroes WHERE user_id=?", (user["id"],))
+        db.executemany("INSERT INTO user_heroes(user_id, hero_id, role, pos, source) VALUES (?, ?, ?, ?, 'manual')",
+                       [(user["id"], hid, role, pos) for pos, (hid, role) in enumerate(clean)])
+        db.execute("COMMIT")
+    except BaseException:
+        db.execute("ROLLBACK")
+        raise
+    return None
+
+
+def save_auto_pool(cfg, db, account_id):
+    """После sync: героев, которых collect.py выбрал из каталога, записывает в пул как auto.
+    Свой список игрока не трогает; без каталога (collect работал по-старому) пул не меняется."""
+    user = db.execute("SELECT id FROM users WHERE account_id=?", (account_id,)).fetchone()
+    if user is None or manual_pool(db, user["id"]):
+        return
+    try:
+        with open(os.path.join(player_dir(cfg, account_id), "config.json"), encoding="utf-8") as f:
+            conf = json.load(f)
+    except (OSError, ValueError):
+        return
+    if not conf.get("catalog_version") or not isinstance(conf.get("heroes"), dict):
+        return
+    rows = []
+    for pos, (hid, hc) in enumerate(list(conf["heroes"].items())[:AUTO_POOL]):
+        role = hc.get("lane_role") if isinstance(hc, dict) else None
+        rows.append((user["id"], int(hid), role if role in ROLES else None, pos))
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        db.execute("DELETE FROM user_heroes WHERE user_id=? AND source='auto'", (user["id"],))
+        db.executemany("INSERT INTO user_heroes(user_id, hero_id, role, pos, source) VALUES (?, ?, ?, ?, 'auto')", rows)
+        db.execute("COMMIT")
+    except BaseException:
+        db.execute("ROLLBACK")
+        raise
+
+
+# ---------- удаление ----------
+
+def request_delete(db, user, now):
+    """Помечает аккаунт к удалению, закрывает все сессии и устройства, ставит purge через 7 дней."""
+    db.execute("UPDATE users SET deleted=? WHERE id=?", (now, user["id"]))
+    db.execute("DELETE FROM sessions WHERE user_id=?", (user["id"],))
+    db.execute("UPDATE devices SET revoked=1 WHERE user_id=?", (user["id"],))
+    db.execute("DELETE FROM device_codes WHERE user_id=?", (user["id"],))
+    jobs.enqueue(db, "purge", str(user["account_id"]), delay=PURGE_AFTER, now=now)
+
+
+def undelete(db, user_id):
+    """Снимает пометку и отменяет ждущий purge. True, если пометка была."""
+    row = db.execute("SELECT account_id, deleted FROM users WHERE id=?", (user_id,)).fetchone()
+    if row is None or not row["deleted"]:
+        return False
+    db.execute("UPDATE users SET deleted=NULL WHERE id=?", (user_id,))
+    db.execute("DELETE FROM jobs WHERE kind='purge' AND key=? AND state='queued'", (str(row["account_id"]),))
+    return True
+
+
+def purge(cfg, db, account_id, run=None, now=None):
+    """Задача purge: через 7 дней после запроса стирает каталог игрока, выгрузку и его строки в базе.
+    Пометку сняли или срок не вышел — ничего не делает."""
+    now = int(now if now is not None else time.time())
+    user = db.execute("SELECT * FROM users WHERE account_id=?", (account_id,)).fetchone()
+    if user is None or not user["deleted"] or user["deleted"] > now - PURGE_AFTER:
+        return False
+    shutil.rmtree(player_dir(cfg, account_id), ignore_errors=True)
+    try:
+        os.unlink(export_path(cfg, account_id))
+    except FileNotFoundError:
+        pass
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        db.execute("DELETE FROM votes WHERE user_id=?", (user["id"],))
+        db.execute("DELETE FROM user_heroes WHERE user_id=?", (user["id"],))
+        db.execute("DELETE FROM events WHERE account_id=?", (account_id,))
+        if "usage" in tables:  # таблица появится на этапе 3
+            cols = {r[1] for r in db.execute("PRAGMA table_info(usage)")}
+            for col, value in (("user_id", user["id"]), ("account_id", account_id)):
+                if col in cols:
+                    db.execute("DELETE FROM usage WHERE %s=?" % col, (value,))
+        db.execute("DELETE FROM jobs WHERE state='queued' AND (key=? OR key GLOB ?) AND kind != 'purge'",
+                   (str(account_id), "%d:*" % account_id))
+        db.execute("DELETE FROM users WHERE id=?", (user["id"],))  # сессии, устройства, коды — каскадом
+        db.execute("COMMIT")
+    except BaseException:
+        db.execute("ROLLBACK")
+        raise
+    return True
+
+
+# ---------- выгрузка ----------
+
+def export_path(cfg, account_id):
+    return os.path.join(cfg.data, "_exports", "%d.zip" % int(account_id))
+
+
+def export_state(cfg, db, account_id, now=None):
+    """{"ready": время готовности, "until": до когда можно скачать} | {"queued": True} | None."""
+    now = int(now if now is not None else time.time())
+    try:
+        ready = int(os.path.getmtime(export_path(cfg, account_id)))
+    except OSError:
+        ready = None
+    if db.execute("SELECT 1 FROM jobs WHERE kind='export' AND key=? AND state IN ('queued', 'running')",
+                  (str(account_id),)).fetchone():
+        return {"queued": True}
+    if ready and ready > now - EXPORT_TTL:
+        return {"ready": ready, "until": ready + EXPORT_TTL}
+    return None
+
+
+def export(cfg, db, account_id, run=None):
+    """Задача export: zip с файлами каталога игрока и его строками базы (account.json)."""
+    user = db.execute("SELECT * FROM users WHERE account_id=?", (account_id,)).fetchone()
+    if user is None or user["deleted"]:
+        return
+    rows = {
+        "user": dict(user),
+        "heroes": pool(db, user["id"]),
+        "votes": [dict(r) for r in db.execute("SELECT * FROM votes WHERE user_id=?", (user["id"],))],
+        "events": [dict(r) for r in db.execute("SELECT * FROM events WHERE account_id=?", (account_id,))],
+        "devices": [dict(r) for r in db.execute(
+            "SELECT rowid AS id, name, created, revoked FROM devices WHERE user_id=?", (user["id"],))],
+    }
+    path = export_path(cfg, account_id)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    folder = player_dir(cfg, account_id)
+    with zipfile.ZipFile(path + ".tmp", "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("account.json", json.dumps(rows, ensure_ascii=False, indent=1))
+        for base, _dirs, files in os.walk(folder):
+            for name in files:
+                full = os.path.join(base, name)
+                z.write(full, os.path.join("data", os.path.relpath(full, folder)))
+    os.replace(path + ".tmp", path)
+
+
+def cleanup(cfg, db, now=None):
+    """Для планировщика: старые архивы выгрузки удаляет, просроченным удалениям ставит purge."""
+    now = int(now if now is not None else time.time())
+    folder = os.path.join(cfg.data, "_exports")
+    if os.path.isdir(folder):
+        for name in os.listdir(folder):
+            full = os.path.join(folder, name)
+            try:
+                if os.path.getmtime(full) < now - EXPORT_TTL:
+                    os.unlink(full)
+            except OSError:
+                pass
+    for r in db.execute("SELECT account_id FROM users WHERE deleted IS NOT NULL AND deleted <= ?",
+                        (now - PURGE_AFTER,)).fetchall():
+        jobs.enqueue(db, "purge", str(r[0]), now=now)

@@ -327,6 +327,15 @@ class PoolCase(unittest.TestCase):
         self.assertEqual(snap["catalog_version"], "v3")
         self.assertEqual(list(snap["heroes"]), ["1", "4", "2", "3", "5"])
 
+    def test_manual_pool_from_cabinet(self):
+        self.cfg["pool"] = [{"hero_id": 3, "role": 3}, {"hero_id": 7}, {"hero_id": 3}, {"hero_id": 1, "role": None}]
+        cat.write_json(self.cfg_path, self.cfg)
+        data = self.run_main(self.games({4: [1] * 9}))  # частые игры на 4 не важны: список свой
+        cfg = read(self.cfg_path)
+        self.assertEqual(list(cfg["heroes"]), ["3", "1"])  # 7 без пакета, повтор 3 пропущен
+        self.assertEqual((cfg["heroes"]["3"]["lane_role"], cfg["heroes"]["1"]["lane_role"]), (3, 1))
+        self.assertEqual(list(read(os.path.join(data, "bench.json"))["heroes"]), ["3", "1"])
+
     def test_empty_pool(self):
         data = self.run_main(self.games({7: [1] * 5}))
         self.assertEqual(read(self.cfg_path)["heroes"], {})
