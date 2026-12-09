@@ -550,6 +550,15 @@ class TestJobs(unittest.TestCase):
         self.assertEqual(jobs.claim(self.db, 1100)["id"], later)
         self.assertIsNone(jobs.claim(self.db, 1100))
 
+    def test_ready_followup_goes_before_older_syncs(self):
+        """Конец матча не ждёт очередь первых sync новичков (нагрузочный прогон 09.12), но и не обгоняет
+        задачу, чьё время ещё не пришло."""
+        syncs = [jobs.enqueue(self.db, "sync", str(i), now=1000 + i) for i in range(3)]
+        follow = jobs.enqueue(self.db, "followup", "1:2:0", delay=120, now=1000)
+        self.assertEqual(jobs.claim(self.db, 1100)["id"], syncs[0])  # followup ещё не готов
+        self.assertEqual(jobs.claim(self.db, 1120)["id"], follow)
+        self.assertEqual([jobs.claim(self.db, 1120)["id"] for _ in range(2)], syncs[1:])
+
     def test_claim_concurrent(self):
         ids = {jobs.enqueue(self.db, "a", str(i)) for i in range(40)}
         got, barrier = [], threading.Barrier(2)

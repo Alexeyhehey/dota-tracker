@@ -34,13 +34,18 @@ def enqueue(db, kind, key, payload=None, delay=0, now=None):
     return row[0] if row else enqueue(db, kind, key, payload, delay, now)  # активная успела закончиться
 
 
+FIRST = "followup"  # готовая задача этого вида идёт раньше прочих: игрок только что сыграл и ждёт разбор
+
+
 def claim(db, now=None):
-    """Атомарно берёт самую раннюю готовую задачу и помечает running; нет задач — None."""
+    """Атомарно берёт готовую задачу и помечает running; нет задач — None. Сначала готовые followup, затем
+    самая ранняя по run_at. Без этого followup после конца матча ждал всю очередь первых sync новичков
+    (нагрузочный прогон 09.12, отчёт w5-loadtest оркестратора)."""
     now = int(now if now is not None else time.time())
     db.execute("BEGIN IMMEDIATE")
     try:
-        job = db.execute("SELECT * FROM jobs WHERE state='queued' AND run_at <= ? ORDER BY run_at, id LIMIT 1",
-                         (now,)).fetchone()
+        job = db.execute("SELECT * FROM jobs WHERE state='queued' AND run_at <= ? "
+                         "ORDER BY CASE WHEN kind = ? THEN 0 ELSE 1 END, run_at, id LIMIT 1", (now, FIRST)).fetchone()
         if job:
             db.execute("UPDATE jobs SET state='running', started=? WHERE id=?", (now, job["id"]))
         db.execute("COMMIT")
