@@ -2,15 +2,19 @@
 import os
 import threading
 
-from . import app, db as dbm, jobs, pipeline
+from . import app, db as dbm, jobs, pipeline, usage
 
 
 def scheduler(cfg, stop):
-    """Раз в 10 минут ставит сбор игрокам, которых давно не опрашивали."""
+    """Раз в 10 минут ставит сбор игрокам, которых давно не опрашивали; ночью — свёртку статистики и копию."""
     db = dbm.connect(cfg.db)
     try:
         while not stop.is_set():
-            pipeline.schedule(db, cfg=cfg)
+            try:
+                pipeline.schedule(db, cfg=cfg)
+                usage.nightly(db)
+            except Exception as e:  # noqa: BLE001 — сбой планировщика не роняет сервер, следующий круг через 10 минут
+                print("планировщик:", type(e).__name__, e, flush=True)
             stop.wait(600)
     finally:
         db.close()

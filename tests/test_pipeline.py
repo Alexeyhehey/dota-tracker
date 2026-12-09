@@ -228,7 +228,7 @@ class TestHandlers(PipelineCase):
 
     def test_handlers_run_through_worker_contract(self):
         handlers = pipeline.handlers(self.cfg, self.run_fake)
-        self.assertEqual(set(handlers), {"sync", "analyze", "followup", "catalog_refresh", "export", "purge"})
+        self.assertEqual(set(handlers), {"sync", "analyze", "followup", "catalog_refresh", "export", "purge", "goal_check", "usage_rollup", "backup"})
         handlers["sync"]({"key": str(AID)})
         handlers["analyze"]({"key": str(AID)})
         handlers["followup"]({"key": "%d:1:4" % AID})
