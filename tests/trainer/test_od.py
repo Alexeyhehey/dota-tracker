@@ -29,7 +29,7 @@ class AtomicWriteTest(unittest.TestCase):
         self.assertEqual(["data.json"], os.listdir(self.tmp.name))
 
     def test_bytes_equal_to_json_dump_for_real_snapshot(self):
-        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         with open(os.path.join(root, "docs", "data", "p149662075.json"), encoding="utf-8") as f:
             data = json.load(f)
         data["matches"][0]["name"] = "Ёж   😀 \"q\""  # не-ASCII, суррогатная пара, кавычки

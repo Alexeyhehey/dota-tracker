@@ -7,7 +7,7 @@ import unittest
 
 from tracker import client_files
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PROBE = ("import json, os, sys; sys.path.insert(0, 'tracker'); "
          "import account, coach, draft_core, gsi_setup, icons, installed, launcher, outbox, overlay, release, screen_draft, "
          "settings, updater, winprob; "

@@ -8,11 +8,11 @@ from unittest.mock import patch
 from tracker import account, matchend, outbox, overlay
 
 try:
-    from test_account import AccountCase
-    from test_overlay import BENCH, CONFIG, CONST, DRAFT_DATA, Clock, state
+    from client.test_account import AccountCase
+    from client.test_overlay import BENCH, CONFIG, CONST, DRAFT_DATA, Clock, state
 except ImportError:  # запуск как tests.test_matchend
-    from tests.test_account import AccountCase
-    from tests.test_overlay import BENCH, CONFIG, CONST, DRAFT_DATA, Clock, state
+    from tests.client.test_account import AccountCase
+    from tests.client.test_overlay import BENCH, CONFIG, CONST, DRAFT_DATA, Clock, state
 
 POST = overlay.POST_GAME
 MATCH = "8123456789"

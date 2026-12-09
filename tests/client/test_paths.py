@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PROBE = ("import json, sys; sys.path.insert(0, 'tracker'); import coach, icons, overlay, paths, screen_draft, winprob; "
          "print(json.dumps({'data': paths.DATA_DIR, 'config': paths.CONFIG_PATH, 'coach_log': coach.LOG_PATH, "
          "'overlay_log': overlay.LOG_PATH, 'sample': overlay.SAMPLE_PATH, 'const': icons.CONST_PATH, "

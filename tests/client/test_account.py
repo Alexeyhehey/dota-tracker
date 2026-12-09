@@ -10,9 +10,9 @@ from server import devices
 from tracker import account, dpapi
 
 try:
-    from test_server import STEAM_ID, ServerCase, nonce, openid_params
+    from backend.test_server import STEAM_ID, ServerCase, nonce, openid_params
 except ImportError:  # запуск как tests.test_account
-    from tests.test_server import STEAM_ID, ServerCase, nonce, openid_params
+    from tests.backend.test_server import STEAM_ID, ServerCase, nonce, openid_params
 
 AID = STEAM_ID - 76561197960265728
 

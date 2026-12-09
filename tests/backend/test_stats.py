@@ -11,9 +11,9 @@ from types import SimpleNamespace
 from server import admin, backup, db as dbm, devices, jobs, pipeline, usage
 
 try:
-    from test_server import STEAM_ID, ServerCase
+    from backend.test_server import STEAM_ID, ServerCase
 except ImportError:  # запуск как tests.test_stats
-    from tests.test_server import STEAM_ID, ServerCase
+    from tests.backend.test_server import STEAM_ID, ServerCase
 
 AID = STEAM_ID - 76561197960265728
 DAY = 86400

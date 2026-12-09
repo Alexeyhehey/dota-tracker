@@ -271,7 +271,7 @@ class WindowChanceTest(unittest.TestCase):
 
 class FitTest(unittest.TestCase):
     def setUp(self):
-        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "winprob_fit.py")
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "tools", "winprob_fit.py")
         spec = importlib.util.spec_from_file_location("winprob_fit", path)
         self.fit = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.fit)

@@ -13,7 +13,7 @@ import unittest
 
 from tracker import screen_draft as sd
 
-FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "occlusion")
+FIXTURES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fixtures", "occlusion")
 # Матч 9129596070: Radiant по полосе, Dire по полосе (Sand King — по глазам: OpenDota ещё не отдал матч).
 OSD_TRUTH = {"radiant": {0: "lion", 1: "sniper", 2: "warlock", 3: "razor", 4: "juggernaut"},
              "dire": {0: "spectre", 1: "bounty_hunter", 2: "sand_king", 3: "oracle", 4: "necrolyte"}}

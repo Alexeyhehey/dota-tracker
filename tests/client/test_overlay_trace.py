@@ -12,9 +12,9 @@ from tracker import overlay
 from tracker import screen_draft as sd
 
 try:
-    from test_overlay import draft_state
+    from client.test_overlay import draft_state
 except ImportError:
-    from tests.test_overlay import draft_state
+    from tests.client.test_overlay import draft_state
 
 TRACES = {overlay.overlay_trace, sd.overlay_trace}  # при запуске тестов модуль может быть загружен под двумя именами
 

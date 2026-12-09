@@ -11,9 +11,9 @@ from unittest.mock import patch
 from server import app, db as dbm, jobs, pipeline
 
 try:
-    from test_server import STEAM_ID, ServerCase, openid_params
+    from backend.test_server import STEAM_ID, ServerCase, openid_params
 except ImportError:  # запуск как tests.test_pipeline
-    from tests.test_server import STEAM_ID, ServerCase, openid_params
+    from tests.backend.test_server import STEAM_ID, ServerCase, openid_params
 
 AID = STEAM_ID - 76561197960265728
 ROOT = pipeline.ROOT

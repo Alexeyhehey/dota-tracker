@@ -16,7 +16,7 @@ from pathlib import Path
 
 from tracker import installed
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
 

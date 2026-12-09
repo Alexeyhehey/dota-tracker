@@ -14,7 +14,7 @@ effort: medium
 3. Нужные разделы `design/client-architecture.md`, `design/client-beta.md`.
 
 ## Правила
-- Только стандартная библиотека Python + ctypes. Никакого доступа к процессу игры: `tests/test_client_boundary.py`
+- Только стандартная библиотека Python + ctypes. Никакого доступа к процессу игры: `tests/client/test_client_boundary.py`
   запрещает OpenProcess и подобное — не обходить. Чужие процессы не открывать.
 - Ничего не блокирует оверлей и GSI: сеть и тяжёлое — в фоне, с таймаутом; ошибка — в журнал, не падение.
 - Все GDI/COM-объекты освобождать в `finally`; проверять утечки (`GetGuiResources`) при изменении съёмки.
@@ -25,7 +25,7 @@ effort: medium
 - Не запускать Dota и Steam; не грузить GPU, пока владелец играет. Ручные проверки окнами из ssh (session 0) не
   работают — нужен сеанс пользователя.
 - Снимки оверлея и окна — `tools/overlay_shot.py <папка>`, только с настоящими ассетами; смотреть глазами игрока.
-- Тесты: `python -m unittest discover -s tests` (без `-I`) и `node --test tests/test_site.js` — все зелёные; новая
+- Тесты: `python -m unittest discover -s tests` (без `-I`) и `node --test tests/web/test_site.js` — все зелёные; новая
   логика — с тестом, который падал до правки.
 - Коммиты по-русски в свою ветку. Не пушить, не выпускать, не трогать `main` — это делает оркестратор.
 

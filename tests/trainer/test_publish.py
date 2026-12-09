@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from tracker import local_ai, publish
 
-WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/update.yml"
+WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/update.yml"
 GIT = shutil.which("git")
 BASH = Path(GIT).resolve().parents[1] / "bin/bash.exe" if os.name == "nt" and GIT else shutil.which("bash")
 

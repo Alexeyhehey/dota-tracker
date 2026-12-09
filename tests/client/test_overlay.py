@@ -663,7 +663,7 @@ class SelfUpdateTest(unittest.TestCase):
         self.assertEqual(window.server.mock_calls, [])
 
     def test_data_snapshot_rejects_corruption_and_mid_read_updates(self):
-        root = Path(__file__).resolve().parents[1]
+        root = Path(__file__).resolve().parents[2]
         baseline = overlay.watched_data(root)
         self.assertTrue(overlay.data_ready(baseline))
         with tempfile.TemporaryDirectory() as tmp:

@@ -189,9 +189,9 @@ CS:GO на вики Valve [15]); для Dota нужен параметр зап�
 Общее для оставшегося: оверлей новые модули не вызывает, режима `--installed` (пути установки, отметка здоровья для
 лаунчера, код выхода 75, обновление по расписанию) ещё нет.
 
-**Ш1. Автоматические задачи публикуют только данные.** Сбор и разбор запускаются из локальной проверенной копии; рабочая копия сама подтягивает из upstream только изменения данных. Файлы: `tracker/publish.py`, `tracker/watch.py`, `tracker/local_ai.py`, `tracker/od.py`, `tests/test_publish.py`.
+**Ш1. Автоматические задачи публикуют только данные.** Сбор и разбор запускаются из локальной проверенной копии; рабочая копия сама подтягивает из upstream только изменения данных. Файлы: `tracker/publish.py`, `tracker/watch.py`, `tracker/local_ai.py`, `tracker/od.py`, `tests/trainer/test_publish.py`.
 
-**Ш2. Проверка отправителя у локального сервера GSI.** Токен, заголовки `Origin` и `Host` — по разделу «Модель угроз локального GSI-сервера». Файлы: `tracker/coach.py`, `tests/test_coach.py`.
+**Ш2. Проверка отправителя у локального сервера GSI.** Токен, заголовки `Origin` и `Host` — по разделу «Модель угроз локального GSI-сервера». Файлы: `tracker/coach.py`, `tests/client/test_coach.py`.
 
 **Ш3. Все пути — в одном модуле.** Файлы: новый `tracker/paths.py`; `overlay.py`, `coach.py`, `icons.py`,
 `screen_draft.py`, `draft.py` берут `ROOT`, `DATA_DIR`, `CACHE_DIR`, `CONFIG_PATH`, `LOG_DIR` оттуда; env
@@ -201,12 +201,12 @@ CS:GO на вики Valve [15]); для Dota нужен параметр зап�
 
 **Ш4. Граница клиентского кода.** Файлы: новый `tracker/draft_core.py` (чистые `draft_tips`, `advise`,
 `load_draft` без импорта `od`/`collect`), `draft.py` реэкспортирует; `tracker/client_files.py` — список файлов
-клиента; тест `tests/test_client_boundary.py`. Сделать: тест в подпроцессе импортирует `overlay` и проверяет,
+клиента; тест `tests/client/test_client_boundary.py`. Сделать: тест в подпроцессе импортирует `overlay` и проверяет,
 что в `sys.modules` нет `collect`, `od`, `ai`, `watch`, `publish`, `mcp_server`; второй тест ищет в файлах из
 списка запрещённые вызовы (`OpenProcess`, `ReadProcessMemory`, `WriteProcessMemory`, `CreateRemoteThread`,
 `SetWindowsHookEx`, `SendInput`, `keybd_event`). Не делать: менять логику советов. Проверка: тесты.
 
-**Ш5. Поиск Dota и cfg GSI.** Файлы: новый `tracker/gsi_setup.py`, `tests/test_gsi_setup.py`. Сделать:
+**Ш5. Поиск Dota и cfg GSI.** Файлы: новый `tracker/gsi_setup.py`, `tests/client/test_gsi_setup.py`. Сделать:
 `steam_roots()` (winreg `HKCU\Software\Valve\Steam\SteamPath`, запасной `HKLM\SOFTWARE\WOW6432Node\Valve\Steam\InstallPath`;
 функция чтения реестра передаётся параметром для тестов); минимальный парсер KeyValues (`"ключ" "значение"`,
 `{}`, `//`-комментарии, экранирование `\\`); `dota_dirs()` — библиотеки из `steamapps\libraryfolders.vdf`, где
@@ -218,27 +218,27 @@ CS:GO на вики Valve [15]); для Dota нужен параметр зап�
 библиотеки, Dota во второй; нет Dota; кривой vdf; чужой cfg с тем же именем).
 
 **Ш6. Проверка подписи Ed25519.** Файлы: новый `tracker/ed25519.py` (только `verify(pub32, msg, sig64)`),
-`tools/ed25519_sign.py` (генерация ключа и подпись — не входит в клиент), `tests/test_ed25519.py`. Сделать: по
+`tools/ed25519_sign.py` (генерация ключа и подпись — не входит в клиент), `tests/client/test_ed25519.py`. Сделать: по
 RFC 8032 §6; отказ при `S ≥ L`, неканонической или не декодируемой точке, неверной длине. Не делать: свою
 «оптимизацию» арифметики, импорт сторонних пакетов. Проверка: все векторы RFC 8032 §7.1 (TEST 1–3, 1024, SHA(abc)),
 испорченные сообщение/подпись/ключ, `S+L`; в CI отдельный job сверяет 1000 случайных подписей с пакетом
 `cryptography` (ставится только в этом job).
 
 **Ш7. Манифест и решение об обновлении.** Файлы: новый `tracker/release.py`, `tracker/release_keys.py`
-(список публичных ключей; пока тестовый), `tracker/version.py`, `tests/test_release.py`. Сделать: чистые функции
+(список публичных ключей; пока тестовый), `tracker/version.py`, `tests/client/test_release.py`. Сделать: чистые функции
 `verify_manifest(raw, sig, keys)`, `parse(raw)`, `decide(manifest, state, channel, now)` → `None | Target`
 (версии сравнивать как кортежи чисел, правила из раздела «Манифест»). Не делать: сеть и файлы. Проверка: таблица
 случаев — понижение, `seq` назад, просрочка, `bad`, ведро раскатки 0/100, неизвестная схема, чужой ключ.
 
 **Ш8. Сборка клиента в CI.** Файлы: `tools/build_client.py`, `.github/workflows/release.yml`,
-`tests/test_build_client.py`. Сделать: zip из `client_files.py` с фиксированными временами и порядком;
+`tests/client/test_build_client.py`. Сделать: zip из `client_files.py` с фиксированными временами и порядком;
 `--runtime` собирает `runtime\`: embeddable CPython той же версии, что `actions/setup-python`, + `Lib\tkinter`,
 `DLLs\_tkinter.pyd`, `tcl*.dll`, `tk*.dll`, папка `tcl\` из полной установки; job на тег `v*` выкладывает zip,
 `runtime.zip` и `SHA256SUMS` в черновик релиза. Не делать: хранить ключи подписи в Secrets, подписывать манифест в
 CI. Проверка: две сборки дают один SHA-256; в zip только разрешённые файлы; в CI
 `runtime\python.exe -c "import tkinter; tkinter.Tcl().eval('info patchlevel')"`.
 
-**Ш9. Лаунчер с откатом.** Файлы: новый `tracker/launcher.py`, `tests/test_launcher.py`. Сделать: машина состояний
+**Ш9. Лаунчер с откатом.** Файлы: новый `tracker/launcher.py`, `tests/client/test_launcher.py`. Сделать: машина состояний
 по `state.json` (раздел «Жизненный цикл», пп. 5–6), запись атомарная (`.tmp` + `os.replace`); дочерний процесс
 `pythonw versions\<v>\tracker\overlay.py --installed`; код 75 — перечитать состояние и запустить снова; маркер
 `healthy` — файл `versions\<v>\.healthy`; одиночный экземпляр — именованный мьютекс (`CreateMutexW` через ctypes).
@@ -247,7 +247,7 @@ CI. Проверка: две сборки дают один SHA-256; в zip то
 
 **Ш10. Фоновый апдейтер и переключение между матчами.** Файлы: новый `tracker/updater.py`, `overlay.py`
 (в режиме `--installed` вместо `check_reload/execv` — `updater.ready()` + `model.idle()` → выход 75),
-`tests/test_updater.py`. Сделать: поток LOWEST, расписание из раздела «Жизненный цикл»; скачивание с лимитом
+`tests/client/test_updater.py`. Сделать: поток LOWEST, расписание из раздела «Жизненный цикл»; скачивание с лимитом
 размера, перебор зеркал, SHA-256, безопасная распаковка, `pending`; `flags` из манифеста — в модель (Ш14).
 Не делать: менять поведение клонового режима. Проверка: `http.server` на 127.0.0.1 с фикстурами, подписанными
 тестовым ключом; подмена zip, подпись чужим ключом, понижение, обрыв на середине; переключение не происходит,
@@ -267,7 +267,7 @@ CI. Проверка: две сборки дают один SHA-256; в zip то
 `setup.exe /VERYSILENT /CURRENTUSER`, затем `launcher.pyw --selftest` (импорт всего, GSI на свободном порту,
 выход), фиктивный Steam через `TRACKER_STEAM_ROOT`, удаление — cfg и Run исчезли.
 
-**Ш13. Привязка аккаунта.** Файлы: `tracker/dpapi.py`, `tracker/account.py`, `tests/test_account.py`. Сделать:
+**Ш13. Привязка аккаунта.** Файлы: `tracker/dpapi.py`, `tracker/account.py`, `tests/client/test_account.py`. Сделать:
 `protect/unprotect` через `CryptProtectData/CryptUnprotectData` (crypt32, ctypes); поток кода устройства по контракту;
 401 → удалить токен. Не делать: хранить токен в settings.json, логировать токен. Проверка: DPAPI-круг на Windows
 (skip на других ОС); подставной сервер на 127.0.0.1: pending → ok, истёк код, отзыв.

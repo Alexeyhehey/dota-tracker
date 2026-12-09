@@ -847,7 +847,7 @@ class TestAccount(ServerCase):
     def real_example_match(self):
         from server import landing
         aid = landing.EXAMPLE["account_id"]
-        with open(os.path.join(os.path.dirname(__file__), "..", "docs", "data", "p%d.json" % aid), encoding="utf-8") as f:
+        with open(os.path.join(os.path.dirname(__file__), "..", "..", "docs", "data", "p%d.json" % aid), encoding="utf-8") as f:
             snap = json.load(f)
         self.assertEqual(snap["account_id"], aid)
         return next(m for m in snap["matches"] if m["id"] == landing.EXAMPLE["match_id"])

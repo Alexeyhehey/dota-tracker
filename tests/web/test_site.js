@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 const { test } = require("node:test");
 
-const app = readFileSync(__dirname + "/../docs/app.js", "utf8").replace(/\r?\ninit\(\);\s*$/, "");
+const app = readFileSync(__dirname + "/../../docs/app.js", "utf8").replace(/\r?\ninit\(\);\s*$/, "");
 const facts = {
   result: "поражение", deaths: 10, lh20: 20, gpm: 400, allowed_rule_ids: ["R-DEATHS", "R-GPM"],
   flags: [{ id: "R-DEATHS", sev: "bad", text: "10 смертей" }, { id: "R-GPM", sev: "warn", text: "GPM 400" }],
@@ -383,7 +383,7 @@ test("Разбор матча: краткая запись или герой в�
 });
 
 test("Н09 — у формы ключа цвета заданы через переменные в корневом блоке", () => {
-  const css = readFileSync(__dirname + "/../docs/style.css", "utf8");
+  const css = readFileSync(__dirname + "/../../docs/style.css", "utf8");
   const [, palette, rules] = css.match(/^:root\s*\{([^}]*)\}([\s\S]*)$/);
   for (const m of rules.matchAll(/var\((--input-text|--text|--panel|--line)\)/g)) {
     assert.ok(palette.includes(m[1] + ":"));
@@ -682,7 +682,7 @@ test("Заголовок вкладки — «DotaImprove» и имя игрок
     t.render();
     assert.equal(t.document.title, "DotaImprove — Реми — кабинет");
   } finally { delete global.window; }
-  const html = readFileSync(__dirname + "/../docs/index.html", "utf8");
+  const html = readFileSync(__dirname + "/../../docs/index.html", "utf8");
   assert.match(html, /<title>DotaImprove/);
   assert.match(html, /class="brand"[^>]*>DotaImprove</);
   assert.match(html, /img-src[^;]*https:\/\/avatars\.steamstatic\.com/);
@@ -994,7 +994,7 @@ test("Кабинет — выгрузка чаще трёх раз в час: с
 });
 
 test("Строки кабинета идут через t(ключ)", () => {
-  const src = readFileSync(__dirname + "/../docs/app.js", "utf8");
+  const src = readFileSync(__dirname + "/../../docs/app.js", "utf8");
   for (const key of ["vis.title", "pool.title", "data.title", "del.ask", "pool.max"]) assert.ok(src.includes('t("' + key + '"'), key);
 });
 
@@ -1088,7 +1088,7 @@ test("Статистика — goal_shown один раз на свою цель
 });
 
 /* ---------- страница матча: цель на чистой победе, гость, наблюдения, предметы, шапка ---------- */
-const SPECTRE = JSON.parse(readFileSync(__dirname + "/fixtures/match_9129679117.json", "utf8"));
+const SPECTRE = JSON.parse(readFileSync(__dirname + "/../fixtures/match_9129679117.json", "utf8"));
 function spectre(t) {
   t.S.p.matches = [structuredClone(SPECTRE.match)];
   t.S.p.heroes[67] = structuredClone(SPECTRE.hero);
@@ -1239,7 +1239,7 @@ test("Язык — у en есть все ключи ru и наоборот, фо
 });
 
 test("Язык — сторож: русских строк интерфейса мимо словаря в app.js нет", () => {
-  const src = readFileSync(__dirname + "/../docs/app.js", "utf8");
+  const src = readFileSync(__dirname + "/../../docs/app.js", "utf8");
   const a = src.indexOf("/* i18n:ru:begin */"), b = src.indexOf("/* i18n:en:end */");
   assert.ok(a > 0 && b > a);
   const code = (src.slice(0, a) + src.slice(b)).replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
@@ -1601,16 +1601,16 @@ test("Форматтеры Intl кэшируются, но вывод тот ж�
 
 test("Шрифты в CSS просят адрес с ?v= (сервер отдаёт его на год), у страницы есть значок", () => {
   const { existsSync } = require("node:fs");
-  const css = readFileSync(__dirname + "/../docs/style.css", "utf8");
+  const css = readFileSync(__dirname + "/../../docs/style.css", "utf8");
   const urls = [...css.matchAll(/url\(([^)]+)\)/g)].map((m) => m[1]);
   assert.ok(urls.length >= 2, "шрифты Inter на месте");
   for (const url of urls) {
     assert.match(url, /^fonts\/[\w-]+\.woff2\?v=\d+$/, url);
-    assert.ok(existsSync(__dirname + "/../docs/" + url.split("?")[0]), url);
+    assert.ok(existsSync(__dirname + "/../../docs/" + url.split("?")[0]), url);
   }
-  const html = readFileSync(__dirname + "/../docs/index.html", "utf8");
+  const html = readFileSync(__dirname + "/../../docs/index.html", "utf8");
   const icon = html.match(/<link rel="icon" href="([^"]+)"/);
-  assert.ok(icon && existsSync(__dirname + "/../docs/" + icon[1]), "<link rel=icon> ведёт на существующий файл");
+  assert.ok(icon && existsSync(__dirname + "/../../docs/" + icon[1]), "<link rel=icon> ведёт на существующий файл");
 });
 
 // ---- Запуск init(): порядок запросов и исходы (локальный режим, гость, вошедший, отказы) ----
@@ -1729,7 +1729,7 @@ test("init: необязательные файлы (bench, ai, votes, draft, ai
 });
 
 test("Словарь: каждый ключ ru/en где-то используется (буквально или по динамическому префиксу)", () => {
-  const src = readFileSync(__dirname + "/../docs/app.js", "utf8");
+  const src = readFileSync(__dirname + "/../../docs/app.js", "utf8");
   const begin = src.indexOf("/* i18n:ru:begin */"), end = src.indexOf("/* i18n:en:end */");
   const code = src.slice(0, begin) + src.slice(end);
   // динамические ключи: t("chart." + k), t(`pos.${x}`), EN["why." + cat]

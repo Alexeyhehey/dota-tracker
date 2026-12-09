@@ -74,7 +74,7 @@ gh release upload stable dist/manifest.json dist/manifest.json.sig --clobber
 
 ~~~powershell
 python -m unittest discover -s tests
-node --test tests/test_site.js
+node --test tests/web/test_site.js
 ~~~
 
 Модульные проверки покрывают связывание Steam return_to с запросом, получение токена устройства, проверку и распаковку релиза, ожидание завершения матча и переключение версий. Для приёмки публичного выпуска дополнительно нужен вход через настоящий Steam на публичном адресе.

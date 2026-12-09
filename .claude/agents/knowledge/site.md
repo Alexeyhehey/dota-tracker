@@ -67,7 +67,7 @@
 - Язык: вошедший — `users.lang` (сохраняется через `PUT /api/me/settings`), гость — выбор в localStorage, иначе
   `navigator.language` (ru/uk/be/kk → ru, иначе en). `<html lang>` меняется.
 - Тексты с сервера в данных — рядом русское поле и `*_en`; старые данные без `*_en` показываются по-русски.
-- Тест-сторож в `tests/test_site.js` ловит русскую строку мимо словаря и расхождение ключей ru/en.
+- Тест-сторож в `tests/web/test_site.js` ловит русскую строку мимо словаря и расхождение ключей ru/en.
 
 ## Главная гостя (`/`, `/en`) — с 09.12
 - Разметка — `server/landing.py`, маршрут — `Handler.home` в `server/app.py`, тексты — `landing.*` в
@@ -106,7 +106,7 @@
   Сервер кэширует код: после правки landing.py — перезапуск.
 
 ## Тесты
-- `node --test tests/test_site.js` — подробный вид по умолчанию; простой — `stored.delete("dt_detail")`.
+- `node --test tests/web/test_site.js` — подробный вид по умолчанию; простой — `stored.delete("dt_detail")`.
 - Фикстура `tests/fixtures/match_9129679117.json` — настоящая чистая победа (Spectre 10/1/17) для цели «закрепи».
 - Снимки с localStorage (`dt_detail`, `dt_lang`) — headless Chrome + CDP; `impeccable shot` так не умеет.
   Кэш `?v=` вечный: при повторных снимках без смены номера отключай кэш (`Network.setCacheDisabled`).

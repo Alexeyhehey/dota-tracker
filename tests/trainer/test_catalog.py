@@ -13,7 +13,7 @@ from unittest.mock import patch
 from tracker import ai, catalog_pack, collect, od, rules
 from server import pipeline
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 spec = importlib.util.spec_from_file_location("catalog_tool", os.path.join(ROOT, "tools", "catalog.py"))
 cat = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cat)
