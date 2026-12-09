@@ -36,7 +36,7 @@ STATUS_PATH = re.compile(r"^/api/u/(\d{1,10})/status$")
 VOTE_VALUES = ("A", "B", "=")
 WHO = '<!--who-->'  # место строки «Вы вошли как …» в шапке
 PAGE = ('<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">%s<title>DotaImprove</title>'
-        '<link rel="stylesheet" href="/style.css?v=19"></head><body><header class="top"><a class="brand" href="/">DotaImprove</a>'
+        '<link rel="stylesheet" href="' + landing.STYLE + '"></head><body><header class="top"><a class="brand" href="/">DotaImprove</a>'
         + WHO + '</header><main><h1>DotaImprove</h1>%s</main></body></html>')
 SETUP_URL = landing.SETUP_URL
 

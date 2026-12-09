@@ -4,6 +4,7 @@ import http.client
 import io
 import json
 import os
+import re
 import socket
 import sqlite3
 import tempfile
@@ -347,6 +348,14 @@ class TestSession(ServerCase):
         self.assertIn("GET /auth/steam/callback 302", log)
         for secret in (token, "openid", "s1", "login_state"):
             self.assertNotIn(secret, log)
+
+    def test_style_version_is_one_for_the_whole_site(self):
+        # style.css отдаётся immutable на год: главная, служебные страницы и приложение должны просить один ?v=
+        with open(os.path.join(app.ROOT, "docs", "index.html"), encoding="utf-8") as f:
+            want = "/" + re.search(r'href="(style\.css\?v=\d+)"', f.read()).group(1)
+        self.assertIn(want, self.req("/", headers={"Accept-Language": "ru"})[2].decode())
+        self.assertIn(want, self.req("/en")[2].decode())
+        self.assertIn(want, app.PAGE)
 
     def test_healthz(self):
         jobs.enqueue(self.db, "sync", "1")

@@ -22,7 +22,17 @@ SETUP_URL = REPO + "/releases/download/stable/DotaImprove-Setup.cmd"
 HERO_IMG = "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/%s.png"
 CSP = ("default-src 'self'; img-src 'self' https://cdn.cloudflare.steamstatic.com; script-src 'none'; "
        "style-src 'self'; base-uri 'none'; form-action 'self'")
-CSS = "/style.css?v=19", "/landing.css?v=5"
+
+
+def _style_href():
+    """Ссылка на style.css с тем же ?v=, что в docs/index.html: стили отдаются immutable на год, номер — один на сайт."""
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "index.html")
+    with open(path, encoding="utf-8") as f:
+        return "/" + re.search(r'href="(style\.css\?v=\d+)"', f.read()).group(1)
+
+
+STYLE = _style_href()
+CSS = STYLE, "/landing.css?v=5"
 OG_LOCALE = {"ru": "ru_RU", "en": "en_US"}
 
 # Матч владельца 149662075: Spectre, победа 10/4/24 за 51:21, к 10-й минуте 39 крипов при медиане профи 50.
