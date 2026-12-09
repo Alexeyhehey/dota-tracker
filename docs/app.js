@@ -138,6 +138,16 @@ const RU = {
   "review.aria": "Разбор матча",
   "badge.ranked": "рейтинг",
   "badge.normal": "обычная",
+  "mode.23": "Turbo",
+  "mode.18": "Ability Draft",
+  "mode.11": "Только мид",
+  "mode.21": "1v1 мид",
+  "mode.20": "ARDM",
+  "mode.19": "Событие",
+  "mode.24": "Мутация",
+  "mode.15": "Кастомная игра",
+  "mode.other": "Особый режим",
+  "mode.skip": "Особый режим — в цели и разбор не входит.",
   "matches.more": "Длительность, крипы, GPM, рейтинг и отметки разбора по каждому матчу.",
   "ai.variant": "Вариант {k}",
   "ai.none": "Разбора по этому варианту нет.",
@@ -693,6 +703,16 @@ const EN = {
   "review.aria": "Match review",
   "badge.ranked": "ranked",
   "badge.normal": "normal",
+  "mode.23": "Turbo",
+  "mode.18": "Ability Draft",
+  "mode.11": "Mid Only",
+  "mode.21": "1v1 Mid",
+  "mode.20": "ARDM",
+  "mode.19": "Event",
+  "mode.24": "Mutation",
+  "mode.15": "Custom game",
+  "mode.other": "Special mode",
+  "mode.skip": "Special game mode — not part of goals and review.",
   "matches.more": "Duration, last hits, GPM, rating and review flags for every match.",
   "ai.variant": "Variant {k}",
   "ai.none": "No review for this variant.",
@@ -1554,7 +1574,7 @@ function viewHome() {
     root.append(add(h("section", "panel overview-latest"),
       add(h("div", "overview-latest-head"), add(h("div"), h("h2", null, t("home.last")), summary),
         link("#/match/" + latest.id, t("home.open"), "btn")),
-      goalCard(reviewOf(latest).goal, t("home.inthis"), latest.id)));
+      specialMode(latest) ? h("p", "muted", t("mode.skip")) : goalCard(reviewOf(latest).goal, t("home.inthis"), latest.id)));
   }
   add(root, startPanel(false));  // «Начало» — под целью: золото на обзоре одно, у главной кнопки цели
   const card = h("section", "panel");
@@ -2017,7 +2037,7 @@ function viewMatches(q) {
       h("td", "r", [m.k, m.d, m.a].map((n) => fmt(n)).join("/")),
       ...(full ? [h("td", "r hide-s", dur(m.dur)),
         h("td", "r", [m.lh, m.dn].map((n) => fmt(n)).join(" / ")), h("td", "r hide-s", m.gpm),
-        add(h("td"), m.ranked ? h("span", "badge rk", t("badge.ranked")) : h("span", "muted", "—")),
+        add(h("td"), specialMode(m) ? modeBadge(m) : m.ranked ? h("span", "badge rk", t("badge.ranked")) : h("span", "muted", "—")),
         add(h("td"), flagCount(m))] : []), add(h("td", "match-action"), review));
     b.append(tr);
   });
@@ -2390,7 +2410,13 @@ function keepGoal(m, good) {
 }
 
 // Разбор по правилам: цель на следующую игру и до трёх наблюдений; только по данным, которые у матча есть.
+// Особый режим игры (Turbo и др.): тренер пишет в матч ключ gm, флагов у такого матча нет, в цели он не входит.
+const specialMode = (m) => Number.isFinite(m?.gm);
+const MODE_NAMES = [23, 18, 11, 21, 20, 19, 24, 15];
+const modeLabel = (m) => t("mode." + (MODE_NAMES.includes(m.gm) ? m.gm : "other"));
+const modeBadge = (m) => h("span", "badge mode", modeLabel(m));
 function reviewOf(m) {
+  if (specialMode(m)) return { farm: false, purchases: false, observed: [], goal: null, special: true };
   const farm = m.parsed === true && (m.lh5 || []).some(Number.isFinite);
   const purchases = m.parsed === true && Object.values(m.buys || {}).some(Number.isFinite);
   const flags = (m.flags || []).filter(({ id, text, sev, ev }) => {
@@ -2445,6 +2471,10 @@ function sevMark(sev, visible) {
 function matchReview(section, m) {
   const review = reviewOf(m);
   const { farm, purchases, observed, goal } = review;
+  if (review.special) {
+    section.append(h("p", "muted", t("mode.skip")));
+    return review;
+  }
   section.append(goalCard(goal, t("home.inthis"), m.id));
   if (observed.length) {
     section.append(add(h("ul", "review-observations"),
@@ -2480,7 +2510,7 @@ function matchHead(m, full) {
   add(hd, img("heroes", m.hero, "himg lg"),
     add(h("div", "mhead-main"), who, h("h1", null, heroName(m.hero)),
       add(h("p", "mhead-meta"), h("span", "res " + (m.win == null ? "muted" : m.win ? "win" : "loss"), outcomeText(m.win)),
-        h("span", "muted num", dt(m.t, true)), m.ranked ? h("span", "badge rk", t("badge.ranked")) : h("span", "badge", t("badge.normal")),
+        h("span", "muted num", dt(m.t, true)), specialMode(m) ? modeBadge(m) : m.ranked ? h("span", "badge rk", t("badge.ranked")) : h("span", "badge", t("badge.normal")),
         validPos(m.pos) ? posBadge(m.pos) : null,
         full ? h("span", "muted replay-label", replayLabel(m)) : null)));
   return hd;
