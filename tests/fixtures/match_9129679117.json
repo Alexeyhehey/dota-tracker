@@ -1,0 +1,230 @@
+{
+ "_note": "Снимок открытого профиля 149662075 (09.12.2026): победа на Spectre 10/1/17, только good и info флаги.",
+ "match": {
+  "id": 9129679117,
+  "t": 1796801326,
+  "hero": 67,
+  "win": true,
+  "dur": 1820,
+  "k": 10,
+  "d": 1,
+  "a": 17,
+  "lh": 242,
+  "dn": 18,
+  "gpm": 590,
+  "xpm": 934,
+  "ranked": false,
+  "party": 1,
+  "lane_role": 1,
+  "items": [
+   "ward_dispenser",
+   "power_treads",
+   "bracer",
+   "manta",
+   "radiance",
+   "mithril_hammer"
+  ],
+  "hd": 29890,
+  "td": 1377,
+  "rank": 44,
+  "lobby_mmr": null,
+  "dv": 2,
+  "parsed": true,
+  "lh5": [
+   26,
+   58,
+   99,
+   156,
+   197,
+   241
+  ],
+  "dn10": 10,
+  "lane_eff": 78,
+  "nt": "weighted_dice",
+  "buys": {
+   "magic_wand": 5.0,
+   "power_treads": 8.0,
+   "relic": 14.5,
+   "radiance": 17.1,
+   "talisman_of_evasion": 17.1,
+   "blade_of_alacrity": 17.8,
+   "yasha": 18.9,
+   "diadem": 21.3,
+   "manta": 23.6,
+   "ward_sentry": 24.8,
+   "mithril_hammer": 27.2,
+   "ogre_axe": 28.5
+  },
+  "en": [
+   10,
+   79,
+   35,
+   135,
+   18
+  ],
+  "al": [
+   25,
+   110,
+   30,
+   114
+  ],
+  "eni": {
+   "10": [
+    "wraith_band",
+    "magic_wand",
+    "lifesteal",
+    "yasha",
+    "falcon_blade",
+    "power_treads"
+   ],
+   "79": [
+    "arcane_boots",
+    "magic_wand",
+    "ward_sentry",
+    "aether_lens",
+    "chainmail",
+    "robe"
+   ],
+   "35": [
+    "power_treads",
+    "invis_sword",
+    "wraith_band",
+    "wraith_band",
+    "dragon_lance"
+   ],
+   "135": [
+    "phase_boots",
+    "magic_wand",
+    "hand_of_midas",
+    "ogre_axe",
+    "quelling_blade",
+    "bracer"
+   ],
+   "18": [
+    "bracer",
+    "bracer",
+    "power_treads",
+    "blades_of_attack",
+    "blink",
+    "echo_sabre"
+   ]
+  },
+  "nw": 16648,
+  "gsrc": {
+   "kill": 3934,
+   "farm": 9205,
+   "other": 2594
+  },
+  "ec": {
+   "hero": 35,
+   "lh": 114,
+   "nw": 9629,
+   "gpm": 354,
+   "k": 2,
+   "d": 12,
+   "lh5": [
+    22,
+    35,
+    49,
+    70,
+    87,
+    114
+   ]
+  },
+  "dis": [],
+  "fetched": 1796803852,
+  "flags": [
+   {
+    "id": "R-CS10",
+    "sev": "good",
+    "text": "Крипы к 10-й: 58 — уровень лучшей четверти профи (57).",
+    "text_en": "Last hits at 10 min: 58 — pro top-quarter level (57).",
+    "ev": {
+     "lh10": 58,
+     "pro_p75": 57
+    }
+   },
+   {
+    "id": "R-CS20",
+    "sev": "good",
+    "text": "Крипы к 20-й: 156 — уровень лучшей четверти профи (152).",
+    "text_en": "Last hits at 20 min: 156 — pro top-quarter level (152).",
+    "ev": {
+     "lh20": 156,
+     "pro_p75": 152
+    }
+   },
+   {
+    "id": "R-CORE",
+    "sev": "good",
+    "text": "Radiance на 17,1-й минуте — быстрее профи (18,2).",
+    "text_en": "Radiance at min 17.1 — faster than pros (18.2).",
+    "ev": {
+     "item": "radiance",
+     "minute": 17.1,
+     "pro_median": 18.2
+    }
+   },
+   {
+    "id": "R-DEATHS",
+    "sev": "good",
+    "text": "Всего 1 смерть — так и выигрываются игры.",
+    "text_en": "Only 1 death — that's how games get won.",
+    "ev": {
+     "deaths": 1
+    }
+   },
+   {
+    "id": "R-GOLDSRC",
+    "sev": "info",
+    "text": "Золото: 25 % от убийств героев (130 GPM), фарм крипов и леса — 303 GPM.",
+    "text_en": "Gold: 25% from hero kills (130 GPM), creep and jungle farm — 303 GPM.",
+    "ev": {
+     "kill_gpm": 130,
+     "farm_gpm": 303,
+     "kill_share": 25
+    }
+   },
+   {
+    "id": "R-CARRY",
+    "sev": "info",
+    "text": "Лидер врагов по нетворсу, Sniper: 114 крипов, нетворс 9.6k — у тебя 242 крипов, 16.6k. К 10-й минуте: 58 против 35.",
+    "text_en": "Enemy net worth leader, Sniper: 114 last hits, net worth 9.6k — you had 242 last hits, 16.6k. At 10 min: 58 vs 35.",
+    "ev": {
+     "enemy": 35,
+     "enemy_lh": 114,
+     "enemy_nw": 9629,
+     "lh": 242,
+     "nw": 16648
+    }
+   }
+  ],
+  "rv": "r6"
+ },
+ "hero": {
+  "avg": {
+   "all": {
+    "gpm": 639.2,
+    "lh10": 49.1,
+    "lh20": 122.6,
+    "lh30": 225.1,
+    "d": 6.0,
+    "core": 19.4,
+    "boots": 7.6
+   },
+   "last10": {
+    "gpm": 641.2,
+    "lh10": 49.9,
+    "lh20": 126.1,
+    "lh30": 224.3,
+    "d": 6.0,
+    "core": 19.2,
+    "boots": 7.6
+   }
+  }
+ },
+ "profile": {
+  "name": "AMAHASLA",
+  "avatar": "https://avatars.steamstatic.com/3c680f5c8effb7263071551383dfdae3479dc570_medium.jpg"
+ }
+}
