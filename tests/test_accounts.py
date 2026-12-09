@@ -490,11 +490,14 @@ class TestApi(ServerCase):
 
     def test_forwarded_address_only_with_trust_proxy(self):
         self.db.execute("DELETE FROM limits")
-        h = {"X-Forwarded-For": "198.51.100.1"}
+        h = {"X-Real-IP": "198.51.100.1"}
         starts = lambda hdr: self.send("POST", "/api/v1/device/start", {}, hdr)[0]  # noqa: E731
         self.assertEqual([starts(h) for _ in range(6)][-1], 429)  # без доверия заголовку — один адрес
         self.srv.cfg.trust_proxy = True
-        self.assertEqual(starts({"X-Forwarded-For": "1.2.3.4, 198.51.100.2"}), 200)
+        self.assertEqual(starts({"X-Real-IP": "198.51.100.2"}), 200)  # за прокси — свой счётчик у каждого адреса
+        self.assertEqual([starts({"X-Real-IP": "198.51.100.3"}) for _ in range(6)][-1], 429)
+        # X-Forwarded-For прокси площадки не ставит: подделанный заголовок не даёт нового счётчика
+        self.assertEqual(starts({"X-Real-IP": "198.51.100.3", "X-Forwarded-For": "203.0.113.50"}), 429)
         self.assertEqual(app.config({"DT_TRUST_PROXY": "1"}).trust_proxy, True)
         self.assertEqual(app.config({}).trust_proxy, False)
 
