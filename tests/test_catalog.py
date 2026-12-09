@@ -5,6 +5,7 @@ import json
 import os
 import re
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
@@ -285,20 +286,22 @@ class PoolCase(unittest.TestCase):
         cat.write_json(self.cfg_path, self.cfg)
 
     def games(self, spec_):
-        return [{"hero_id": h, "lane_role": r} for h, rs in spec_.items() for r in rs]
+        recent = int(time.time()) - 3600  # список матчей общий для пула героев и сбора: даты нужны для окна 60 суток
+        return [{"hero_id": h, "lane_role": r, "start_time": recent} for h, rs in spec_.items() for r in rs]
 
     def run_main(self, matches):
         data = os.path.join(self.tmp, "data")
 
+        self.requests = []
+
         def get(path, ttl=0):
-            if path.startswith("players/1/matches?date=60"):
-                return matches
+            self.requests.append((path, ttl))
             if path.startswith("constants/heroes"):
                 return HEROES
             if path.startswith("constants/items"):
                 return ITEMS
-            if path.startswith("players/1/matches"):
-                return []
+            if path.startswith("players/1/matches"):  # один список: пул героев и сбор берут его же
+                return matches
             return {"rank_tier": None}
 
         with patch.dict(os.environ, {"DOTA_CONFIG": self.cfg_path}), patch.object(collect, "DATA", data), \
@@ -340,6 +343,20 @@ class PoolCase(unittest.TestCase):
         self.assertEqual(1, writes.count("p1.json"))  # раньше collect_player и main писали снимок по очереди
         self.assertEqual(["account_id", "name", "updated", "rules_version", "overview", "heroes", "matches", "state",
                           "catalog_version"], list(read(os.path.join(data, "p1.json"))))
+
+    def test_one_match_list_and_cached_profile_per_run(self):
+        self.run_main(self.games({1: [1] * 3}))
+        lists = [path for path, _ in self.requests if path.startswith("players/1/matches")]
+        self.assertEqual(1, len(lists))  # раньше ещё date=60 для пула
+        self.assertNotIn("date=60", lists[0])
+        self.assertEqual([("players/1", collect.PROFILE_TTL)], [r for r in self.requests if r[0] == "players/1"])
+
+    def test_pool_counts_only_the_last_60_days_of_the_shared_list(self):
+        rows = self.games({1: [1] * 3, 2: [1] * 2})
+        old = int(time.time()) - 61 * 86400
+        rows += [{"hero_id": 2, "lane_role": 1, "start_time": old}] * 9 + [{"hero_id": 3, "lane_role": 1}] * 9  # вне окна / без даты
+        self.run_main(rows)
+        self.assertEqual(["1", "2"], list(read(self.cfg_path)["heroes"]))
 
     def test_manual_pool_from_cabinet(self):
         self.cfg["pool"] = [{"hero_id": 3, "role": 3}, {"hero_id": 7}, {"hero_id": 3}, {"hero_id": 1, "role": None}]

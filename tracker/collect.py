@@ -30,6 +30,8 @@ SUPPORT = (4, 5)
 POS_WINDOW = 20      # позиция героя — самая частая среди стольких последних матчей с известной позицией
 NORM_WINDOW = 20     # личная норма поддержки — среднее стольких последних игр
 NORM_MIN = 5         # меньше игр — нормы нет
+PROFILE_TTL = 6 * 3600   # профиль игрока (медаль, имя, аватар) не чаще раза в 6 часов: бюджет OpenDota общий
+POOL_DAYS = 60       # пул героев из каталога — по играм за столько суток
 
 
 def load(path, default):
@@ -563,7 +565,12 @@ def hero_block(hid, hc, ms, bench_h, I, deaths_max=4, hpos=None, hpos_source=Non
             "pos": hpos, "pos_source": hpos_source, "pos_counts": hpos_counts or {}, "support": support}
 
 
-def collect_player(p, cfg, H, I, by_id, bench, refetch=None, catalog_version=None):
+def list_query(aid):
+    """Запрос полного списка матчей игрока с нужными полями: по нему и матчи, и пул героев."""
+    return "players/%d/matches?significant=0&" % aid + "&".join("project=" + f for f in PROJECT)
+
+
+def collect_player(p, cfg, H, I, by_id, bench, refetch=None, catalog_version=None, listing=None):
     refetch = refetch or set()
     aid = p["account_id"]
     path = os.path.join(DATA, "p%d.json" % aid)
@@ -571,8 +578,8 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None, catalog_version=Non
     store = {m["id"]: m for m in old.get("matches", [])}
     state = old.get("state") or {}
     state.setdefault("req", {})
-    q = "players/%d/matches?significant=0&" % aid + "&".join("project=" + f for f in PROJECT)
-    rows = {row["match_id"]: row for row in od.get(q)
+    # listing — список, уже скачанный main для выбора пула: второй раз его не просим
+    rows = {row["match_id"]: row for row in (listing if listing is not None else od.get(list_query(aid)))
             if all(row.get(key) is not None for key in ("match_id", "hero_id", "start_time", "player_slot"))}
     # recentMatches и список матчей могут обновиться в разное время.
     details = {}
@@ -670,7 +677,7 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None, catalog_version=Non
         elif m.get("gpm") is not None:
             prev.append(m["gpm"])
 
-    prof = od.get("players/%d" % aid)
+    prof = od.get("players/%d" % aid, ttl=PROFILE_TTL)
     deaths_max = (cfg.get("goals") or {}).get("deaths_max", 4)
     heroes = {hid: hero_block(hid, hc, detailed[hid], (bench.get("heroes") or {}).get(hid), I, deaths_max,
                               *positions[hid])
@@ -701,8 +708,10 @@ def catalog_mode(cfg):
     return root if root and os.path.exists(os.path.join(root, "current.json")) else None
 
 
-def catalog_pool(cfg, root, limit=5):
-    """Пул игрока из каталога: до limit героев с пакетом по числу игр за 60 дней.
+def catalog_pool(cfg, root, limit=5, listing=None):
+    """Пул игрока из каталога: до limit героев с пакетом по числу игр за POOL_DAYS суток.
+    listing — {account_id: полный список матчей (list_query)}: из него берутся герои и роли, отдельного запроса за
+    60 суток нет; без него список спрашивается здесь же.
     Возвращает (версия, {hid: hcfg}, {hid: bench_h})."""
     folder, index = catalog_pack.load_current(root)
     if cfg.get("pool"):  # свой список игрока из кабинета: OpenDota не спрашиваем, роль — его или главная героя
@@ -710,9 +719,13 @@ def catalog_pool(cfg, root, limit=5):
         if heroes:  # все его герои пропали из каталога — работаем как авто, а не с пустым конфигом
             return index["version"], heroes, bench
     games, roles = {}, {}
+    since = time.time() - POOL_DAYS * 86400
     for p in cfg["players"]:
-        q = "players/%d/matches?date=60&significant=0&project=hero_id&project=lane_role" % p["account_id"]
-        for r in od.get(q):
+        rows = listing[p["account_id"]] if listing is not None else od.get(list_query(p["account_id"]))
+        for r in rows:
+            start = r.get("start_time")
+            if not _num(start) or start < since:
+                continue
             hid = r.get("hero_id")
             if hid is None:
                 continue
@@ -768,8 +781,11 @@ def main():
     os.makedirs(DATA, exist_ok=True)
     H, I, by_id = constants()
     cat_root = catalog_mode(cfg)
+    listing = None
     if cat_root:  # герои и эталоны игрока из каталога: explorer не нужен
-        version, cfg["heroes"], bench_heroes = catalog_pool(cfg, cat_root)
+        # один запрос списка матчей на игрока на пул героев и на сбор матчей (раньше — два: за 60 суток и полный)
+        listing = {p["account_id"]: od.get(list_query(p["account_id"])) for p in cfg["players"]}
+        version, cfg["heroes"], bench_heroes = catalog_pool(cfg, cat_root, listing=listing)
         cfg["catalog_version"] = version
         bench = {"updated": int(time.time()), "source": "catalog " + version, "catalog_version": version,
                  "heroes": bench_heroes}
@@ -788,7 +804,8 @@ def main():
     hero_pos_of = {}
     for p in cfg["players"]:
         out, done = collect_player(p, cfg, H, I, by_id, bench, refetch,
-                                   cfg["catalog_version"] if cat_root else None)
+                                   cfg["catalog_version"] if cat_root else None,
+                                   listing[p["account_id"]] if listing else None)
         loaded.update(done)
         players.append({"account_id": p["account_id"], "name": p["name"]})
         for m in out["matches"]:

@@ -34,7 +34,7 @@ class CollectTest(unittest.TestCase):
             if old is not None:
                 collect.save(path, {"matches": old})
 
-            def get(url):
+            def get(url, ttl=0):
                 if "/matches?" in url:
                     return rows
                 if url.startswith("matches/"):
@@ -92,7 +92,7 @@ class CollectTest(unittest.TestCase):
 
 
     def test_refetch_writes_successful_matches_even_when_another_detail_fails(self):
-        def get(path):
+        def get(path, ttl=0):
             if "/matches?" in path:
                 return [row(1), row(2)]
             if path == "matches/1":
@@ -114,7 +114,7 @@ class CollectTest(unittest.TestCase):
         from tracker import od
         seen = []
 
-        def get(path):
+        def get(path, ttl=0):
             if "/matches?" in path:
                 return [row(n) for n in range(1, 6)]
             seen.append(path)
