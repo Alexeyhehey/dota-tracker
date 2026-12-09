@@ -873,3 +873,89 @@ test("Драфт: нет файла драфта — сообщение, а не
   t.S.draft = null;
   assert.match(t.viewDraft(new URLSearchParams("")).textContent, /Данных драфта пока нет/);
 });
+
+/* ---------- этап 2: кабинет — видимость, герои, данные ---------- */
+const byText = (root, text) => find(root, (n) => n.tag === "button" && n.textContent === text);
+
+test("Кабинет — видимость: три варианта, PUT /api/me/settings, для «По ссылке» видна ссылка", async () => {
+  const user = { ...me, visibility: "public", pool: [] };
+  const t = await server(user, { "PUT /api/me/settings": { json: { ok: true,
+    user: { ...user, visibility: "link", share: "/s/abcdefgh12345678/" } } } });
+  const root = t.viewAccount();
+  assert.match(root.textContent, /Кто видит мой профиль/);
+  assert.equal(byText(root, "Все").attrs["aria-pressed"], "true");
+  assert.match(root.textContent, /может открыть любой/);
+  await click(root, "По ссылке");
+  assert.deepEqual(t.calls.at(-1), { url: "/api/me/settings", method: "PUT", body: { visibility: "link" } });
+  assert.equal(byText(root, "По ссылке").attrs["aria-pressed"], "true");
+  assert.ok(links(root).some(([, u]) => u === "/s/abcdefgh12345678/"));
+  const t2 = await server(user, { "PUT /api/me/settings": { status: 500 } });
+  const root2 = t2.viewAccount();
+  await click(root2, "Только я");
+  assert.equal(byText(root2, "Все").attrs["aria-pressed"], "true");
+  assert.match(root2.textContent, /Не получилось сохранить/);
+});
+
+test("Кабинет — герои: авто-пул, свой список из каталога с пределом, возврат к авто", async () => {
+  const user = { ...me, pool: [{ hero_id: 67, role: 1, source: "auto" }], limits: { pool_size: 2 } };
+  const saved = { ...user, pool: [{ hero_id: 8, role: null, source: "manual" }, { hero_id: 1, role: null, source: "manual" }] };
+  const t = await server(user, {
+    "GET /api/catalog": { json: { version: "v2", heroes: { 67: { name: "Spectre" }, 8: { name: "Juggernaut" }, 1: { name: "Anti-Mage" } } } },
+    "PUT /api/me/heroes": { json: { ok: true, user: saved } } });
+  const root = t.viewAccount();
+  assert.match(root.textContent, /Подбираем сами.*Spectre/);
+  await click(root, "Выбрать своих");
+  const boxes = [...find(root, (n) => n.className === "hero-pick").walk()].filter((n) => n.type === "checkbox");
+  assert.equal(boxes.length, 3);
+  const label = (n) => n.parent.textContent.trim();
+  assert.deepEqual(boxes.map(label), ["Anti-Mage", "Juggernaut", "Spectre"]);  // по алфавиту
+  for (const b of boxes) { b.checked = true; b.events.change(); }
+  assert.equal(boxes[2].checked, false);  // третий не влез в предел 2
+  assert.match(root.textContent, /не больше 2 героев/);
+  await click(root, "Сохранить");
+  assert.deepEqual(t.calls.at(-1), { url: "/api/me/heroes", method: "PUT", body: { heroes: [{ hero_id: 1 }, { hero_id: 8 }] } });
+  assert.match(root.textContent, /Свой список: Juggernaut, Anti-Mage/);
+  await click(root, "Вернуть автоподбор");
+  assert.deepEqual(t.calls.at(-1).body, { heroes: [] });
+});
+
+test("Кабинет — герои: каталога нет — понятное сообщение", async () => {
+  const t = await server({ ...me, pool: [] }, { "GET /api/catalog": { json: { version: null, heroes: {} } } });
+  const root = t.viewAccount();
+  assert.match(root.textContent, /появятся после импорта/);
+  await click(root, "Выбрать своих");
+  assert.match(root.textContent, /Список героев сейчас недоступен/);
+});
+
+test("Кабинет — данные: выгрузка, готовый архив, удаление с подтверждением и отменой", async () => {
+  const t = await server({ ...me, pool: [], export: { ready: 1700000000, until: 1700086400 } },
+    { "POST /api/me/export": { json: { ok: true, export: { queued: true } } },
+      "POST /api/me/delete": { json: { ok: true, purge: 1700604800 } } });
+  const root = t.viewAccount();
+  assert.ok(links(root).some(([text, u]) => u === "/api/me/export.zip" && /Архив готов/.test(text)));
+  await click(root, "Скачать мои данные");
+  assert.deepEqual(t.calls.at(-1), { url: "/api/me/export", method: "POST", body: null });
+  assert.match(root.textContent, /Готовим архив/);
+  await click(root, "Удалить аккаунт");
+  assert.match(root.textContent, /сотрутся через 7 дней/);
+  await click(root, "Отмена");
+  assert.equal(byText(root, "Да, удалить"), undefined);
+  assert.equal(t.calls.filter((c) => c.url === "/api/me/delete").length, 0);
+  await click(root, "Удалить аккаунт");
+  await click(root, "Да, удалить");
+  assert.deepEqual(t.calls.at(-1), { url: "/api/me/delete", method: "POST", body: null });
+  assert.match(root.textContent, /будут стёрты/);
+  assert.ok(links(root).some(([, u]) => u === "/auth/steam"));
+});
+
+test("Кабинет — выгрузка чаще трёх раз в час: своё сообщение", async () => {
+  const t = await server({ ...me, pool: [] }, { "POST /api/me/export": { status: 429 } });
+  const root = t.viewAccount();
+  await click(root, "Скачать мои данные");
+  assert.match(root.textContent, /не чаще трёх раз в час/);
+});
+
+test("Строки кабинета идут через t(ключ, текст)", () => {
+  const src = readFileSync(__dirname + "/../docs/app.js", "utf8");
+  for (const key of ["vis.title", "pool.title", "data.title", "del.ask", "pool.max"]) assert.ok(src.includes('t("' + key + '"'), key);
+});

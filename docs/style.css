@@ -455,3 +455,8 @@ button { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid
 button:hover { background: var(--panel-2); }
 button:disabled { opacity: .5; cursor: wait; }
 button.ghost { color: var(--muted); }
+/* кабинет: выбор видимости и героев */
+.choice { display: flex; flex-wrap: wrap; gap: 8px; }
+.choice button[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: var(--bg); }
+.hero-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 6px 16px; margin-top: 12px; }
+.hero-pick .btn { justify-self: start; margin-top: 8px; }
