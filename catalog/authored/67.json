@@ -1,0 +1,45 @@
+{
+  "hero_id": 67,
+  "name": "Spectre",
+  "lane_role": 1,
+  "core": "radiance",
+  "boots": "power_treads",
+  "key_items": [
+    "power_treads",
+    "radiance",
+    "manta",
+    "skadi",
+    "black_king_bar",
+    "abyssal_blade"
+  ],
+  "stages": [
+    {
+      "until": 18,
+      "mode": "пассивно",
+      "goal": "Фарм линии без смертей, добивание по цели; Haunt только на верное убийство",
+      "items": [
+        "power_treads",
+        "radiance"
+      ]
+    },
+    {
+      "until": 30,
+      "mode": "пассивно",
+      "goal": "Иллюзии Манты фармят линии, сам — безопасные леса; в драку после контроля врага",
+      "items": [
+        "manta",
+        "black_king_bar"
+      ]
+    },
+    {
+      "until": null,
+      "mode": "агрессивно",
+      "goal": "Haunt на каждую драку, давим вышки командой, Рошан",
+      "items": [
+        "skadi",
+        "butterfly",
+        "abyssal_blade"
+      ]
+    }
+  ]
+}

@@ -12,6 +12,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import catalog_pack  # noqa: E402
 import od  # noqa: E402
 import rules  # noqa: E402
 
@@ -50,13 +51,8 @@ def constants():
 
 # ---------- эталоны профи ----------
 
-def update_bench(cfg, force=False):
-    path = os.path.join(DATA, "bench.json")
-    old = load(path, {})
-    if not force and old and time.time() - old.get("updated", 0) < 7 * 86400:
-        return old
-    ids = ",".join(cfg["heroes"].keys())
-    since = int(time.time() - 365 * 86400)
+def bench_sql(ids, since):
+    """SQL ориентиров профи (крипы к 10/20/30-й, GPM, смерти) по героям ids (строка «1,2,3»)."""
     base = ("FROM matches m JOIN player_matches pm ON m.match_id = pm.match_id "
             "WHERE pm.hero_id IN (%s) AND m.start_time > %d AND pm.lh_t IS NOT NULL" % (ids, since))
     pc = lambda q, col: "percentile_cont(%s) within group (order by %s)" % (q, col)
@@ -65,18 +61,31 @@ def update_bench(cfg, force=False):
         for q in (0.5, 0.75, 0.9):
             cols.append("%s l%d_%d" % (pc(q, "pm.lh_t[%d]" % (minute + 1)), minute, int(q * 100)))
     win = "((pm.player_slot < 128) = m.radiant_win)"
-    rows = od.explorer(
-        "SELECT pm.hero_id, pm.lane_role, count(*) n, %s, %s g50, %s g75, "
-        "avg(CASE WHEN %s THEN pm.deaths END) dw, avg(CASE WHEN NOT %s THEN pm.deaths END) dl %s GROUP BY 1, 2"
-        % (", ".join(cols), pc(0.5, "pm.gold_per_min"), pc(0.75, "pm.gold_per_min"), win, win, base))
+    return ("SELECT pm.hero_id, pm.lane_role, count(*) n, %s, %s g50, %s g75, "
+            "avg(CASE WHEN %s THEN pm.deaths END) dw, avg(CASE WHEN NOT %s THEN pm.deaths END) dl %s GROUP BY 1, 2"
+            % (", ".join(cols), pc(0.5, "pm.gold_per_min"), pc(0.75, "pm.gold_per_min"), win, win, base))
+
+
+def timing_sql(ids, keys, since):
+    """SQL медианы минуты первой покупки предметов keys по героям ids и ролям."""
+    return ("SELECT hero_id, lane_role, it, count(*) n, percentile_cont(0.5) within group (order by t) med FROM ("
+            "SELECT pm.hero_id, pm.lane_role, x->>'key' it, min((x->>'time')::int) t "
+            "FROM matches m JOIN player_matches pm ON m.match_id = pm.match_id, unnest(pm.purchase_log) x "
+            "WHERE pm.hero_id IN (%s) AND m.start_time > %d AND pm.lh_t IS NOT NULL AND x->>'key' IN (%s) "
+            "GROUP BY pm.match_id, pm.hero_id, pm.lane_role, x->>'key') s GROUP BY 1, 2, 3"
+            % (ids, since, ",".join("'%s'" % k for k in keys)))
+
+
+def update_bench(cfg, force=False):
+    path = os.path.join(DATA, "bench.json")
+    old = load(path, {})
+    if not force and old and time.time() - old.get("updated", 0) < 7 * 86400:
+        return old
+    ids = ",".join(cfg["heroes"].keys())
+    since = int(time.time() - 365 * 86400)
+    rows = od.explorer(bench_sql(ids, since))
     keys = sorted({k for h in cfg["heroes"].values() for k in h["key_items"]})
-    trow = od.explorer(
-        "SELECT hero_id, lane_role, it, count(*) n, percentile_cont(0.5) within group (order by t) med FROM ("
-        "SELECT pm.hero_id, pm.lane_role, x->>'key' it, min((x->>'time')::int) t "
-        "FROM matches m JOIN player_matches pm ON m.match_id = pm.match_id, unnest(pm.purchase_log) x "
-        "WHERE pm.hero_id IN (%s) AND m.start_time > %d AND pm.lh_t IS NOT NULL AND x->>'key' IN (%s) "
-        "GROUP BY pm.match_id, pm.hero_id, pm.lane_role, x->>'key') s GROUP BY 1, 2, 3"
-        % (ids, since, ",".join("'%s'" % k for k in keys)))
+    trow = od.explorer(timing_sql(ids, keys, since))
     out = {"updated": int(time.time()), "source": "https://www.opendota.com/explorer",
            "note": "Турнирные матчи OpenDota за 365 дней, фактическая роль эталона указана в lane_role",
            "heroes": {}}
@@ -478,8 +487,45 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None):
     return out, refetched
 
 
+def catalog_mode(cfg):
+    """Папка каталога, если в конфиге есть catalog и в нём лежит current.json; иначе None."""
+    root = cfg.get("catalog")
+    return root if root and os.path.exists(os.path.join(root, "current.json")) else None
+
+
+def catalog_pool(cfg, root, limit=5):
+    """Пул игрока из каталога: до limit героев с пакетом по числу игр за 60 дней.
+    Возвращает (версия, {hid: hcfg}, {hid: bench_h})."""
+    folder, index = catalog_pack.load_current(root)
+    games, roles = {}, {}
+    for p in cfg["players"]:
+        q = "players/%d/matches?date=60&significant=0&project=hero_id&project=lane_role" % p["account_id"]
+        for r in od.get(q):
+            hid = r.get("hero_id")
+            if hid is None:
+                continue
+            games[hid] = games.get(hid, 0) + 1
+            if r.get("lane_role") is not None:
+                counts = roles.setdefault(hid, {})
+                counts[r["lane_role"]] = counts.get(r["lane_role"], 0) + 1
+    heroes, bench = {}, {}
+    for hid in sorted(games, key=lambda h: (-games[h], h)):
+        if len(heroes) >= limit:
+            break
+        pack = catalog_pack.load_hero(folder, hid) if str(hid) in index.get("heroes", {}) else None
+        if pack is None:
+            continue
+        counts = roles.get(hid) or {}
+        role = min(counts, key=lambda r: (-counts[r], r)) if counts else None
+        heroes[str(hid)], bench_h = catalog_pack.hero_config(pack, role)
+        if bench_h:
+            bench[str(hid)] = bench_h
+    return index["version"], heroes, bench
+
+
 def main():
     cfg = load(os.environ.get("DOTA_CONFIG") or os.path.join(ROOT, "config.json"), None)
+    cfg_path = os.environ.get("DOTA_CONFIG") or os.path.join(ROOT, "config.json")
     args = sys.argv[1:]
     refetch = set()
     if "--refetch" in args:
@@ -487,15 +533,27 @@ def main():
         refetch = {int(x) for x in value.split(",") if x}
     os.makedirs(DATA, exist_ok=True)
     H, I, by_id = constants()
-    try:
-        bench = update_bench(cfg, force="--bench" in sys.argv)
-    except Exception as e:  # noqa: BLE001
-        print("эталоны не обновлены:", e)
-        bench = load(os.path.join(DATA, "bench.json"), {})
+    cat_root = catalog_mode(cfg)
+    if cat_root:  # герои и эталоны игрока из каталога: explorer не нужен
+        version, cfg["heroes"], bench_heroes = catalog_pool(cfg, cat_root)
+        cfg["catalog_version"] = version
+        bench = {"updated": int(time.time()), "source": "catalog " + version, "catalog_version": version,
+                 "heroes": bench_heroes}
+        save(os.path.join(DATA, "bench.json"), bench)
+        od.atomic_write_json(cfg_path, cfg, ensure_ascii=False)
+    else:
+        try:
+            bench = update_bench(cfg, force="--bench" in sys.argv)
+        except Exception as e:  # noqa: BLE001
+            print("эталоны не обновлены:", e)
+            bench = load(os.path.join(DATA, "bench.json"), {})
     used_i, players = set(), []
     loaded = set()
     for p in cfg["players"]:
         out, done = collect_player(p, cfg, H, I, by_id, bench, refetch)
+        if cat_root:
+            out["catalog_version"] = cfg["catalog_version"]
+            save(os.path.join(DATA, "p%d.json" % p["account_id"]), out)
         loaded.update(done)
         players.append({"account_id": p["account_id"], "name": p["name"]})
         for m in out["matches"]:
