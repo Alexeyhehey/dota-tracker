@@ -1149,8 +1149,18 @@ WINDOW_CAPTURE = True
 BLANK_SPREAD = 12  # разброс каждого канала не больше этого — кадр одноцветный (чаще всего чёрный): окно не отдалось
 
 
+BLANK_PROBE = 61  # шаг выборки пикселей для быстрого отказа в _blank
+
+
 def _blank(bgra):
-    """Одноцветный кадр: PrintWindow не достал картинку игры (так бывает в исключительном полноэкранном режиме)."""
+    """Одноцветный кадр: PrintWindow не достал картинку игры (так бывает в исключительном полноэкранном режиме).
+    Сначала выборка каждого BLANK_PROBE-го пикселя по всему кадру: разброс выборки не больше разброса кадра, поэтому
+    если уже она пестрее BLANK_SPREAD — кадр не пустой (настоящая полоса: ~0,1 мс вместо ~6). Иначе — полная проверка,
+    ответ тот же."""
+    for channel in range(3):
+        values = bgra[channel::4 * BLANK_PROBE]
+        if values and max(values) - min(values) > BLANK_SPREAD:
+            return False
     for channel in range(3):
         values = bgra[channel::4]
         if max(values) - min(values) > BLANK_SPREAD:

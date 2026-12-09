@@ -1,4 +1,5 @@
 import os
+import random
 import struct
 import tempfile
 import unittest
@@ -437,6 +438,27 @@ class WinCaptureTest(unittest.TestCase):
         self.assertTrue(sd._blank(bytes(400)))
         self.assertTrue(sd._blank(bytes((10, 20, 30, 255)) * 50 + bytes((15, 25, 35, 0)) * 50))
         self.assertFalse(sd._blank(bytes((0, 0, 0, 255)) * 99 + bytes((0, 0, 200, 255))))
+
+    def test_blank_fast_path_gives_the_same_answer_as_the_full_check(self):
+        def full(bgra):  # прежняя проверка без выборки — эталон
+            return all(max(bgra[c::4]) - min(bgra[c::4]) <= sd.BLANK_SPREAD for c in range(3))
+
+        rng = random.Random(7)
+        step = sd.BLANK_PROBE
+        frames = [bytes(4), bytes(4 * step * 10)]
+        for n in (1, step - 1, step, step + 1, 5 * step + 3, 2000):
+            base = bytearray(bytes((20, 30, 40, 255)) * n)
+            frames.append(bytes(base))
+            for pos in {0, n - 1, n // 2, step % n, (step + 1) % n}:  # одна точка — в выборке и мимо неё
+                for value in (20 + sd.BLANK_SPREAD, 20 + sd.BLANK_SPREAD + 1, 255):
+                    for channel in range(4):
+                        frame = bytearray(base)
+                        frame[4 * pos + channel] = value
+                        frames.append(bytes(frame))
+            frames.append(bytes(rng.randrange(256) for _ in range(4 * n)))
+            frames.append(bytes(rng.randrange(20, 33) for _ in range(4 * n)))  # шум в пределах порога
+        for frame in frames:
+            self.assertEqual(sd._blank(frame), full(frame), len(frame))
 
     def test_skips_background_or_covered_window_without_acquiring_screen_dc(self):
         from unittest.mock import patch
