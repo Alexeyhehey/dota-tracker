@@ -14,7 +14,7 @@ SPEC = {
     "font": (13, lambda v: type(v) is int and 8 <= v <= 40),
     "alpha": (0.87, lambda v: type(v) in (int, float) and 0.2 <= v <= 1),
     "capture": (False, lambda v: type(v) is bool),      # распознавание драфта с экрана: только по явному включению
-    "live_events": (True, lambda v: type(v) is bool),   # отправлять события матча на сервер
+    "usage": (True, lambda v: type(v) is bool),         # обезличенная статистика (бывший ключ live_events)
     "winprob": (True, lambda v: type(v) is bool),
     "gsi_port": (3010, lambda v: type(v) is int and 1024 <= v <= 65535),
     "channel": ("stable", lambda v: v in ("stable", "beta")),
@@ -29,6 +29,8 @@ DEFAULTS = {k: default for k, (default, _) in SPEC.items()}
 def clean(raw):
     """Полный набор настроек: из raw берётся только известное и допустимое."""
     raw = raw if isinstance(raw, dict) else {}
+    if "usage" not in raw and type(raw.get("live_events")) is bool:  # старый файл: выбор игрока не сбрасываем
+        raw = {**raw, "usage": raw["live_events"]}
     return {k: raw[k] if k in raw and ok(raw[k]) else default for k, (default, ok) in SPEC.items()}
 
 

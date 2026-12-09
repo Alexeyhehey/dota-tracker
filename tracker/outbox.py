@@ -54,16 +54,20 @@ def add(path, api_path, body, now=None, key=None):
     return True
 
 
-def flush(path, send, now=None):
+def flush(path, send, now=None, drop=()):
     """Отправляет очередь по порядку: send(путь, тело). Сбой сети — остаток ждёт следующего раза;
     сервер не признал устройство (account.Unlinked) — остаток тоже ждёт, до новой привязки.
-    Возвращает число отправленных."""
+    Исключения из drop (например, account.Rejected для статистики) выбрасывают одно сообщение и идут дальше.
+    Возвращает число ушедших из очереди."""
     now = time.time() if now is None else now
     items = read(path, now)
     sent = 0
     try:
         for item in items:
-            send(item["path"], item["body"])
+            try:
+                send(item["path"], item["body"])
+            except drop:
+                pass  # сервер отверг навсегда: повтор не поможет
             sent += 1
     except (OSError, account.Unlinked):
         pass

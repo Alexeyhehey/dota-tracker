@@ -102,6 +102,9 @@ def publish_after_game(match_id):
                      creationflags=no_window, close_fds=True)
 
 
+ERROR_SINK = None  # stats.Stats.error в установленном клиенте: место и класс ошибки — в статистику
+
+
 def log_error(where, exc):
     """Ошибка в цикле (GSI или окно): в .cache/overlay.log, не чаще раза в минуту на место, файл не растёт.
     Цикл при этом продолжает работать; под pythonw stderr нет, а спам в лог на каждый пакет ни к чему."""
@@ -109,6 +112,11 @@ def log_error(where, exc):
     if now - _last_logged.get(where, -LOG_EVERY_SEC) < LOG_EVERY_SEC:
         return
     _last_logged[where] = now
+    if ERROR_SINK is not None:
+        try:
+            ERROR_SINK(where, exc)
+        except Exception:  # noqa: BLE001 — статистика не мешает циклу
+            pass
     overlay_trace.emit("error", where=where, error="%s: %s" % (type(exc).__name__, exc))
     try:
         os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
@@ -1919,7 +1927,7 @@ def main():
             VERSION = None
         overlay_trace.emit("start", version=VERSION, installed=bool(client), pid=os.getpid(), screen=screen,
                            settings={k: cfg.get(k) for k in ("x", "y", "font", "alpha", "capture", "winprob",
-                                                             "live_events", "gsi_port", "capture_debug", "capture_window")
+                                                             "usage", "gsi_port", "capture_debug", "capture_window")
                                      if k in cfg})
     screen_draft = None
     if not args.demo and os.name == "nt" and capture:
@@ -1930,16 +1938,29 @@ def main():
         screen_draft.store.prefetch()  # Готовим эталоны заранее. Съёмка по-прежнему запускается только по фазе GSI.
     publisher = publish_after_game if publish and not args.demo and client is None else None
     chance_on = cfg.get("winprob", True) is not False  # false — без строки шанса победы
-    reporter = None
+    reporter = ender = None
     if client and not args.demo:  # установленный клиент сам сообщает серверу о конце матча
         from version import VERSION as client_version
+        import stats
         reporter = matchend.Reporter(client.server, client.token_path,
-                                     str(client.profile / "outbox.jsonl"), client_version,
-                                     enabled=lambda: client.settings.get("live_events", True))
+                                     str(client.profile / "outbox.jsonl"), client_version)
         reporter.flush()  # накопленное с прошлого раза
+        usage = stats.Stats(client.server, client.token_path, str(client.profile / "usage.jsonl"), client_version,
+                            enabled=lambda: client.settings.get("usage", True))
+        usage.flush()
+        client.stats = usage
+        global ERROR_SINK
+        ERROR_SINK = usage.error
+        picks_on = screen_draft is not None
+
+        def ender(match_id):
+            reporter.report(match_id)
+            number = matchend.real_match(match_id)
+            if number is not None:
+                usage.overlay_match(number, picks_on, chance_on)
     model = OverlayModel(screen_draft=screen_draft, publisher=publisher,
                          winprob_model=winprob.load() if chance_on else None,
-                         ender=reporter.report if reporter else None)
+                         ender=ender)
     win = OverlayWindow(model, x=x, y=y, font_size=font, alpha=alpha, autoreload=not args.demo and client is None)
     if args.demo:
         def feed():
