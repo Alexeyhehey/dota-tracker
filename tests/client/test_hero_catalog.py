@@ -294,6 +294,37 @@ class ClientMeTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self.path))
         self.assertEqual((seen[0]["account_id"], seen[1]), (1181004633, None))
 
+    def test_unlink_during_request_does_not_bring_cache_back(self):
+        """Рецензия w2, находка 3: ответ запроса, начатого до отвязки, не пишет кэш и не зовёт on_update."""
+        import threading
+        gate, started = threading.Event(), threading.Event()
+        me = self.me()
+        seen = []
+        me.on_update = seen.append
+
+        def slow(server, token_path):
+            started.set()
+            gate.wait(5)
+            return copy.deepcopy(ME)
+
+        me.fetch = slow
+        self.assertTrue(me.refresh())
+        self.assertTrue(started.wait(5))
+        me.forget()
+        gate.set()
+        for _ in range(500):
+            if not me._running:
+                break
+            time.sleep(0.01)
+        self.assertFalse(me._running)
+        self.assertFalse(os.path.exists(self.path))
+        self.assertIsNone(me.data)
+        self.assertEqual(seen, [None])
+        self.replies = [ME]
+        me.fetch = self.fetch
+        me.request()                      # новая привязка — новый ответ сохраняется как обычно
+        self.assertTrue(os.path.exists(self.path))
+
     def test_refresh_not_more_than_every_two_minutes(self):
         self.replies = [ME, ME, ME]
         me = self.me()

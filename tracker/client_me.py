@@ -72,6 +72,10 @@ class ClientMe:
         self.last = None        # когда последний раз спрашивали сервер (clock)
         self._running = False
         self._lock = threading.Lock()
+        # Поколение привязки: forget() его увеличивает, ответ запроса, начатого раньше, уже не пишется.
+        # _write держится от сверки поколения до конца записи и on_update — отвязка не вклинится между ними.
+        self._gen = 0
+        self._write = threading.Lock()
         self.data = self.load()
 
     def load(self):
@@ -97,47 +101,55 @@ class ClientMe:
             except Exception:  # noqa: BLE001 — журнал не мешает
                 pass
 
-    def store(self, reply):
-        """Ответ сервера получен (окно клиента или refresh): почистить, сохранить, сообщить. Возвращает reply."""
+    def store(self, reply, gen=None):
+        """Ответ сервера получен: почистить, сохранить, сообщить. gen — поколение на момент запроса: если с тех пор
+        устройство отвязали (forget), ответ прошлого аккаунта выбрасывается. Возвращает reply."""
         data = clean(reply)
         if data is None:
             return reply
-        with self._lock:
-            self.data = data
-            self.last = self.clock()
-        self._save(data)
-        callback = self.on_update
-        if callback is not None:
-            try:
-                callback(data)
-            except Exception as exc:  # noqa: BLE001
-                self._log("client/me: обработка ответа: %s" % exc)
+        with self._write:
+            with self._lock:
+                if gen is not None and gen != self._gen:
+                    self._log("client/me: ответ пришёл после отвязки — не сохраняем")
+                    return reply
+                self.data = data
+                self.last = self.clock()
+            self._save(data)
+            callback = self.on_update
+            if callback is not None:
+                try:
+                    callback(data)
+                except Exception as exc:  # noqa: BLE001
+                    self._log("client/me: обработка ответа: %s" % exc)
         return reply
 
     def forget(self):
-        """Устройство отвязано: личное прошлого аккаунта больше не показываем."""
-        with self._lock:
-            self.data = None
-        try:
-            os.remove(self.cache_path)
-        except OSError:
-            pass
-        if self.on_update is not None:
+        """Устройство отвязано: личное прошлого аккаунта больше не показываем, ответы начатых запросов — тоже."""
+        with self._write:
+            with self._lock:
+                self.data = None
+                self._gen += 1
             try:
-                self.on_update(None)
-            except Exception:  # noqa: BLE001
+                os.remove(self.cache_path)
+            except OSError:
                 pass
+            if self.on_update is not None:
+                try:
+                    self.on_update(None)
+                except Exception:  # noqa: BLE001
+                    pass
 
     def request(self):
         """Синхронный запрос (в чужом фоновом потоке): ответ сервера; Unlinked и сетевые ошибки — наружу."""
         with self._lock:
             self.last = self.clock()
+            gen = self._gen
         try:
             reply = self.fetch(self.server, self.token_path)
         except account.Unlinked:
             self.forget()
             raise
-        return self.store(reply)
+        return self.store(reply, gen)
 
     def refresh(self, force=False):
         """Фоновый запрос не чаще раза в MIN_GAP с. True — запрос пошёл."""
