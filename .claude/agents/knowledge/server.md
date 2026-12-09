@@ -1,6 +1,6 @@
 # Карта знаний: сервер DotaImprove
 
-Обновлено: 09.12.2026 (этапы 1–3; ускорение сервера — ветка perf-server). Сверяйся с кодом: он главнее карты.
+Обновлено: 09.12.2026 (этапы 1–3, ускорение, сервер беты — ветка beta-server). Сверяйся с кодом: он главнее карты.
 
 ## Устройство
 - `python -m server` (`server/__main__.py`): один процесс — HTTP (стандартный `http.server`), один рабочий поток
@@ -14,7 +14,9 @@
   на GitHub Pages сайт живёт под `/dota-tracker/`). HEAD = GET без тела, кроме `/api/*`, `/auth/*`, `/link`, `/admin`.
 - `server/db.py` — `MIGRATIONS` (список скриптов, `PRAGMA user_version`); миграция 4 — аккаунты, 5 — `usage`,
   `usage_daily`, 6 — индексы `events(account_id, kind, t)`, `jobs(kind, key)` (без них `schedule` — O(игроки × события),
-  42 с на 1000 игроков). Каждое
+  42 с на 1000 игроков), 7 — `user_heroes.build`, `users.beta`, `invites` (функция `_migration7`: ALTER через
+  `_add_column`, переживает повтор). С 7-й `PRAGMA user_version` пишется в той же транзакции, что и миграция;
+  элемент `MIGRATIONS` может быть функцией `(db)`. Каждое
   соединение: WAL, `foreign_keys=ON`, `busy_timeout`. Транзакции — явный `BEGIN IMMEDIATE`.
 - `server/jobs.py` — очередь в SQLite: `enqueue` без дублей по `(kind, key)` среди queued/running, повтор с задержкой.
   `prune` (done старше 7 дней) зовёт планировщик; `cleanup` (ещё и running → queued) — только на старте потока:
@@ -29,11 +31,42 @@
   visit, goal_shown; гость — `user_id NULL`) и `POST /api/v1/client/usage` (клиент: overlay_match, client_error ≤ 20/сут,
   client_update); `goal_of`/`goal_met` — порт `reviewOf`/`nextMatchGoal` из `docs/app.js` (менять вместе!);
   `goal_check` → `goal_result`, отметка пары в `events(kind='goal_checked')`; `rollup` → `usage_daily`, сырые 90 дней.
-- `server/admin.py` — `/admin` только `role='admin'` (иначе 404): сводки по неделям, без имён и id; строка о копии.
+- `server/admin.py` — `/admin` только `role='admin'` (иначе 404): сводки по неделям, без имён и id; строка о копии;
+  места беты, бюджет суток, форма и список приглашений (`POST /admin/invites`, без того, кто погасил).
+  `/admin/health` (JSON для будильника) — только с `DT_HEALTH_TOKEN` в окружении и тем же Bearer, иначе 404.
 - `server/backup.py` — копии в `<DT_DATA>/../backups`: база каждую ночь (7), tar.gz папок игроков раз в неделю (2);
   место: после копии свободно ≥ `DT_BACKUP_MIN_FREE_MB` (200), папка ≤ `DT_BACKUP_MAX_MB` (300), иначе старейшие сверх
   1 базы + 1 архива, иначе пропуск с причиной в `kv backup_status` (видна на `/admin`). `backup.restore` — вручную.
 - `server/steam.py` — Steam OpenID 2.0; `DT_ADMIN_STEAM_IDS` → `role='admin'` при входе.
+- `server/beta.py` — места, приглашения, согласие. Настройки `tools/beta.json` (`seats`, `new_per_day`, `open`,
+  `opendota_day`) читаются при каждом обращении. Место (`users.beta` = время) дают admin, код `/join/<код>` (гостю —
+  cookie `join` на 7 дней, гасится в `login`), при `open: true` — свободное место и лимит новых за сутки UTC.
+  Миграция 7 дала место всем, кто был до неё. `CONSENT_VERSION` = `TERMS_VERSION` в `docs/app.js` — поднимать вместе,
+  иначе экран согласия вечный. `beta.can_sync(user)` = место + согласие + не удаляется: без него sync не ставится
+  нигде (login, consent, /join, PUT heroes, /api/sync → 403, match_end → `queued: false`, schedule) и `pipeline.sync`
+  выходит сразу. Приглашение даёт место сверх `seats` (решает оператор), создаётся формой на `/admin`.
+- `server/budget.py` + `server/od_meter.py` — дневной бюджет OpenDota. Все скрипты конвейера идут через
+  `pipeline.spawn` → `python server/od_meter.py <скрипт>`: тот подменяет `urllib.request.urlopen`, пишет байт на
+  каждую попытку к api.opendota.com в файл `DT_OD_COUNT` и сверх `DT_OD_ALLOW` бросает `od.OpenDotaLimit` (collect
+  сохраняет скачанное). `spawn` переносит счёт в `kv od_used:<день>`. Пороги — доля `opendota_day`: followup 100 %,
+  первый sync 90 %, плановый 75 %, catalog_refresh 50 %; выше порога — `jobs.Defer` → задача queued на следующие
+  сутки, `attempts` не растёт, `error='budget'` → `status().error_code='budget'` («обновим завтра»). Порог задачи
+  потоку даёт `budget.scope` в `handlers.wrap`. Первый sync пишет в `config.json` `max_fetch: 60` (читает collect.py).
+  `tracker/od.py` не тронут.
+
+## API беты (контракт — design/builds-contract.md)
+- `/api/me`: `consent`, `consent_current`, `beta {seat, queue}`, `gsi_ok` (первое событие `gsi_ok` — его пишет первый
+  `overlay_match` клиента; иначе день первого сырого overlay_match), пул в `pool[i]` с `build` (своя, null — авто) и
+  `build_auto` (из `heroes[h].build` снимка, если не manual). Поля `heroes` в `/api/me` нет — сайт читает `pool`.
+- `PUT /api/me/heroes` `build`: справочник `_cache/constants%2Fitems.json` (стоимость ≥ 2000), без него — только
+  ядра вариантов пакета героя; иначе 400 `bad build`. `manual_pool` → `config.json pool[i].build`.
+- `POST /api/v1/client/me` (не GET): пул с `build {core, timing, catalog}` и `goal` (`usage.goal_of` последнего матча
+  героя + `text` флага на языке игрока + `match_id`), `catalog_version` из снимка или текущего каталога.
+- `/catalog/v<N>/index.json`, `/catalog/v<N>/heroes/<id>.json` — публично, immutable; `/api/catalog` отдаёт
+  `patches` героя из индекса или пакета (кэш `_patches` по пути — версии неизменяемы).
+- Каркас сайта (`docs/index.html` с абсолютными `/app.js?v=`) — на `/terms`, `/privacy`, `/join/<код>` и своей
+  `/u/<id>/` без снимка; чужим без снимка — прежние серверные страницы ожидания/сбоя.
+- Ночью `events_prune`: `synced`/`analyzed` старше 90 дней, последнее каждого вида у игрока остаётся.
 
 ## Данные
 - База `~/dota-data/dota.db`, каталоги игроков `~/dota-data/players/<account_id>/`, общий кэш OpenDota `_cache`,
@@ -69,6 +102,9 @@
 - `sqlite3` с `isolation_level=None`: без явного `BEGIN IMMEDIATE` две записи — две транзакции.
 - Ошибки OpenDota (522, таймауты) — норма; задача должна откладываться, а не падать навсегда.
 - Тест-миграции: номер версии сравнивать с `len(MIGRATIONS)`, а не с числом.
+- Фикстура `ServerCase.login()` сама шлёт согласие (`consent=False` — без него); пользователи, вставленные в тестах
+  SQL-ом, без `beta`/`consent_version` не собираются — в фикстурах `UPDATE users SET beta=created, consent_version=…`.
+- Обработчик в `pipeline.handlers` получает вид задачи из словаря (тесты зовут его с `{"key": …}` без `kind`).
 - Локальный `python -m server` с игроком, у которого свежий `last_seen`, сразу ставит sync/catalog_refresh и ходит
   в OpenDota. Для показа и замеров — пустые обработчики задач (`app.make_server` + `jobs.worker` с `lambda job: None`)
   и `HTTPS_PROXY`/`HTTP_PROXY` на мёртвый адрес.
@@ -88,5 +124,7 @@
 - `entitlements().ai_per_day` не подключён к `analyze` (там `--limit 5`).
 - `share_token` нельзя перевыпустить (отзыв — переключить на «Только я»).
 - Роль героя в пуле не выбирается в кабинете (берётся `main_role` из каталога).
-- `events` не чистится: `synced`/`analyzed` копятся (8+ строк в сутки на игрока); диск площадки 1 ГБ.
+- Счёт бюджета — попытки урлов OpenDota из процессов конвейера; запросы самого сервера (их нет) не считаются.
+  Отложенный followup на завтра почти бесполезен (матч уже разобран или нет) — оставлен ради простоты.
+- `invites.used_by` после purge указывает на удалённый id (код остаётся погашенным).
 - `/admin` строится по сырым событиям (12 недель); «конец матча → матч на сайте» — до `match_seen`, не до разбора.
