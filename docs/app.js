@@ -973,14 +973,17 @@ function detailButton(text, cls) {
 }
 const detailInvite = (what) => add(h("p", "more"), detailButton(t("detail.show"), "more-btn"), h("span", "muted", what));
 // Доля пути до цели для полоски: 100 — цель достигнута, в какую бы сторону она ни была.
-function closeness(now, target) {
+// Сколько пройдено до цели, 0–100. more: цель «не меньше» (крипы), иначе «не больше» (смерти); без more —
+// по тому, куда двигаться от now. Достигнутая цель — полная полоска (57 из 50 — это 100%, а не 88%).
+function closeness(now, target, more) {
   if (!Number.isFinite(now) || !Number.isFinite(target)) return 0;
-  const lo = Math.min(now, target), hi = Math.max(now, target);
-  return hi > 0 ? Math.round(Math.max(0, lo) / hi * 100) : 100;
+  if (more == null) more = target >= now;
+  if (more ? now >= target : now <= target) return 100;
+  return Math.round(more ? Math.max(0, now) / target * 100 : Math.max(0, target) / now * 100);
 }
-function track(now, target, cls) {
-  const bar = h("div", "bar " + cls), fill = h("i");
-  fill.style.width = closeness(now, target) + "%";
+function track(now, target, cls, more) {
+  const pct = closeness(now, target, more), bar = h("div", "bar " + cls + (pct >= 100 ? " done" : "")), fill = h("i");
+  fill.style.width = pct + "%";
   bar.append(fill);
   bar.setAttribute("aria-hidden", "true");
   return bar;
@@ -1321,7 +1324,7 @@ function viewHero(id) {
     const note = targetNote
       ? ` (${targetNote})` + (g.norm != null ? t("goal.normnote", { name: gtext(g, "norm_note") || t("pro.p50"), value: fmt(g.norm) }) : "")
       : "";
-    add(row, h("div", "goal-name", gtext(g, "label")), h("div", "goal-now num", fmt(g.value)), track(g.value, target, "goal-bar"),
+    add(row, h("div", "goal-name", gtext(g, "label")), h("div", "goal-now num", fmt(g.value)), track(g.value, target, "goal-bar", g.more !== false),
       h("div", "goal-to num", fmt(target)), h("div", "st " + st[1], st[0]),
       full ? h("div", "sub num", t("goal.sub", { pre: targetNote ? t("goal.pre") : "", dir: t(g.more ? "goal.min" : "goal.max"),
         target: fmt(target), note, sample, value: fmt(g.value) })) : null,
