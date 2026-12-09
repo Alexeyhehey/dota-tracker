@@ -6,7 +6,7 @@ import os
 import re
 import time
 
-from . import jobs
+from . import accounts, jobs
 
 DAY = 86400
 KEEP_RAW_DAYS = 90
@@ -164,7 +164,7 @@ def goal_check(cfg, db, account_id, run=None, now=None):
     if user is None:
         return 0
     try:
-        with open(os.path.join(cfg.data, str(int(account_id)), "p%d.json" % int(account_id)), encoding="utf-8") as f:
+        with open(os.path.join(accounts.player_dir(cfg, account_id), "p%d.json" % int(account_id)), encoding="utf-8") as f:
             snap = json.load(f)
     except (OSError, ValueError):
         return 0

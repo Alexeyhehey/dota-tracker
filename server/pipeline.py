@@ -21,8 +21,7 @@ AVATAR_PREFIX = "https://avatars.steamstatic.com/"
 ANCHOR = ("mmr_anchor", "anchor_time", "mmr_per_game", "mmr_target")
 
 
-def player_dir(cfg, account_id):
-    return os.path.join(cfg.data, str(int(account_id)))
+player_dir = accounts.player_dir  # один на весь сервер; имя здесь — для старых вызовов pipeline.player_dir
 
 
 def matches(cfg, account_id):

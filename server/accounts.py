@@ -10,9 +10,9 @@ import time
 import zipfile
 
 from . import jobs
+from .texts import LANGS  # noqa: F401 — языки аккаунта те же, что у страниц сервера
 
 VISIBILITY = ("public", "link", "private")
-LANGS = ("ru", "en")
 ROLES = (1, 2, 3)          # lane_role каталога: 1 керри, 2 мид, 3 хард
 POSITIONS = (1, 2, 3, 4, 5)  # позиция героя в пуле: 4 частичная, 5 полная поддержка (в базе — столбец role)
 AUTO_POOL = 5              # столько героев набирает авто-пул
@@ -228,7 +228,6 @@ def purge(cfg, db, account_id, run=None, now=None):
         os.unlink(export_path(cfg, account_id))
     except FileNotFoundError:
         pass
-    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     limit_keys = ["sync:%d" % account_id, "export:%d" % account_id] + [
         "match_end:" + r[0][:16] for r in db.execute("SELECT token_hash FROM devices WHERE user_id=?", (user["id"],))]
     db.execute("BEGIN IMMEDIATE")
@@ -236,11 +235,7 @@ def purge(cfg, db, account_id, run=None, now=None):
         db.execute("DELETE FROM votes WHERE user_id=?", (user["id"],))
         db.execute("DELETE FROM user_heroes WHERE user_id=?", (user["id"],))
         db.execute("DELETE FROM events WHERE account_id=?", (account_id,))
-        if "usage" in tables:  # таблица появится на этапе 3
-            cols = {r[1] for r in db.execute("PRAGMA table_info(usage)")}
-            for col, value in (("user_id", user["id"]), ("account_id", account_id)):
-                if col in cols:
-                    db.execute("DELETE FROM usage WHERE %s=?" % col, (value,))
+        db.execute("DELETE FROM usage WHERE user_id=?", (user["id"],))
         # все задачи игрока, кроме самого purge (он сейчас идёт и закроется очередью)
         db.execute("DELETE FROM jobs WHERE (key=? OR key GLOB ?) AND kind != 'purge'", (str(account_id), "%d:*" % account_id))
         db.execute("DELETE FROM jobs WHERE kind='purge' AND key=? AND state != 'running'", (str(account_id),))
