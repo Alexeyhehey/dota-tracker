@@ -743,6 +743,9 @@ def _gdi():
 
 
 PW_CLIENTONLY, PW_RENDERFULLCONTENT = 1, 2
+# Снимок самого окна (PrintWindow). False — сразу экран, как до 0.1.10: выключатель на случай фризов в игре,
+# ставится из profile\settings.json ключом "capture_window": false.
+WINDOW_CAPTURE = True
 BLANK_SPREAD = 12  # разброс каждого канала не больше этого — кадр одноцветный (чаще всего чёрный): окно не отдалось
 
 
@@ -836,7 +839,8 @@ def _capture_topbar(region=None):
             return _fail("пустая область съёмки", client=client)
     # 1. Само окно: фокус не нужен, чужие окна и оверлеи поверх в кадр не попадают.
     started = time.perf_counter()
-    raw = _print_window(user32, gdi32, BITMAPINFOHEADER, hwnd, ox, width, height)
+    raw = (_print_window(user32, gdi32, BITMAPINFOHEADER, hwnd, ox, width, height) if WINDOW_CAPTURE
+           else "снимок окна выключен в настройках")
     ms = round((time.perf_counter() - started) * 1000, 1)
     if isinstance(raw, bytes):
         _tls.info = {"client": client, "through": [], "method": "окно (PrintWindow)", "ms": ms}

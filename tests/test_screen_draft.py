@@ -416,6 +416,23 @@ class WinCaptureTest(unittest.TestCase):
         api[1].DeleteObject.assert_called_once_with(77)
         api[1].DeleteDC.assert_called_once()
 
+    def test_window_capture_switched_off_goes_straight_to_screen(self):
+        from unittest.mock import patch
+        api, read = self.window_api(self.column_frame)
+        api[1].SelectObject.side_effect = [1, 2]
+        with patch.object(sd, "WINDOW_CAPTURE", False):
+            image = self.capture(api, read)
+        self.assertEqual((image.width, image.height), (250, 28))
+        api[0].PrintWindow.assert_not_called()
+        self.assertEqual(sd.last_capture_info()["method"], "экран (BitBlt)")
+        self.assertIn("выключен", sd.last_capture_info()["window_failed"])
+
+    def test_capture_window_setting_defaults_on_and_is_validated(self):
+        from tracker import settings
+        self.assertIs(settings.clean({})["capture_window"], True)
+        self.assertIs(settings.clean({"capture_window": False})["capture_window"], False)
+        self.assertIs(settings.clean({"capture_window": "no"})["capture_window"], True)
+
     def test_blank_frame_detection(self):
         self.assertTrue(sd._blank(bytes(400)))
         self.assertTrue(sd._blank(bytes((10, 20, 30, 255)) * 50 + bytes((15, 25, 35, 0)) * 50))
