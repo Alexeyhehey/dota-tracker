@@ -1,5 +1,6 @@
 import io
 import os
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -77,6 +78,19 @@ class CollectTest(unittest.TestCase):
         target = next(match for match in out["matches"] if match["id"] == 1)
         self.assertEqual(target["gsrc"]["kill"], 50)
         self.assertTrue(target["win"])
+
+    def test_max_fetch_from_player_config_limits_backfill(self):
+        recent = int(time.time()) - 3600  # старше detail_days подробно не качаются
+        rows = [{**row(mid), "start_time": recent} for mid in (1, 2, 3, 4)]
+        details = {mid: {**detail(mid), "start_time": recent} for mid in (1, 2, 3, 4)}
+        _, _, requests = self.collect(rows, details, cfg={**CFG, "max_fetch": 2})
+        self.assertEqual(len([u for u in requests if u.startswith("matches/")]), 2)  # свежие первыми: 4 и 3
+        self.assertEqual([u for u in requests if u.startswith("matches/")], ["matches/4", "matches/3"])
+        _, _, requests = self.collect(rows, details)  # без ключа — константа MAX_FETCH (150)
+        self.assertEqual(len([u for u in requests if u.startswith("matches/")]), 4)
+        with patch.object(collect, "MAX_FETCH", 1):
+            _, _, requests = self.collect(rows, details, cfg={**CFG, "max_fetch": "много"})  # мусор — тоже константа
+        self.assertEqual(len([u for u in requests if u.startswith("matches/")]), 1)
 
     def test_backfill_migrates_parsed_record_even_outside_detail_window(self):
         legacy = collect.lite(row(2), {})

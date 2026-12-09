@@ -106,10 +106,10 @@ CALM_REQUEST = ("Исключение из правил 4 и 6: предупре
 ROLE_POS = {1: "pos1", 2: "pos2", 3: "pos3", 4: "pos4", 5: "pos5"}
 
 
-def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False, lang="ru", hero_pos=None):
+def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False, lang="ru", hero_pos=None, build=None):
     hn = lambda h: H.get(str(h), [str(h)])[0]
     inn = lambda k: I.get(k, [k])[0]
-    core = hcfg["core"]
+    core = build["core"] if build and build.get("core") else hcfg["core"]  # ядро сборки игрока, а не роли
     prev = [s for s in hero_series if s["t"] < m["t"]][-10:]
     base = {}
     deaths = avg(s.get("d") for s in prev)
@@ -139,9 +139,12 @@ def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False, lang="ru
         if m.get(field) is not None:
             f[key] = m[field]
     if bench_h and not support:  # эталон кор-роли к поддержке не подходит
+        minute = build.get("timing") if build else bench_h["timing"].get(core)
         f["pro"] = {"lh10": bench_h["lh"]["10"][:2], "lh20": bench_h["lh"]["20"][:2], "lh30": bench_h["lh"]["30"][:2],
-                    "core_item": inn(core), "core_minute": bench_h["timing"].get(core),
+                    "core_item": inn(core), "core_minute": minute,
                     "deaths_win": bench_h["deaths"]["win"], "deaths_loss": bench_h["deaths"]["loss"]}
+        if build and build.get("catalog") is False and build.get("timing_from") != "role":  # мало игр профи: «минута профи» тут своя, как и в цели
+            f["pro"]["core_minute_is_own"] = True
     f["flags"] = [{"id": x["id"], "sev": x["sev"], "text": (x.get("text_en") if lang == "en" else None) or x["text"],
                    "ev": x.get("ev", {})}
                   for x in m.get("flags") or []]
@@ -358,7 +361,8 @@ def write_inputs(cfg, exp, prompts, const, bench, ai):
             try:
                 out[str(m["id"])] = facts_for(m, cfg["heroes"][hid], bench.get(hid), pdata["heroes"][hid]["series"],
                                               const.get("heroes", {}), const.get("items", {}), with_playbook=True,
-                                              hero_pos=pdata["heroes"][hid].get("pos"))
+                                              hero_pos=pdata["heroes"][hid].get("pos"),
+                                              build=pdata["heroes"][hid].get("build"))
             except (KeyError, TypeError, ValueError):
                 continue
     data = {"exp": exp["id"], "fallback": exp.get("fallback"), "limits": LIMITS,
@@ -427,7 +431,7 @@ def main():
             try:
                 facts = facts_for(m, cfg["heroes"][hid], bench.get(hid), pdata["heroes"][hid]["series"],
                                   const.get("heroes", {}), const.get("items", {}), with_playbook=True, lang=lang,
-                                  hero_pos=pdata["heroes"][hid].get("pos"))
+                                  hero_pos=pdata["heroes"][hid].get("pos"), build=pdata["heroes"][hid].get("build"))
             except (KeyError, TypeError, ValueError) as exc:
                 print("  %s: неполные данные для разбора: %s" % (m["id"], exc))
                 continue

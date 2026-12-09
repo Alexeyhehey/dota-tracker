@@ -1,0 +1,216 @@
+{
+  "hero_id": 93,
+  "name": "Slark",
+  "lane_role": 1,
+  "core": "diffusal_blade",
+  "boots": "power_treads",
+  "key_items": [
+    "power_treads",
+    "diffusal_blade",
+    "ultimate_scepter",
+    "black_king_bar",
+    "disperser",
+    "skadi"
+  ],
+  "stages": [
+    {
+      "until": 15,
+      "mode": "агрессивно",
+      "mode_en": "aggressive",
+      "goal": "Бей оффлейнера с первого уровня: стаки Essence Shift делают размен выгодным, Pounce вместе со станом саппорта — килл. Цель — Diffusal",
+      "goal_en": "Trade with the offlaner from level one: Essence Shift stacks make trades favorable, Pounce with your support's stun is a kill. Goal: Diffusal",
+      "items": [
+        "power_treads",
+        "diffusal_blade"
+      ],
+      "src": [
+        "S10",
+        "S4",
+        "S9"
+      ]
+    },
+    {
+      "until": 31,
+      "mode": "агрессивно",
+      "mode_en": "aggressive",
+      "goal": "Давление по карте ночью и ганки, между ганками — лагеря. Dark Pact до стана, а не после",
+      "goal_en": "Pressure the map at night and gank, farm camps between ganks. Dark Pact before the stun, not after",
+      "items": [
+        "ultimate_scepter",
+        "black_king_bar"
+      ],
+      "src": [
+        "S8",
+        "S11"
+      ]
+    },
+    {
+      "until": null,
+      "mode": "пассивно",
+      "mode_en": "passive",
+      "goal": "Держись с командой и выбирай цели осторожно: Slark плох по зданиям и Рошану, соло не бегай",
+      "goal_en": "Stay with the team and pick targets carefully: Slark is poor against buildings and Roshan, don't run solo",
+      "items": [
+        "aghanims_shard",
+        "disperser",
+        "skadi"
+      ],
+      "src": [
+        "S11",
+        "S4"
+      ]
+    }
+  ],
+  "builds": {
+    "mage_slayer": {
+      "key_items": [
+        "power_treads",
+        "mage_slayer",
+        "diffusal_blade",
+        "ultimate_scepter",
+        "black_king_bar",
+        "disperser"
+      ],
+      "stages": [
+        {
+          "until": 20,
+          "mode": "агрессивно",
+          "mode_en": "aggressive",
+          "goal": "Против магического урона сначала Mage Slayer, затем Diffusal; размен с оффлейнером тот же — через стаки Essence Shift",
+          "goal_en": "Against magic damage start with Mage Slayer, then Diffusal; the trades with the offlaner are the same, through Essence Shift stacks",
+          "items": [
+            "power_treads",
+            "mage_slayer",
+            "diffusal_blade"
+          ],
+          "src": [
+            "S9",
+            "S11",
+            "S12"
+          ]
+        },
+        {
+          "until": 31,
+          "mode": "агрессивно",
+          "mode_en": "aggressive",
+          "goal": "Давление по карте ночью и ганки, между ганками — лагеря. Dark Pact до стана, а не после",
+          "goal_en": "Pressure the map at night and gank, farm camps between ganks. Dark Pact before the stun, not after",
+          "items": [
+            "ultimate_scepter",
+            "black_king_bar"
+          ],
+          "src": [
+            "S8",
+            "S11"
+          ]
+        },
+        {
+          "until": null,
+          "mode": "пассивно",
+          "mode_en": "passive",
+          "goal": "Держись с командой и выбирай цели осторожно: Slark плох по зданиям и Рошану, соло не бегай",
+          "goal_en": "Stay with the team and pick targets carefully: Slark is poor against buildings and Roshan, don't run solo",
+          "items": [
+            "aghanims_shard",
+            "disperser",
+            "skadi"
+          ],
+          "src": [
+            "S11",
+            "S4"
+          ]
+        }
+      ]
+    }
+  },
+  "tips": [
+    {
+      "ru": "Dark Pact до стана, а не после: развеивание идёт не мгновенно.",
+      "en": "Use Dark Pact before the stun lands, not after: the dispel is not instant.",
+      "src": [
+        "S8",
+        "S10"
+      ]
+    },
+    {
+      "ru": "Не заходи в большую драку без стаков Essence Shift и держи стаки на врагах: Agility даётся и без последнего удара по ослабленному.",
+      "en": "Don't enter a big fight without Essence Shift stacks and keep stacks on enemies: you gain Agility even without the last hit on a weakened target.",
+      "src": [
+        "S8",
+        "S10"
+      ]
+    },
+    {
+      "ru": "Пропал эффект Shadow Dance на экране — рядом вражеский вард.",
+      "en": "The Shadow Dance effect is gone from the screen: an enemy ward is nearby.",
+      "src": [
+        "S10",
+        "S11"
+      ]
+    },
+    {
+      "ru": "Pounce не в сгруппированную команду; Alt+ПКМ перед прыжком, чтобы он не огибал препятствия.",
+      "en": "Don't Pounce into a grouped team; Alt+right-click before the leap so it doesn't path around obstacles.",
+      "src": [
+        "S10",
+        "S11"
+      ]
+    },
+    {
+      "ru": "Собирай Diffusal рано: чем позже он, тем сильнее отставание от врагов.",
+      "en": "Build Diffusal early: the later it is, the further you fall behind.",
+      "src": [
+        "S10",
+        "S12"
+      ]
+    },
+    {
+      "ru": "Лечись в деревьях, а не бегай на фонтан.",
+      "en": "Heal in the trees instead of running to the fountain.",
+      "src": [
+        "S10"
+      ]
+    },
+    {
+      "ru": "BKB собирай против цепи станов.",
+      "en": "Build BKB against a chain of stuns.",
+      "src": [
+        "S8"
+      ]
+    }
+  ],
+  "sources": {
+    "S4": {
+      "url": "https://www.dota4newbie.com/en/heroes/slark",
+      "note": "про-данные Slark, 7.42a"
+    },
+    "S8": {
+      "url": "https://www.dota2protips.com/heroes/slark",
+      "note": "Slark, 7.42a"
+    },
+    "S9": {
+      "url": "https://dotacoach.gg/en/heroes/slark/builds/carry",
+      "note": "билд Slark, 7.42a"
+    },
+    "S10": {
+      "url": "https://teamsmurf.com/slark-guide/",
+      "note": "[!] текст про 7.40, слабый источник"
+    },
+    "S11": {
+      "url": "https://dota2.ru/guides/8114-gajd-na-slark-v-patce-7-41c-ot-dota2-ru/",
+      "note": "Over1oadByMe, 08.05.2026, патч 7.41c"
+    },
+    "S12": {
+      "url": "https://esports.ru/dota-2/guides/kak-igrat-na-slark-v-patche-7-40c/",
+      "note": "7.40c, 27.01.2026"
+    }
+  },
+  "review": {
+    "status": "waits_for_human",
+    "written": "2026-12-09",
+    "patch": "7.42",
+    "research": "design/research/pro-guides-2026-12.md",
+    "note": "Авторская часть написана по исследованию гайдов (только веб, без данных 7.42 из explorer); уровень reviewed ставит человек. Числа в текстах не пишем: цели по минутам и крипам считает генерируемая часть пакета.",
+    "note_en": "Authored part written from the guides research (web only); a human sets the reviewed level. No numbers in texts: minute and last-hit targets come from the generated part of the pack."
+  }
+}

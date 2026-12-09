@@ -1,0 +1,215 @@
+{
+  "hero_id": 114,
+  "name": "Monkey King",
+  "lane_role": 1,
+  "core": "radiance",
+  "boots": "power_treads",
+  "key_items": [
+    "power_treads",
+    "radiance",
+    "ultimate_scepter",
+    "black_king_bar",
+    "skadi",
+    "aghanims_shard"
+  ],
+  "stages": [
+    {
+      "until": 20,
+      "mode": "пассивно",
+      "mode_en": "passive",
+      "goal": "Фарм до Radiance: Boundless Strike не жми по перезарядке в лайне. Radiance даёт фарм по площади и зачистку стаков",
+      "goal_en": "Farm up to Radiance: don't press Boundless Strike on cooldown in the lane. Radiance gives area farm and stack clearing",
+      "items": [
+        "power_treads",
+        "radiance"
+      ],
+      "src": [
+        "S14",
+        "S16",
+        "S7"
+      ]
+    },
+    {
+      "until": 30,
+      "mode": "агрессивно",
+      "mode_en": "aggressive",
+      "goal": "Планируй игру вокруг трёх первых предметов. Tree Dance — позиция перед ганком, не только побег",
+      "goal_en": "Plan the game around your first three items. Tree Dance is for positioning before a gank, not only for escaping",
+      "items": [
+        "ultimate_scepter",
+        "black_king_bar"
+      ],
+      "src": [
+        "S14",
+        "S15",
+        "S16"
+      ]
+    },
+    {
+      "until": null,
+      "mode": "агрессивно",
+      "mode_en": "aggressive",
+      "goal": "Skadi и Shard. Jingu: одна цель до конца, смена цели сбрасывает счёт. Monkey King Bar не покупай в каждой игре",
+      "goal_en": "Skadi and Shard. Jingu: stay on one target, switching targets resets the count. Don't buy Monkey King Bar every game",
+      "items": [
+        "skadi",
+        "aghanims_shard"
+      ],
+      "src": [
+        "S14",
+        "S15",
+        "S16"
+      ]
+    }
+  ],
+  "builds": {
+    "desolator": {
+      "key_items": [
+        "power_treads",
+        "echo_sabre",
+        "desolator",
+        "black_king_bar",
+        "skadi",
+        "aghanims_shard"
+      ],
+      "stages": [
+        {
+          "until": 22,
+          "mode": "пассивно",
+          "mode_en": "passive",
+          "goal": "Сначала замедление, потом урон: Echo Sabre, затем Desolator. Boundless Strike в лайне не жми по перезарядке",
+          "goal_en": "Slow first, damage second: Echo Sabre, then Desolator. Don't press Boundless Strike on cooldown in the lane",
+          "items": [
+            "power_treads",
+            "echo_sabre",
+            "desolator"
+          ],
+          "src": [
+            "S15",
+            "S18",
+            "S14"
+          ]
+        },
+        {
+          "until": 31,
+          "mode": "агрессивно",
+          "mode_en": "aggressive",
+          "goal": "BKB перед ганками: он блокирует цепь станов. Tree Dance — позиция перед ганком, не только побег",
+          "goal_en": "BKB before ganks: it blocks stuns. Tree Dance is for positioning before a gank, not only for escaping",
+          "items": [
+            "black_king_bar",
+            "ultimate_scepter"
+          ],
+          "src": [
+            "S18",
+            "S14",
+            "S15"
+          ]
+        },
+        {
+          "until": null,
+          "mode": "агрессивно",
+          "mode_en": "aggressive",
+          "goal": "Skadi и Shard. Jingu: одна цель до конца, смена цели сбрасывает счёт. Monkey King Bar не покупай в каждой игре",
+          "goal_en": "Skadi and Shard. Jingu: stay on one target, switching targets resets the count. Don't buy Monkey King Bar every game",
+          "items": [
+            "skadi",
+            "aghanims_shard"
+          ],
+          "src": [
+            "S14",
+            "S15",
+            "S16"
+          ]
+        }
+      ]
+    }
+  },
+  "tips": [
+    {
+      "ru": "Jingu: держись одной цели, смена цели сбрасывает счёт; заряды можно набрать до драки.",
+      "en": "Jingu: stay on one target, switching targets resets the count; you can stack charges before the fight.",
+      "src": [
+        "S14",
+        "S15"
+      ]
+    },
+    {
+      "ru": "Tree Dance используй для позиции перед ганком, не только для побега.",
+      "en": "Use Tree Dance to position before a gank, not only to escape.",
+      "src": [
+        "S15"
+      ]
+    },
+    {
+      "ru": "Primal Spring: отпускай рано ради замедления, полный канал — когда цель не ответит.",
+      "en": "Primal Spring: release early for the slow, channel fully when the target can't respond.",
+      "src": [
+        "S14"
+      ]
+    },
+    {
+      "ru": "Урон на земле ненадолго блокирует Tree Dance; срубленное дерево под тобой оглушает.",
+      "en": "Damage on the ground briefly blocks Tree Dance; a destroyed tree under you stuns you.",
+      "src": [
+        "S14"
+      ]
+    },
+    {
+      "ru": "Boundless Strike пробивает True Strike, но BKB блокирует его стан.",
+      "en": "Boundless Strike pierces True Strike, but BKB blocks its stun.",
+      "src": [
+        "S14"
+      ]
+    },
+    {
+      "ru": "Против Underlord, Jakiro и Sand King осторожнее в тени деревьев: корни и замедление.",
+      "en": "Be careful in the tree shade against Underlord, Jakiro and Sand King: roots and slows.",
+      "src": [
+        "S15"
+      ]
+    },
+    {
+      "ru": "Не откладывай ультимейт: поздний ульт — типичная ошибка среднего ранга.",
+      "en": "Don't delay your ultimate: a late ultimate is a typical mid-rank mistake.",
+      "src": [
+        "S14",
+        "S17"
+      ]
+    }
+  ],
+  "sources": {
+    "S7": {
+      "url": "https://teamsmurf.com/radiance-dota-2/",
+      "note": "данные OpenDota по Radiance, 28.11.2026 (бустерский сайт)"
+    },
+    "S14": {
+      "url": "https://teamsmurf.com/monkey-king-guide/",
+      "note": "MK, 7.42a, Stratz ноябрь 2026 (через teamsmurf)"
+    },
+    "S15": {
+      "url": "https://www.dota2protips.com/heroes/monkey_king",
+      "note": "MK, 7.42a"
+    },
+    "S16": {
+      "url": "https://www.dota4newbie.com/en/heroes/monkey_king",
+      "note": "про-данные MK, 7.42a"
+    },
+    "S17": {
+      "url": "https://dotacoach.gg/en/heroes/monkey-king/builds/carry",
+      "note": "билд MK, 7.42a"
+    },
+    "S18": {
+      "url": "https://www.dota4newbie.com/en/heroes/monkey_king",
+      "note": "про-билд MK патча 7.41 (Echo Sabre и Desolator вместо Radiance)"
+    }
+  },
+  "review": {
+    "status": "waits_for_human",
+    "written": "2026-12-09",
+    "patch": "7.42",
+    "research": "design/research/pro-guides-2026-12.md",
+    "note": "Авторская часть написана по исследованию гайдов (только веб, без данных 7.42 из explorer); уровень reviewed ставит человек. Числа в текстах не пишем: цели по минутам и крипам считает генерируемая часть пакета. Вариант Desolator опирается на про-билд патча 7.41 (S18): на 7.42 в про-данных почти все берут Radiance.",
+    "note_en": "Authored part written from the guides research (web only); a human sets the reviewed level. No numbers in texts: minute and last-hit targets come from the generated part of the pack. The Desolator build rests on the 7.41 pro build (S18): in 7.42 pro data almost everyone takes Radiance."
+  }
+}
