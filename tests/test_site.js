@@ -1537,4 +1537,6 @@ test("Позиции — обзор: «Твои позиции» из overview.p
   t.useLang("en");
   t.S.p.overview.pos_counts = { 2: 4 };
   assert.match(t.viewHome().textContent, /Your positions: 2/);
+  t.S.p.overview.pos_counts = { 1: 9, 5: 2, null: 6 };  // игры без позиции — в знаменателе: 2 из 17 < 15 %
+  assert.match(t.viewHome().textContent, /Your positions: 1(?! ·)/);
 });

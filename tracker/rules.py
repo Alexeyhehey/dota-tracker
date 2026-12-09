@@ -146,7 +146,7 @@ def support_flags(m, norms, add, dur_min):
         ev = {"wards": wards, "obs": obs, "sen": sen}
         if base is not None:
             ev["baseline"] = base
-        if (wards == 0 and dur_min >= 15) or (base is not None and wards <= base * 0.6):
+        if dur_min >= 15 and (wards == 0 or (base is not None and wards <= base * 0.6)):
             tail = " (твоя норма %s)" % fmt(base) if base is not None else ""
             tail_en = " (your usual: %s)" % fmt(base, "en") if base is not None else ""
             add("R-WARDS", WARN, ("Вардов за игру: %d (обзор %s, сентри %s)%s." % (wards, obs or 0, sen or 0, tail),

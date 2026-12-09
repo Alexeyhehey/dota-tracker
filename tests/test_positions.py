@@ -49,8 +49,17 @@ class MatchPositionTest(unittest.TestCase):
         self.assertEqual(sorted(collect.position(players, p) for p in side), [1, 2, 3, 4, 5])
 
     def test_real_lane_core_is_decided_by_last_hits_at_ten(self):
-        # Spectre и Slark оба на лёгкой; у Slark больше золота за игру, но к 10-й Spectre добил больше
+        # Spectre и Slardar оба на лёгкой; у Slardar больше золота за игру, но к 10-й Spectre добил больше
         self.assertEqual(collect.position(*real(9120673664)), 1)
+
+    def test_known_limits_on_real_matches(self):
+        """Известные ограничения правила (не ошибки теста): в низких рангах линия и золото врут."""
+        def of(mid, hero):
+            players = REAL[str(mid)]["players"]
+            return collect.position(players, next(p for p in players if p["hero_id"] == hero))
+        self.assertEqual(of(9129679117, 10), 5)    # Morphling-кор: на лёгкой со Sven, крипов к 10-й поровну, золота меньше
+        self.assertEqual(of(9120673664, 93), 5)   # Slark-кор: в миде с Meepo и Axe, 4 крипа к 10-й — самый бедный
+        self.assertEqual(of(9120673664, 101), 3)  # Skywrath Mage один на сложной линии — 3, хотя играл поддержку
 
     def test_lane_rules(self):
         lanes = [1, 1, 2, 3, 3]
@@ -79,7 +88,12 @@ class MatchPositionTest(unittest.TestCase):
         row = {"match_id": 9050667571, "hero_id": 86, "player_slot": d["me_slot"], "start_time": 1,
                "duration": d["duration"], "lobby_type": 7}
         rec = collect.compact(detail, row, {}, {})
-        self.assertEqual((rec["pos"], rec["kp"], rec["dv"]), (4, 62, collect.DETAIL_VERSION))
+        # реплей не разобран: 4 по золоту — только догадка, уверенной позиции нет
+        self.assertEqual((rec["pos"], rec["pos_guess"], rec["kp"], rec["dv"]), (None, 4, 62, collect.DETAIL_VERSION))
+        d = REAL["9129679117"]
+        detail = {"match_id": 9129679117, "radiant_win": d["radiant_win"], "players": d["players"], "version": 21}
+        rec = collect.compact(detail, dict(row, match_id=9129679117, hero_id=67, player_slot=d["me_slot"]), {}, {})
+        self.assertEqual((rec["pos"], rec["pos_guess"]), (1, None))
 
 
 def match(mid, pos=None, kp=50, parsed=False, obs=None, sen=None, stk=None, d=3, t=None, lh5=None):
@@ -95,12 +109,47 @@ class HeroPositionTest(unittest.TestCase):
         ms = [match(i, pos=4) for i in range(3)] + [match(9, pos=2)]
         self.assertEqual(collect.hero_pos(dict(self.HC, pos_manual=5), ms)[:2], (5, "manual"))
         self.assertEqual(collect.hero_pos(self.HC, ms), (4, "auto", {"4": 3, "2": 1}))
-        self.assertEqual(collect.hero_pos(self.HC, [match(1)])[:2], (2, "catalog"))
+        self.assertEqual(collect.hero_pos(self.HC, [match(1)]), (2, "catalog", {"null": 1}))
         self.assertEqual(collect.hero_pos({"lane_role": None}, [])[:2], (None, None))
         self.assertEqual(collect.hero_pos({"lane_role": 1, "pos": 5}, [])[:2], (5, "manual"))  # config.json вручную
 
     def test_tie_takes_smaller_position(self):
         self.assertEqual(collect.hero_pos(self.HC, [match(1, pos=5), match(2, pos=4)])[0], 4)
+
+    def test_one_poor_unparsed_game_does_not_make_a_core_support(self):
+        """Регрессия рецензии: Spectre с одной бедной неразобранной игрой (догадка 5) остаётся кором."""
+        hc = {"core": "radiance", "boots": "power_treads", "lane_role": 1, "key_items": []}
+        ms = [match(i) for i in range(4)] + [dict(match(9), pos_guess=5)]
+        self.assertEqual(collect.hero_pos(hc, ms), (1, "catalog", {"null": 4, "5": 1}))
+        # половина окна — ещё не большинство: каталог
+        ms = [dict(match(i), pos_guess=4) for i in range(2)] + [match(5), match(6)]
+        self.assertEqual(collect.hero_pos(hc, ms)[:2], (1, "catalog"))
+        # больше половины окна (догадки + уверенные) — поддержка
+        ms.append(dict(match(7), pos=5, lane_role=1))
+        self.assertEqual(collect.hero_pos(hc, ms)[:2], (4, "auto"))
+        # окно — последние 20: старые игры поддержки не держат героя на 4–5
+        old = [dict(match(i), pos_guess=5) for i in range(30)]
+        recent = [match(100 + i) for i in range(20)]
+        self.assertEqual(collect.hero_pos(hc, old + recent)[:2], (1, "catalog"))
+
+    def test_core_auto_needs_two_confident_games(self):
+        hc = {"lane_role": 1}
+        self.assertEqual(collect.hero_pos(hc, [match(1, pos=2)])[:2], (1, "catalog"))
+        self.assertEqual(collect.hero_pos(hc, [match(1, pos=2), match(2, pos=2)])[:2], (2, "auto"))
+
+    def test_guess_does_not_take_core_goals_or_flags(self):
+        """Бедная неразобранная игра кора (догадка 5) остаётся в кор-целях и получает кор-флаги."""
+        hc = {"core": "radiance", "boots": "power_treads", "lane_role": 1, "key_items": []}
+        poor = dict(match(9, lh5=[5, 10, 15, 20, 25, 30]), pos_guess=5)
+        self.assertFalse(collect.match_support(poor, 1))
+        self.assertTrue(collect.match_support(poor, 5))  # у героя-поддержки догадке верим через позицию героя
+        bench = SupportGoalsTest.BENCH
+        ms = [match(i, lh5=[40, 90]) for i in range(4)] + [poor]
+        hb = collect.hero_block("67", hc, ms, bench, {}, 4, *collect.hero_pos(hc, ms))
+        self.assertEqual(hb["goals"][0]["key"], "lh10")
+        self.assertEqual(hb["goals"][0]["n"], 5)  # бедная игра в счёте
+        self.assertTrue({"R-CS10", "R-CS20"} <= {f["id"] for f in rules.flags(
+            dict(poor, en_names=[]), hc, bench, None, str, str, support=collect.match_support(poor, 1))})
 
 
 class SupportGoalsTest(unittest.TestCase):
@@ -109,18 +158,25 @@ class SupportGoalsTest(unittest.TestCase):
     HC = {"core": "phylactery", "boots": "arcane_boots", "lane_role": 2, "key_items": []}
 
     def test_support_hero_has_no_core_goals(self):
-        ms = [match(i, pos=4, kp=40 + i, parsed=True, obs=3, sen=2, stk=i % 2) for i in range(8)]
+        ms = [match(i, pos=4, kp=40 + i, parsed=True, obs=3, sen=2, stk=i % 2) for i in range(12)]
         ms.append(match(20, pos=2, kp=99, lh5=[20, 60, 90]))  # матч на миде в цели поддержки не входит
-        hb = collect.hero_block("86", self.HC, ms, self.BENCH, {}, 4, 4, "auto", {"4": 8, "2": 1})
+        hb = collect.hero_block("86", self.HC, ms, self.BENCH, {}, 4, 4, "auto", {"4": 12, "2": 1})
         goals = {g["key"]: g for g in hb["goals"]}
         self.assertEqual(list(goals), ["d", "kp", "wards", "stacks"])
         self.assertEqual((hb["pos"], hb["pos_source"], hb["support"]), (4, "auto", True))
-        self.assertEqual(goals["kp"]["target"], 43.5)  # среднее 40..47 — личная норма
-        self.assertEqual(goals["kp"]["value"], 45.0)   # последние 5: 43..47
-        self.assertEqual(goals["kp"]["target_note"], "личная норма, 8 игр")
-        self.assertEqual(goals["kp"]["target_note_en"], "personal norm, 8 games")
+        # окна не пересекаются: норма — 7 игр до последних пяти (40..46), «сейчас» — последние пять (47..51)
+        self.assertEqual(goals["kp"]["target"], 43.0)
+        self.assertEqual(goals["kp"]["value"], 49.0)
+        self.assertEqual(goals["kp"]["target_note"], "личная норма, 7 игр")
+        self.assertEqual(goals["kp"]["target_note_en"], "personal norm, 7 games")
         self.assertEqual((goals["wards"]["target"], goals["wards"]["ok"]), (5.0, True))
         self.assertTrue(all(g.get("label_en") for g in hb["goals"]))
+
+    def test_personal_norm_needs_five_games_before_the_last_five(self):
+        values = list(range(9))
+        self.assertEqual(collect.goal_norm(values), (None, 4))  # 9 игр: до последних пяти только 4
+        self.assertEqual(collect.goal_norm(values + [9]), (2.0, 5))  # 10 игр: 0..4
+        self.assertEqual(collect.goal_norm(list(range(40)))[1], 20)  # не больше 20 игр нормы
 
     def test_few_games_give_no_personal_norm(self):
         hb = collect.hero_block("86", self.HC, [match(i, pos=5) for i in range(4)], None, {}, 4, 5, "manual")
@@ -230,12 +286,76 @@ class CollectPositionsTest(unittest.TestCase):
             with open(os.path.join(tmp, "const.json"), encoding="utf-8") as f:
                 const = json.load(f)
         m = snap["matches"][0]
-        self.assertEqual((m["pos"], m["kp"]), (4, 62))
+        self.assertEqual((m["pos"], m["pos_guess"], m["kp"]), (None, 4, 62))
         self.assertFalse({f["id"] for f in m["flags"]} & rules.CORE_ONLY)
         hero = snap["heroes"]["86"]
         self.assertEqual((hero["pos"], hero["pos_source"], hero["support"]), (4, "auto", True))
         self.assertEqual(const["cfg_heroes"]["86"]["pos"], 4)
         self.assertEqual(const["cfg_heroes"]["86"]["pos_source"], "auto")
+
+
+class MigrationTest(unittest.TestCase):
+    """DETAIL_VERSION 3: перезагрузка только последних 20 подробных матчей героя; потерянный разбор не качается вечно."""
+    def run_collect(self, old, rows, detail):
+        cfg = {"heroes": {"67": {"core": "radiance", "boots": "power_treads", "lane_role": 1, "key_items": []}},
+               "detail_days": 400, "parse_request_days": 0}
+        with TemporaryDirectory() as tmp:
+            collect.save(os.path.join(tmp, "p1.json"), {"matches": old})
+
+            def get(url, ttl=0):
+                if "/matches?" in url:
+                    return rows
+                if url.startswith("matches/"):
+                    return detail(int(url.split("/")[1]))
+                return {"rank_tier": None}
+
+            with patch.object(collect, "DATA", tmp), patch.object(collect.od, "get", side_effect=get) as calls,                     redirect_stdout(io.StringIO()):
+                out, _ = collect.collect_player({"account_id": 1, "name": "A", "anchor_time": 0}, cfg, {}, {}, {},
+                                                {})
+        return out, [c.args[0] for c in calls.call_args_list if c.args[0].startswith("matches/")]
+
+    def test_only_last_twenty_per_hero_are_refetched(self):
+        t0 = int(time.time()) - 300 * 86400
+        old = [dict(match(i, t=t0 + i * 86400), hero=67, dv=2, parsed=True) for i in range(1, 26)]
+        rows = [{"match_id": m["id"], "hero_id": 67, "player_slot": 0, "start_time": m["t"], "duration": 2400,
+                 "radiant_win": True, "lobby_type": 7} for m in old]
+        players, _ = real(9129679117)
+        slot = REAL["9129679117"]["me_slot"]
+        detail = lambda mid: {"match_id": mid, "version": 21, "radiant_win": True,
+                              "players": [dict(p, account_id=1, player_slot=p["player_slot"]) for p in players]}
+        for r in rows:
+            r["player_slot"] = slot
+        out, fetched = self.run_collect(old, rows, detail)
+        self.assertEqual(len(fetched), 20)
+        self.assertEqual(sorted(int(u.split("/")[1]) for u in fetched), list(range(6, 26)))
+        recs = {m["id"]: m for m in out["matches"]}
+        self.assertEqual((recs[25]["dv"], recs[25]["pos"]), (collect.DETAIL_VERSION, 1))
+        self.assertEqual(recs[1]["dv"], 2)  # старше окна — не трогаем
+
+    def test_lost_parse_keeps_record_but_bumps_version(self):
+        t = int(time.time()) - 5 * 86400
+        old = [dict(match(7, t=t), hero=67, dv=2, parsed=True)]
+        players, _ = real(9050667571)
+        slot = REAL["9050667571"]["me_slot"]
+        rows = [{"match_id": 7, "hero_id": 67, "player_slot": slot, "start_time": t, "duration": 2400,
+                 "radiant_win": True, "lobby_type": 7}]
+        detail = lambda mid: {"match_id": mid, "radiant_win": True, "players": players}
+        out, fetched = self.run_collect(old, rows, detail)
+        rec = out["matches"][0]
+        self.assertEqual(len(fetched), 1)
+        self.assertTrue(rec["parsed"])  # разобранная запись не испорчена
+        self.assertEqual((rec["dv"], rec["kp"], rec["tk"], rec["pos_guess"]), (collect.DETAIL_VERSION, 50, 61, 4))
+        self.assertEqual(self.run_collect(out["matches"], rows, detail)[1], [])  # второй прогон не качает
+
+
+class WardsShortGameTest(unittest.TestCase):
+    def test_low_wards_need_fifteen_minutes(self):
+        m = dict(match(1, parsed=True, obs=1, sen=0), dur=600, en_names=[])
+        ids = {f["id"] for f in rules.flags(m, {}, None, None, str, str, support=True, norms={"wards": 6.0})}
+        self.assertNotIn("R-WARDS", ids)
+        m["dur"] = 900
+        ids = {f["id"] for f in rules.flags(m, {}, None, None, str, str, support=True, norms={"wards": 6.0})}
+        self.assertIn("R-WARDS", ids)
 
 
 if __name__ == "__main__":

@@ -1266,12 +1266,13 @@ function legend(keys) {
 }
 
 /* ---------- Обзор ---------- */
-// Самые частые позиции игрока по overview.pos_counts ({"1": n, "5": m}): до трёх, редкие (< 15 % игр) не в счёт.
+// Самые частые позиции игрока по overview.pos_counts ({"1": n, "5": m, "null": k}): до трёх, редкие (< 15 % игр)
+// не в счёт; игры без позиции ("null") — в знаменателе, как у тренера.
 function topPositions(counts) {
   if (!record(counts)) return [];
-  const list = Object.entries(counts).map(([p, n]) => [validPos(Number(p)), n])
-    .filter(([p, n]) => p && Number.isFinite(n) && n > 0);
-  const total = list.reduce((sum, [, n]) => sum + n, 0);
+  const all = Object.entries(counts).filter(([, n]) => Number.isFinite(n) && n > 0);
+  const total = all.reduce((sum, [, n]) => sum + n, 0);
+  const list = all.map(([p, n]) => [validPos(Number(p)), n]).filter(([p]) => p);
   return list.filter(([, n]) => n >= total * 0.15).sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 3).map(([p]) => p);
 }
 function viewHome() {

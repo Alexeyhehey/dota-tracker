@@ -221,8 +221,12 @@ def compact(d, row, I, by_id):
         "nw": me.get("net_worth"), "gsrc": gold_sources(me), "ec": enemy_networth_leader(enemies),
         "dis": disassembled(me.get("purchase_log") or [], final, I) if any(
             me.get(field) is not None for field in INVENTORY_FIELDS[:6]) else [],
-        "pos": position(players, me),
     })
+    # позиция с линией из разобранного реплея — уверенная (pos); 4/5 только по золоту без линии — догадка (pos_guess):
+    # ей верим лишь вместе с позицией героя (hero_pos), иначе бедная игра кора стала бы игрой поддержки
+    guess = position(players, me)
+    lane_known = me.get("lane_role") in (1, 2, 3)
+    rec.update(pos=guess if lane_known else None, pos_guess=None if lane_known else guess)
     rec.update(support_facts(players, me))
     return rec
 
@@ -380,31 +384,71 @@ def stacks_of(m):
     return m.get("stk") if m.get("parsed") and _num(m.get("stk")) else None
 
 
-def hero_pos(hc, ms):
-    """(позиция, источник, {позиция: матчей}): своя из пула > самая частая в матчах > роль каталога."""
-    known = [m["pos"] for m in sorted(ms, key=lambda m: m["t"]) if m.get("pos") in (1, 2, 3, 4, 5)][-POS_WINDOW:]
+def match_pos_any(m):
+    """Позиция матча для подсчёта долей: уверенная, иначе догадка 4/5, иначе None."""
+    for key in ("pos", "pos_guess"):
+        if m.get(key) in (1, 2, 3, 4, 5):
+            return m[key]
+    return None
+
+
+def pos_counts_of(ms):
+    """{"1": n, …, "null": n} — позиции матчей (уверенные и догадки); матчи без позиции — в "null", в знаменателе."""
     counts = {}
-    for x in known:
-        counts[str(x)] = counts.get(str(x), 0) + 1
+    for m in ms:
+        x = match_pos_any(m)
+        key = str(x) if x is not None else "null"
+        counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def hero_pos(hc, ms):
+    """(позиция, источник, {позиция: матчей}) героя у игрока: своя из пула > авто > роль каталога.
+
+    Авто считается по последним POS_WINDOW подробным матчам героя, матчи без позиции — в знаменателе:
+    4/5 — только если матчей поддержки (уверенных и догадок по золоту) больше половины окна; 1–3 — самая частая
+    уверенная позиция кора (из разобранных реплеев), если таких матчей хотя бы два. Иначе — каталог."""
+    window = sorted(ms, key=lambda m: m["t"])[-POS_WINDOW:]
+    counts = pos_counts_of(window)
     manual = hc.get("pos_manual", hc.get("pos"))  # pos — для героев, заданных в config.json вручную
     if manual in (1, 2, 3, 4, 5):
         return manual, "manual", counts
-    if counts:
-        return int(min(counts, key=lambda k: (-counts[k], int(k)))), "auto", counts
+    sup = {k: counts.get(str(k), 0) for k in SUPPORT}
+    if window and sum(sup.values()) * 2 > len(window):
+        return min(SUPPORT, key=lambda k: (-sup[k], k)), "auto", counts
+    core = {}
+    for m in window:
+        if m.get("pos") in (1, 2, 3):
+            core[m["pos"]] = core.get(m["pos"], 0) + 1
+    if core:
+        best = min(core, key=lambda k: (-core[k], k))
+        if core[best] >= 2:
+            return best, "auto", counts
     role = hc.get("lane_role")  # главная роль пакета каталога или роль героя из config.json
     return (role, "catalog", counts) if role in (1, 2, 3) else (None, None, counts)
 
 
 def match_support(m, hero_position):
-    """Поддержка ли в этом матче: позиция матча, а если её нет — позиция героя."""
+    """Поддержка ли в этом матче: уверенная позиция матча (с линией из реплея), а если её нет — позиция героя.
+    Догадка pos_guess сюда не идёт: бедная неразобранная игра кора остаётся игрой кора."""
     pos = m.get("pos") if m.get("pos") in (1, 2, 3, 4, 5) else hero_position
     return pos in SUPPORT
 
 
 def personal_norm(values):
-    """Личная норма: среднее последних NORM_WINDOW значений, None при < NORM_MIN."""
+    """Личная норма: среднее последних NORM_WINDOW значений, None при < NORM_MIN (флагам — по играм до матча)."""
     xs = [x for x in values if x is not None][-NORM_WINDOW:]
     return (round(sum(xs) / len(xs), 1), len(xs)) if len(xs) >= NORM_MIN else (None, len(xs))
+
+
+RECENT = 5  # «сейчас» в целях — среднее стольких последних игр
+
+
+def goal_norm(values):
+    """Норма для цели героя: среднее до NORM_WINDOW игр ДО последних RECENT (окна «норма» и «сейчас» не
+    пересекаются, как baseline во флагах); нужно не меньше NORM_MIN таких игр, т. е. всего ≥ RECENT + NORM_MIN."""
+    xs = [x for x in values if x is not None]
+    return personal_norm(xs[:-RECENT]) if len(xs) > RECENT else (None, 0)
 
 
 SUPPORT_GOALS = (  # ключ, поле ряда, подпись ru, подпись en
@@ -418,12 +462,12 @@ def support_goals(series):
     goals = []
     for key, field, label, label_en in SUPPORT_GOALS:
         values = [s[field] for s in series if s.get(field) is not None]
-        norm, n = personal_norm(values)
+        norm, n = goal_norm(values)
         if norm is None:
             continue
         goals.append({"key": key, "label": label, "label_en": label_en, "target": norm,
                       "target_note": "личная норма, %d игр" % n, "target_note_en": "personal norm, %d games" % n,
-                      "norm": None, "value": avg(values[-5:]), "n": min(len(values), 5), "more": True})
+                      "norm": None, "value": avg(values[-RECENT:]), "n": min(len(values), RECENT), "more": True})
     return goals
 
 
@@ -546,13 +590,20 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None):
             details[mid] = detail
     now = time.time()
     fetched = 0
+    # перезагрузка деталей ради новой DETAIL_VERSION — только последних POS_WINDOW подробных матчей каждого героя
+    # (позиции героя хватает этого окна), а не всего detail_days: бюджет OpenDota общий
+    by_hero = {}
+    for rec in sorted(store.values(), key=lambda r: -r["t"]):
+        if not rec.get("lite"):
+            by_hero.setdefault(rec["hero"], []).append(rec["id"])
+    migratable = {mid for ids in by_hero.values() for mid in ids[:POS_WINDOW]}
     for mid, row in sorted(rows.items(), key=lambda pair: (pair[0] not in refetch, -pair[0])):
         hid = str(row.get("hero_id"))
         age = (now - row["start_time"]) / 86400
         rec = store.get(mid)
         if rec is None or rec.get("lite"):
             store[mid] = lite(row, by_id)
-        migrate = rec and not rec.get("lite") and rec.get("dv") != DETAIL_VERSION
+        migrate = rec and not rec.get("lite") and rec.get("dv") != DETAIL_VERSION and mid in migratable
         if mid not in refetch and (hid not in cfg["heroes"] or (age > cfg["detail_days"] and not migrate)):
             continue
         recent = age <= cfg["parse_request_days"]
@@ -567,6 +618,10 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None):
             print("пропуск", mid, e)
             continue
         if rec and rec.get("parsed") and not updated["parsed"]:
+            # разбор пропал из ответа OpenDota: старую запись не портим, но новые поля дописываем и dv поднимаем,
+            # иначе миграция качала бы этот матч каждый прогон
+            rec.update({k: updated.get(k) for k in ("tk", "kp", "pos_guess") if rec.get(k) is None})
+            rec["dv"] = DETAIL_VERSION
             continue
         updated["fetched"] = int(now)
         store[mid] = updated
@@ -614,10 +669,8 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None):
     heroes = {hid: hero_block(hid, hc, detailed[hid], (bench.get("heroes") or {}).get(hid), I, deaths_max,
                               *positions[hid])
               for hid, hc in cfg["heroes"].items()}
-    pos_counts = {}
-    for m in matches:
-        if m.get("pos") in (1, 2, 3, 4, 5) and now - m["t"] <= 60 * 86400:
-            pos_counts[str(m["pos"])] = pos_counts.get(str(m["pos"]), 0) + 1
+    # позиции подробных матчей за 60 дней; без позиции — "null" (в знаменателе, как у героя)
+    pos_counts = pos_counts_of([m for m in matches if not m.get("lite") and now - m["t"] <= 60 * 86400])
     out = {"account_id": aid, "name": p["name"], "updated": int(now), "rules_version": rules.RULES_VERSION,
            "overview": {"games": len(matches), "decided": sum(m.get("win") is not None for m in matches),
                         "wins": sum(m.get("win") is True for m in matches),
