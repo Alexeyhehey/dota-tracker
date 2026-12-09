@@ -184,9 +184,9 @@ def page(lang, base, url, site):
   </nav>
 </header>
 <main class="landing">
-  <section class="landing-hero{" has-shot" if game else ""}" aria-labelledby="landing-title">
-    <div class="hero-text">
-      <h1 id="landing-title">{t("landing.h1")}</h1>
+  <section class="landing-hero" aria-labelledby="landing-title">
+    <h1 id="landing-title">{t("landing.h1")}</h1>
+    <div class="hero-side">
       <p class="landing-lead">{t("landing.lead")}</p>
       <div class="landing-actions">
         {login}

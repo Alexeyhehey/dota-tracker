@@ -29,28 +29,25 @@
 :where(.landing) p { margin: 0; }
 .landing p, .landing dd { text-wrap: pretty; }
 
-/* Первый экран: текст слева, настоящий кадр игры с оверлеем справа. Нет кадра — текст на всю ширину. */
+/* Первый экран: заголовок, рядом строка и кнопка, под ними во всю ширину — настоящий кадр игры с оверлеем
+   (оверлей на кадре читается только крупно). Нет кадра — остаются заголовок и кнопка. */
 .landing-hero {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: center;
-  gap: clamp(2.5rem, 5vw, 4rem);
-  padding-block: clamp(3rem, 6vw, 4.5rem) 0;
-}
-.landing-hero.has-shot {
-  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-  min-height: min(calc(100svh - 160px), 640px);
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  align-items: end;
+  gap: 24px clamp(2rem, 5vw, 4rem);
+  padding-block: clamp(2.5rem, 5vw, 3.5rem) 0;
 }
 .landing h1 {
-  max-width: 15ch;
   font-size: clamp(2.5rem, 4.4vw, 3.75rem);
   font-weight: 600;
   letter-spacing: -.025em;
   line-height: 1.06;
   text-wrap: balance;
 }
-.landing-lead { max-width: 36ch; margin-top: 20px; font-size: 20px; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
-.landing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 32px; }
+.landing-hero .shot-game { grid-column: 1 / -1; margin-top: 16px; }
+.landing-lead { max-width: 36ch; font-size: 20px; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
+.landing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 24px; }
 .landing-actions .btn, .btn-quiet {
   display: inline-block; padding: 14px 24px; border-radius: 10px; font-size: 17px; font-weight: 600; line-height: 1.25;
   transition: background-color .15s ease-out, border-color .15s ease-out, filter .15s ease-out;
@@ -80,7 +77,7 @@
 .shots-panels img { max-width: 400px; }
 .overlay-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-top: 40px; font-size: 15px; }
 .overlay-actions .btn-quiet { font-size: 16px; padding: 12px 20px; }
-.shot-page { margin-top: 40px; }
+.landing .shot-page { margin-top: 40px; }
 .shots-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 24px; align-items: start; margin-top: 40px; }
 
 /* Как начать: три шага в строку, номер значит порядок действий. */
@@ -98,7 +95,7 @@
 .landing-foot p { margin: 4px 0; }
 
 @media (max-width: 900px) {
-  .landing-hero.has-shot { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+  .landing-hero { grid-template-columns: minmax(0, 1fr); }
   .landing h1 { max-width: 18ch; }
   .show-head { grid-template-columns: minmax(0, 1fr); }
   .shots-panels { gap: 24px 16px; }

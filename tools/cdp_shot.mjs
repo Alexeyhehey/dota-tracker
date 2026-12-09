@@ -31,6 +31,11 @@ if (a.includes("--scroll")) {  // догрузить картинки loading="l
   await ev(`(async()=>{for(let y=0;y<document.body.scrollHeight;y+=innerHeight/2){scrollTo(0,y);await new Promise(r=>setTimeout(r,120))}scrollTo(0,0)})()`);
   await sleep(2500);
 }
+if (a.includes("--scroll")) {  // картинки с loading="lazy" грузятся только у окна: пройти страницу до конца и вернуться
+  const H2 = await ev("document.documentElement.scrollHeight");
+  for (let y = 0; y < H2; y += H) { await ev(`scrollTo(0, ${y})`); await sleep(250); }
+  await ev("scrollTo(0, 0)"); await sleep(800);
+}
 if (PROBE) { console.log(await ev(PROBE)); }
 let clip;
 if (PANEL) {
