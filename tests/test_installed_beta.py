@@ -155,6 +155,21 @@ class PanelViewTest(unittest.TestCase):
         # сообщение о сохранении настроек важнее совета
         self.assertEqual(installed.panel_view(view_state(overlay_tip=True, notes={"overlay": "x"}))["overlay_note"], "x")
 
+    def test_steam_performance_monitor_gets_an_exact_tip(self):
+        tip = installed.panel_view(view_state(overlay_tip={"steam": "F1"}))["overlay_note"]
+        self.assertIn("Монитор производительности Steam", tip)
+        self.assertIn("F1", tip)
+        top_wide = lambda account: {"corner": 1, "level": 4, "hotkey": "F1"}  # noqa: E731 — как у владельца 09.12
+        self.assertEqual(installed.steam_perf_tip("42", False, top_wide), {"steam": "F1"})  # сразу, ещё до драфта
+        top_small = lambda account: {"corner": 2, "level": 1, "hotkey": ""}  # noqa: E731 — только число FPS в углу
+        self.assertIsNone(installed.steam_perf_tip("42", False, top_small))
+        self.assertEqual(installed.steam_perf_tip("42", True, top_small), {"steam": ""})
+        self.assertIn("F1", installed.overlay_tip_text({"steam": ""}))
+        bottom = lambda account: {"corner": 3, "level": 4, "hotkey": "F1"}  # noqa: E731
+        self.assertIsNone(installed.steam_perf_tip("42", False, bottom))
+        self.assertIs(installed.steam_perf_tip("42", True, bottom), True)  # закрыл кто-то другой — общий совет
+        self.assertIs(installed.steam_perf_tip(None, True, lambda account: None), True)
+
     def test_match_end_line_shows_under_the_linked_steam_step(self):
         text = installed.panel_view(view_state(profile=LINKED, matchend="Матч 5 ждёт сети"))["steps"][0]["text"]
         self.assertEqual(text, "Привязан · Игрок\nМатч 5 ждёт сети")

@@ -19,6 +19,8 @@ RU = {
     "win.restart_note": "Сохранено. Изменения применятся после перезапуска DotaImprove.",
     "win.tip.overlay": "Счётчик FPS поверх полосы героев закрывает портреты — перенесите его вниз экрана "
                        "(MSI Afterburner / RivaTuner, Steam, NVIDIA).",
+    "win.tip.steam_perf": "Монитор производительности Steam вверху экрана закрывает портреты врагов. Steam → Настройки → "
+                          "В игре → Монитор производительности: поставьте его вниз. Скрыть на время драфта — {hotkey}.",
     "win.update.wait": "Новая версия проверяется после запуска. Подожди минуту.",
     "win.steam.linked": "Привязан · {name}",
     "win.steam.login": "Войди — матчи и цель на игру появятся на сайте.",
@@ -210,6 +212,8 @@ EN = {
     "win.restart_note": "Saved. The changes apply after DotaImprove restarts.",
     "win.tip.overlay": "An FPS counter over the hero bar covers the portraits — move it to the bottom of the screen "
                        "(MSI Afterburner / RivaTuner, Steam, NVIDIA).",
+    "win.tip.steam_perf": "The Steam performance monitor at the top of the screen covers the enemy portraits. Steam → "
+                          "Settings → In Game → Performance Monitor: move it to the bottom. Hide it during the draft — {hotkey}.",
     "win.update.wait": "The new version is checked after launch. Wait a minute.",
     "win.steam.linked": "Linked · {name}",
     "win.steam.login": "Sign in — your matches and game goal will show up on the site.",

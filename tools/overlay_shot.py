@@ -189,7 +189,7 @@ class Client:
     gsi_token = "token"
 
     def __init__(self, **changed):
-        self.settings = {"capture": False, "winprob": True, "font": 13, "alpha": 0.87, "gsi_port": 3011, **changed}
+        self.settings = {"capture": False, "winprob": True, "usage": True, "font": 13, "alpha": 0.87, "gsi_port": 3011, **changed}
 
 
 def panel_scenes(name):
@@ -201,6 +201,8 @@ def panel_scenes(name):
                                 form={"capture": True, "font": 15})
     yield "10-окно-счётчик-fps", dict(dota_ok=True, profile=linked, gsi=i18n.t("gsi.draft"), idle=False,
                                      form={}, overlay_tip=True, client={"capture": True})
+    yield "11-окно-монитор-steam", dict(dota_ok=True, profile=linked, gsi=i18n.t("gsi.connected"), idle=True,
+                                       form={}, overlay_tip={"steam": "F1"}, client={"capture": True})
 
 
 def shoot_panel(name, scene, out, folder):
