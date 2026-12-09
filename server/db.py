@@ -56,7 +56,13 @@ CREATE TABLE usage (id INTEGER PRIMARY KEY, user_id INTEGER, day INTEGER NOT NUL
 CREATE INDEX usage_day ON usage(day, kind);
 CREATE TABLE usage_daily (day INTEGER NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL DEFAULT '',
                           users INTEGER NOT NULL, events INTEGER NOT NULL, PRIMARY KEY (day, kind, key));
+""", """
+CREATE INDEX events_account ON events(account_id, kind, t);
+CREATE INDEX jobs_kind_key ON jobs(kind, key);
 """]
+# 6: индексы горячих запросов. Без них планировщик (pipeline.schedule) проходил всю events на каждого игрока —
+# O(игроки × события): 0,3 с на 100 игроков и 42 с на 1000 каждые 10 минут; status, goal_check и nightly — полный
+# проход events/jobs. Замер — reports/review-server.md оркестратора, тест — TestMigration6.
 
 
 def connect(path):

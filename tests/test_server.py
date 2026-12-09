@@ -996,3 +996,55 @@ class TestMigration3(unittest.TestCase):
             self.assertEqual(db.execute("SELECT name FROM users").fetchone()[0], "x")
             db.execute("INSERT INTO votes(user_id, match_id, exp, value, t) VALUES (1, 1, 'e', 'A', 1)")
             db.close()
+
+
+class TestMigration6(unittest.TestCase):
+    """Индексы events(account_id, kind, t) и jobs(kind, key): на базе v5 с данными горячие запросы дают те же
+    строки, но идут по индексу (без него планировщик проходил всю events на каждого игрока)."""
+
+    QUERIES = {
+        "schedule": ("SELECT account_id FROM users u WHERE last_seen > ? AND deleted IS NULL AND NOT EXISTS ("
+                     "SELECT 1 FROM events e WHERE e.account_id = u.account_id AND e.kind = 'synced' AND e.t > ?) "
+                     "ORDER BY account_id", (1000, 5000)),
+        "synced": ("SELECT MAX(t) FROM events WHERE account_id=? AND kind='synced'", (11,)),
+        "checked": ("SELECT match_id FROM events WHERE account_id=? AND kind='goal_checked' ORDER BY match_id", (11,)),
+        "last_sync": ("SELECT state, error FROM jobs WHERE kind='sync' AND key=? ORDER BY id DESC LIMIT 1", ("11",)),
+        "nightly": ("SELECT 1 FROM jobs WHERE kind=? AND key=?", ("backup", "7")),
+    }
+
+    def answers(self, db):
+        return {name: [tuple(r) for r in db.execute(sql, args)] for name, (sql, args) in self.QUERIES.items()}
+
+    def test_from_v5_with_data(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = dbm.connect(os.path.join(d, "a.db"))
+            try:
+                for n, script in enumerate(dbm.MIGRATIONS[:5], 1):
+                    db.executescript("BEGIN;" + script + "COMMIT;")
+                    db.execute(f"PRAGMA user_version={n}")
+                for aid, seen in ((10, 2000), (11, 3000), (12, 500)):
+                    db.execute("INSERT INTO users(steam_id, account_id, created, last_seen) VALUES (?, ?, 1, ?)",
+                               (aid + 100, aid, seen))
+                db.executemany("INSERT INTO events(account_id, match_id, t, kind) VALUES (?, ?, ?, ?)",
+                               [(10, None, 6000, "synced"), (11, None, 4000, "synced"), (11, None, 4500, "synced"),
+                                (11, 7, 4500, "goal_checked"), (11, 5, 4600, "goal_checked"), (12, None, 9000, "synced")])
+                db.executemany("INSERT INTO jobs(kind, key, state, run_at, created) VALUES (?, ?, ?, 1, 1)",
+                               [("sync", "11", "done"), ("sync", "11", "failed"), ("backup", "7", "done"),
+                                ("sync", "10", "queued")])
+                before = self.answers(db)
+                dbm.migrate(db)
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], len(dbm.MIGRATIONS))
+                self.assertEqual(self.answers(db), before)
+                self.assertEqual(before["schedule"], [(11,)])
+                self.assertEqual(before["last_sync"], [("failed", None)])
+                for name in ("schedule", "synced", "checked"):
+                    sql, args = self.QUERIES[name]
+                    plan = " ".join(r[3] for r in db.execute("EXPLAIN QUERY PLAN " + sql, args))
+                    self.assertIn("events_account", plan, name)
+                    self.assertNotIn("SCAN e", plan.replace("SCAN events", "SCAN e"), name)
+                for name in ("last_sync", "nightly"):
+                    sql, args = self.QUERIES[name]
+                    plan = " ".join(r[3] for r in db.execute("EXPLAIN QUERY PLAN " + sql, args))
+                    self.assertIn("jobs_kind_key", plan, name)
+            finally:
+                db.close()
