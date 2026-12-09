@@ -25,7 +25,6 @@ const RU = {
   "sev.good": "Хорошо",
   "sev.info": "К сведению",
   "pro.p50": "медиана профи",
-  "pro.p75": "лучшая четверть профи",
   "loading": "Загружаем статистику матчей…",
   "outcome.unknown": "Исход неизвестен",
   "outcome.win": "Победа",
@@ -456,7 +455,6 @@ const EN = {
   "sev.good": "Good",
   "sev.info": "For reference",
   "pro.p50": "pro median",
-  "pro.p75": "pro top quarter",
   "loading": "Loading match stats…",
   "outcome.unknown": "Result unknown",
   "outcome.win": "Win",
@@ -888,7 +886,7 @@ const t = (key, params) => {
 const tn = (key, n, params) => {
   const forms = (LANG === "en" ? EN[key] : RU[key]) ?? RU[key];
   if (!Array.isArray(forms)) return key;
-  const index = { one: 0, few: 1, many: 2, other: forms.length - 1 }[new Intl.PluralRules(LANG).select(n)];
+  const index = { one: 0, few: 1, many: 2, other: forms.length - 1 }[intl("plural", "", () => new Intl.PluralRules(LANG)).select(n)];
   return forms[Math.min(index, forms.length - 1)].replace(/\{(\w+)\}/g, (_, name) => (name === "n" ? n : params?.[name] ?? ""));
 };
 function pickLang() {
@@ -929,9 +927,21 @@ const dateOptions = (long) => {
   if (LANG === "ru") return long ? { day: "2-digit", month: "2-digit", year: "numeric", ...time } : { day: "2-digit", month: "2-digit", ...time };
   return long ? { day: "numeric", month: "short", year: "numeric", ...time } : { day: "numeric", month: "short", ...time };
 };
-const dt = (ts, long) => ts == null ? "—" : new Date(ts * 1000).toLocaleString(LOCALE[LANG], dateOptions(long));
-const dshort = (ts) => new Date(ts * 1000).toLocaleDateString(LOCALE[LANG],
-  LANG === "ru" ? { day: "2-digit", month: "2-digit" } : { day: "numeric", month: "short" });
+// Форматтеры Intl дорогие в создании (ICU: ~130 мкс на вызов против ~2 мкс на готовом): на странице героя дат 340, на списке
+// матчей 200. Кэш по языку и виду формата; язык меняется без перезагрузки, поэтому он в ключе.
+const intlCache = new Map();
+const intl = (kind, key, make) => {
+  const id = kind + ":" + LANG + ":" + key;
+  let f = intlCache.get(id);
+  if (!f) intlCache.set(id, f = make());
+  return f;
+};
+// Как toLocaleString, дата вне диапазона даёт «Invalid Date», а не исключение (format бросает RangeError).
+const dateText = (f, ts) => { const d = new Date(ts * 1000); return Number.isNaN(d.getTime()) ? "Invalid Date" : f.format(d); };
+const dt = (ts, long) => ts == null ? "—" : dateText(intl("date", long ? "long" : "short",
+  () => new Intl.DateTimeFormat(LOCALE[LANG], dateOptions(long))), ts);
+const dshort = (ts) => dateText(intl("date", "day", () => new Intl.DateTimeFormat(LOCALE[LANG],
+  LANG === "ru" ? { day: "2-digit", month: "2-digit" } : { day: "numeric", month: "short" })), ts);
 function link(href, text, cls, ext) {
   const a = h("a", cls, text);
   a.href = href;
@@ -964,7 +974,7 @@ function heroCell(id) {
 const gtext = (g, field) => (LANG === "en" && g[field + "_en"]) || g[field];  // тексты целей: по-английски, если сервер их дал
 const ftext = (f) => (LANG === "en" && f.text_en) || f.text;                  // и текст флага
 // целое число с разрядами по-местному: «16 648» / «16,648»
-const gfmt = (x) => new Intl.NumberFormat(LOCALE[LANG], { maximumFractionDigits: 0 }).format(x);
+const gfmt = (x) => intl("num", "int", () => new Intl.NumberFormat(LOCALE[LANG], { maximumFractionDigits: 0 })).format(x);
 const fact = (v, label) => add(h("div"), h("b", "num", v), h("span", null, label));
 // Золото за матч: от убийств героев и от фарма (крипы + лес), в GPM; только у разобранных реплеев.
 function goldFact(m) {
@@ -3059,10 +3069,19 @@ async function init() {
   useLang(pickLang());
   app.textContent = "";
   app.append(state(t("loading")));
+  // Всё, что не зависит от игрока, стартует сразу вместе с /api/me и index.json: раньше было три круга подряд
+  // (me → index → данные), теперь два (me ∥ index ∥ общие файлы → p<id>.json). Отказ разбирается там же, где раньше:
+  // после проверки index.json; .catch здесь только гасит «необработанное отклонение» до этого места.
+  const optional = (path) => getJson(path, true).catch(() => null);
+  const shared = Promise.all([getJson("const.json"), optional("bench.json"), optional("ai.json"), optional("votes.json"),
+    optional("draft.json"), optional("ai_inputs.json")]);
+  const index = getJson("index.json");
+  shared.catch(() => {});
+  index.catch(() => {});
   await loadMe();
   useLang(pickLang());  // вошедший игрок: язык из аккаунта
   try {
-    S.idx = await getJson("index.json");
+    S.idx = await index;
     const players = S.idx?.players;
     if (!Array.isArray(players) || !players.length || !players.every(
       (player) => Number.isSafeInteger(player?.account_id) && player.account_id > 0)) {
@@ -3070,12 +3089,8 @@ async function init() {
     }
     const selected = new URLSearchParams(location.search).get("player");
     S.player = players.find((player) => String(player.account_id) === selected) || players[0];
-    const optional = (path) => getJson(path, true).catch(() => null);
-    [S.p, S.c, S.bench, S.ai, S.votes, S.draft, S.aiIn] = await Promise.all([
-      getJson("p" + S.player.account_id + ".json"), getJson("const.json"),
-      optional("bench.json"), optional("ai.json"), optional("votes.json"), optional("draft.json"),
-      optional("ai_inputs.json"),
-    ]);
+    const [p, rest] = await Promise.all([getJson("p" + S.player.account_id + ".json"), shared]);
+    [S.p, [S.c, S.bench, S.ai, S.votes, S.draft, S.aiIn]] = [p, rest];
     if (!Array.isArray(S.p?.matches) || !S.p.matches.every(record)
       || !record(S.p.heroes) || !record(S.p.overview?.mmr)) {
       throw new Error("incomplete data for the selected player");
