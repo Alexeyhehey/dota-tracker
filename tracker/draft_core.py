@@ -6,18 +6,19 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import i18n  # noqa: E402
 import paths  # noqa: E402
 import rules  # noqa: E402
 
 OUTPUT = os.path.join(os.environ.get("DOTA_DATA") or paths.DATA_DIR, "draft.json")
 
 COUNTERS = {
-    "evasion": {"items": ["monkey_king_bar", "bloodthorn"], "why": "уклонение", "rule": "R-EVASION", "min": 1},
-    "invis": {"items": ["dust", "ward_sentry", "gem"], "why": "невидимость", "rule": "R-INVIS", "min": 1},
-    "control": {"items": ["black_king_bar"], "why": "много контроля", "rule": "R-CONTROL", "min": 3},
-    "heal": {"items": ["skadi", "spirit_vessel"], "why": "лечение", "rule": "R-HEAL", "min": 1},
-    "phys": {"items": ["butterfly", "assault", "shivas_guard"], "why": "физический урон", "rule": "R-PHYS", "min": 2},
-    "lock": {"items": ["sphere"], "why": "одиночный контроль", "rule": "R-LINKEN", "min": 2},
+    "evasion": {"items": ["monkey_king_bar", "bloodthorn"], "why": "уклонение", "rule": "R-EVASION", "min": 1},  # i18n-ok: запасной текст, на экране — dc.why.*
+    "invis": {"items": ["dust", "ward_sentry", "gem"], "why": "невидимость", "rule": "R-INVIS", "min": 1},  # i18n-ok: запасной текст, на экране — dc.why.*
+    "control": {"items": ["black_king_bar"], "why": "много контроля", "rule": "R-CONTROL", "min": 3},  # i18n-ok: запасной текст, на экране — dc.why.*
+    "heal": {"items": ["skadi", "spirit_vessel"], "why": "лечение", "rule": "R-HEAL", "min": 1},  # i18n-ok: запасной текст, на экране — dc.why.*
+    "phys": {"items": ["butterfly", "assault", "shivas_guard"], "why": "физический урон", "rule": "R-PHYS", "min": 2},  # i18n-ok: запасной текст, на экране — dc.why.*
+    "lock": {"items": ["sphere"], "why": "одиночный контроль", "rule": "R-LINKEN", "min": 2},  # i18n-ok: запасной текст, на экране — dc.why.*
 }
 CATEGORY_SETS = {
     "evasion": rules.EVASION_HEROES,
@@ -28,6 +29,11 @@ CATEGORY_SETS = {
     "lock": rules.SINGLE_TARGET_DISABLES,
 }
 COUNTER_RULES = tuple(c["rule"] for c in COUNTERS.values())
+
+
+def playbook_of(data):
+    """Советы на языке клиента; в draft.json, собранном до английского, остаётся русский playbook."""
+    return (data.get("playbook_en") if i18n.lang() == "en" else None) or data.get("playbook") or {}
 
 
 def categories(by_key):
@@ -77,9 +83,9 @@ def advise(enemy_ids, hero_id=None, data=None):
     if selected is None:
         return {"ranking": [], "hero": None, "enemies": [], "items": [], "tips": []}
     if selected not in data["core"]:
-        raise ValueError("герой не входит в пул: %s" % selected)
+        raise ValueError("герой не входит в пул: %s" % selected)  # i18n-ok: ошибка вызова
     if selected in taken:
-        raise ValueError("свой герой уже указан среди врагов")
+        raise ValueError("свой герой уже указан среди врагов")  # i18n-ok: ошибка вызова
 
     enemy_rows = []
     for eid in enemies:
@@ -107,12 +113,13 @@ def advise(enemy_ids, hero_id=None, data=None):
         names = [data["heroes"][eid][0] for eid in enemies if eid in cat_ids]
         if len(names) < counter["min"]:
             continue
+        why = i18n.t("dc.why." + cat) if "dc.why." + cat in i18n.RU else counter["why"]
         items.append({
             "items": list(counter["items"]),
-            "why": "%s: %s" % (counter["why"], ", ".join(names)),
+            "why": "%s: %s" % (why, ", ".join(names)),
             "rule": counter["rule"],
         })
-        hero_tips = data["playbook"].get(counter["rule"], {})
+        hero_tips = playbook_of(data).get(counter["rule"], {})
         for tip in hero_tips.get("*", []) + hero_tips.get(selected, []):
             if tip not in seen_tips and len(tips) < 4:
                 tips.append(tip)
@@ -134,13 +141,9 @@ BUILD_PICK = {  # какой предмет из набора называть �
     "R-PHYS": ["butterfly", "assault"], "R-HEAL": ["skadi", "spirit_vessel"], "R-INVIS": ["dust", "gem"],
     "R-EVASION": ["monkey_king_bar"], "R-CONTROL": ["black_king_bar"], "R-LINKEN": ["sphere"],
 }
-BUILD_WHY = {"R-CONTROL": "контроль", "R-PHYS": "физ. урон", "R-LINKEN": "стан в цель", "R-EVASION": "уклонение",
-             "R-HEAL": "лечение", "R-INVIS": "невидимость"}
-FIGHT_HERO = {  # когда включаться, если врагов с сильным контролем меньше трёх
-    "67": "Haunt — когда враги прожали станы", "104": "Duel — по цели без Linken's и сейва",
-    "44": "Phantom Strike — после станов", "8": "Blade Fury — после станов врага",
-}
-PLAN_HERO = {"104": "Blink к 15-й минуте, дальше драки"}  # герой, который не фармит до ключевого предмета
+BUILD_WHY = {r: "dc.bw." + r for r in BUILD_PRIORITY}  # ключи i18n: подпись к сборке на языке клиента
+FIGHT_HERO = {hero: "dc.fight." + hero for hero in ("67", "104", "44", "8")}  # когда включаться, если контроля у врага мало
+PLAN_HERO = {"104": "dc.plan.104"}  # герой, который не фармит до ключевого предмета
 
 
 def hero_key(name):
@@ -168,7 +171,7 @@ def _title(key):
 
 def _names(keys, heroes):
     names = [heroes.get(k) or _title(k) for k in keys]
-    return ", ".join(names[:3]) + (" и ещё %d" % (len(names) - 3) if len(names) > 3 else "")
+    return ", ".join(names[:3]) + (i18n.t("dc.more", n=len(names) - 3) if len(names) > 3 else "")
 
 
 def draft_tips(enemy_names, hero_id=None, data=None):
@@ -197,29 +200,29 @@ def draft_tips(enemy_names, hero_id=None, data=None):
     picks = [r for r in order if r != "R-INVIS"][:2] or order[:1]
     core_key = data["core"][mine]["core"] if mine else None
     if picks == ["R-INVIS"]:
-        build = "Dust и Gem — против невидимости"
+        build = i18n.t("dc.build.invis")
     elif picks:
         items = [ITEM_SHORT[BUILD_PICK[r][0]] for r in picks]
-        build = "%s (%s)" % (", затем ".join(items), BUILD_WHY[picks[0]])
+        build = i18n.t("dc.build", items=i18n.t("dc.then").join(items), why=i18n.t(BUILD_WHY[picks[0]]))
     else:
-        build = "Без особых контр: %s по плану" % (item_label(core_key) if core_key else "ключевой предмет")
+        build = i18n.t("dc.build.none", item=item_label(core_key) if core_key else i18n.t("dc.core"))
 
     # (б) стратегия: план героя + поправка на состав врагов
-    plan = PLAN_HERO.get(mine) or ("Фарм до %s" % item_label(core_key) if core_key else "Фарми и следи за картой")
+    plan = i18n.t(PLAN_HERO[mine]) if mine in PLAN_HERO else (
+        i18n.t("dc.plan.farm", item=item_label(core_key)) if core_key else i18n.t("dc.plan.default"))
     invis, disablers = who("R-INVIS"), [k for k in keys if k in rules.DISABLERS]
     if invis and picks != ["R-INVIS"]:
-        plan += ", Dust с собой (%s)" % _names(invis[:2], heroes)
+        plan += i18n.t("dc.plan.dust", names=_names(invis[:2], heroes))
     elif len(disablers) >= 3:
-        plan += ", без BKB не ходи один"
+        plan += i18n.t("dc.plan.bkb")
 
     # (в) когда включаться
     if len(disablers) >= 3:
-        fight = ("Haunt — только с BKB, после станов" if mine == "67"
-                 else "В драку — только с BKB, после станов")
+        fight = i18n.t("dc.fight.haunt" if mine == "67" else "dc.fight.bkb")
     elif disablers:
-        fight = FIGHT_HERO.get(mine) or "Входи, когда враг прожал стан"
+        fight = i18n.t(FIGHT_HERO[mine]) if mine in FIGHT_HERO else i18n.t("dc.fight.stun")
     else:
-        fight = "Контроля у врага мало: входи первым"
+        fight = i18n.t("dc.fight.first")
     return [build, plan, fight]
 
 

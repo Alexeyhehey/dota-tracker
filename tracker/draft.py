@@ -52,6 +52,10 @@ def build():
         rule: {hid: list(tips) for hid, tips in rules.PLAYBOOK[rule].items() if hid == "*" or hid in cfg["heroes"]}
         for rule in COUNTER_RULES
     }
+    playbook_en = {
+        rule: {hid: list(tips) for hid, tips in rules.PLAYBOOK_EN[rule].items() if hid == "*" or hid in cfg["heroes"]}
+        for rule in COUNTER_RULES
+    }
     out = {
         "updated": int(time.time()),
         "heroes": {str(hid): [hero["name"], hero["key"]] for hid, hero in H.items()},
@@ -64,6 +68,7 @@ def build():
             for hid, hero in cfg["heroes"].items()
         },
         "playbook": playbook,
+        "playbook_en": playbook_en,  # те же правила и герои по-английски (русский playbook остаётся для старых клиентов)
         "hero_order": my_ids,
     }
     out["deltas"] = {hid: {eid: _delta(hid, eid, out) for eid in out["heroes"]} for hid in my_ids}

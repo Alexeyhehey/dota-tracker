@@ -16,7 +16,9 @@
     {
       "until": 12,
       "mode": "агрессивно",
+      "mode_en": "aggressive",
       "goal": "Давим кора врага на линии, Duel только на верное",
+      "goal_en": "Pressure the enemy core in lane, Duel only for a sure kill",
       "items": [
         "phase_boots",
         "blink|overwhelming_blink|swift_blink|arcane_blink"
@@ -25,7 +27,9 @@
     {
       "until": 25,
       "mode": "агрессивно",
+      "mode_en": "aggressive",
       "goal": "Дуэли с блинка по корам — копим урон, ищем одиноких",
+      "goal_en": "Blink-duel their cores — save up damage, look for lone targets",
       "items": [
         "blade_mail",
         "black_king_bar"
@@ -34,7 +38,9 @@
     {
       "until": null,
       "mode": "агрессивно",
+      "mode_en": "aggressive",
       "goal": "Duel на главного кора врага в начале драки",
+      "goal_en": "Duel the enemy's main core at the start of the fight",
       "items": [
         "silver_edge",
         "desolator"

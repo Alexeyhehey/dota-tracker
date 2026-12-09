@@ -6,9 +6,10 @@ import os
 import re
 
 try:
+    import i18n
     import paths
 except ImportError:
-    from . import paths
+    from . import i18n, paths
 
 PATH = os.path.join(paths.DATA_DIR, "winprob.json")
 FIGHT_DEATHS = 3   # драка: столько смертей героев…
@@ -88,8 +89,7 @@ class Objectives:
                     elif detail["health"] == 0 and key in self.alive:
                         self.alive.remove(key)
                         self.destroyed[key] = kind
-                        subject = "башня" if kind == "tower" else "казармы"
-                        events.append(subject + (" врага" if owner != side else " команды"))
+                        events.append(i18n.t("wp.%s.%s" % (kind, "enemy" if owner != side else "own")))
 
         game_time = (state.get("map") or {}).get("game_time")
         seen = state.get("events")
@@ -105,7 +105,7 @@ class Objectives:
                 team = {"2": "radiant", "3": "dire"}.get(str(event.get("killed_by_team")))
                 team = team or str(event.get("killed_by_team") or "").casefold()
                 self.roshan = (team, clock - (game_time - when))
-                events.append("Рошан")
+                events.append(i18n.t("wp.roshan"))
         return tuple(dict.fromkeys(events))
 
     def logit(self, clock, side):
