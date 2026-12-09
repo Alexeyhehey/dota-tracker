@@ -3071,10 +3071,19 @@ async function init() {
   useLang(pickLang());
   app.textContent = "";
   app.append(state(t("loading")));
+  // Всё, что не зависит от игрока, стартует сразу вместе с /api/me и index.json: раньше было три круга подряд
+  // (me → index → данные), теперь два (me ∥ index ∥ общие файлы → p<id>.json). Отказ разбирается там же, где раньше:
+  // после проверки index.json; .catch здесь только гасит «необработанное отклонение» до этого места.
+  const optional = (path) => getJson(path, true).catch(() => null);
+  const shared = Promise.all([getJson("const.json"), optional("bench.json"), optional("ai.json"), optional("votes.json"),
+    optional("draft.json"), optional("ai_inputs.json")]);
+  const index = getJson("index.json");
+  shared.catch(() => {});
+  index.catch(() => {});
   await loadMe();
   useLang(pickLang());  // вошедший игрок: язык из аккаунта
   try {
-    S.idx = await getJson("index.json");
+    S.idx = await index;
     const players = S.idx?.players;
     if (!Array.isArray(players) || !players.length || !players.every(
       (player) => Number.isSafeInteger(player?.account_id) && player.account_id > 0)) {
@@ -3082,12 +3091,8 @@ async function init() {
     }
     const selected = new URLSearchParams(location.search).get("player");
     S.player = players.find((player) => String(player.account_id) === selected) || players[0];
-    const optional = (path) => getJson(path, true).catch(() => null);
-    [S.p, S.c, S.bench, S.ai, S.votes, S.draft, S.aiIn] = await Promise.all([
-      getJson("p" + S.player.account_id + ".json"), getJson("const.json"),
-      optional("bench.json"), optional("ai.json"), optional("votes.json"), optional("draft.json"),
-      optional("ai_inputs.json"),
-    ]);
+    const [p, rest] = await Promise.all([getJson("p" + S.player.account_id + ".json"), shared]);
+    [S.p, [S.c, S.bench, S.ai, S.votes, S.draft, S.aiIn]] = [p, rest];
     if (!Array.isArray(S.p?.matches) || !S.p.matches.every(record)
       || !record(S.p.heroes) || !record(S.p.overview?.mmr)) {
       throw new Error("incomplete data for the selected player");
