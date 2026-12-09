@@ -130,15 +130,17 @@ def stepped(key, value, direction):
 
 def panel_view(st):
     """Что показывает окно — чистая функция состояния. st: profile, busy, dota_ok, gsi, notes, form, restart
-    (настройки изменены после запуска), idle, checking, pending, version."""
+    (настройки изменены после запуска), idle, checking, pending, version; matchend — строка про отправку конца матча
+    (необязательна)."""
     profile, notes, form = st["profile"], st["notes"], st["form"]
     name = (profile.get("name") or profile["account_id"]) if profile else None
     connected = st["gsi"].startswith(CONNECTED)
     dota_done = connected or st["dota_ok"] is True
     steps = [
         {"key": "steam", "title": "Steam", "done": bool(profile),
-         "text": notes.get("steam") or ("Привязан · %s" % name if profile
-                                        else "Войди — матчи и цель на игру появятся на сайте."),
+         "text": notes.get("steam") or (
+             "Привязан · %s" % name + ("\n" + st["matchend"] if st.get("matchend") else "") if profile
+             else "Войди — матчи и цель на игру появятся на сайте."),
          "buttons": ([{"key": "dashboard", "text": "Мои матчи", "enabled": True},
                       {"key": "unlink", "text": "Отвязать", "enabled": not st["busy"]}] if profile
                      else [{"key": "link", "text": "Войти через Steam", "enabled": not st["busy"]}])},
@@ -210,13 +212,14 @@ class Panel:
     """Окно клиента на одном Canvas: три шага подключения, настройки панели, версия. Состояние -> panel_view ->
     draw; нажатия ловит один обработчик по списку областей self.hits. Настройки сохраняются сразу."""
 
-    def __init__(self, root, client, idle, *, gsi_status=None):
+    def __init__(self, root, client, idle, *, gsi_status=None, matchend=None):
         import tkinter as tk
         from tkinter import font as tkfont
 
         self.tkfont = tkfont
         self.root, self.client, self.idle = root, client, idle
         self.gsi_status = gsi_status
+        self.matchend = matchend   # отправитель конца матча (matchend.Reporter) или None
         self.profile = None
         self.busy = False
         self.close_requested = False
@@ -255,7 +258,7 @@ class Panel:
         return {"profile": self.profile, "busy": self.busy, "dota_ok": self.dota_ok, "gsi": self.gsi_text,
                 "notes": self.notes, "form": self.form, "restart": self.form != self.at_start,
                 "idle": self.idle(), "checking": self.client.checking, "pending": self.client.pending,
-                "version": VERSION}
+                "version": VERSION, "matchend": self.matchend.status() if self.matchend else None}
 
     def refresh(self):
         view = panel_view(self.state())
@@ -388,7 +391,9 @@ class Panel:
                 self.notes["steam"] = f"Код {code}. Сверь его в браузере и подтверди привязку."
                 webbrowser.open(url + "?" + urllib.parse.urlencode({"code": code}))
             elif kind == "steam-result":
-                self.profile, message = data
+                was_linked, (self.profile, message) = self.profile is not None, data
+                if self.profile and not was_linked and self.matchend:
+                    self.matchend.flush()  # привязали (или проверили при старте): отправить накопленное
                 self.busy = False
                 self.notes["steam"] = message or None
             elif kind == "download":
@@ -411,6 +416,8 @@ class Panel:
             return
         if self.gsi_status is not None:
             self.gsi_text = self.gsi_status() or WAITING
+        if self.matchend and self.profile:
+            self.matchend.retry()
         self.client.tick(self.idle() and not self.busy)
         if self.client.exit_code:
             self.root.destroy()

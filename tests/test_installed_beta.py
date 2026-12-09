@@ -91,7 +91,8 @@ class InstalledUpdateTest(unittest.TestCase):
         self.now = installed.HEALTHY_AFTER
         panel = SimpleNamespace(client=self.client, poll=Mock(), close_requested=False,
                                 idle=lambda: True, busy=True, gsi_status=lambda: "Dota подключена",
-                                root=Mock(), refresh=Mock(), gsi_text=installed.WAITING, tick=Mock())
+                                root=Mock(), refresh=Mock(), gsi_text=installed.WAITING, tick=Mock(),
+                                matchend=None, profile=None)
         installed.Panel.tick(panel)
         self.assertEqual(panel.gsi_text, "Dota подключена")
         panel.refresh.assert_called_once_with()
@@ -101,6 +102,23 @@ class InstalledUpdateTest(unittest.TestCase):
         installed.Panel.tick(panel)
         self.assertEqual(self.client.exit_code, launcher.RESTART)
         panel.root.destroy.assert_called_once()
+
+    def test_tick_retries_unsent_match_end_only_when_linked(self):
+        panel = SimpleNamespace(client=self.client, poll=Mock(), close_requested=False, idle=lambda: True, busy=False,
+                                gsi_status=None, root=Mock(), refresh=Mock(), tick=Mock(), profile=None,
+                                matchend=Mock())
+        installed.Panel.tick(panel)
+        panel.matchend.retry.assert_not_called()
+        panel.profile = {"account_id": "1"}
+        installed.Panel.tick(panel)
+        panel.matchend.retry.assert_called_once_with()
+
+    def test_linking_flushes_the_match_end_queue_once(self):
+        panel = SimpleNamespace(client=self.client, profile=None, busy=True, notes={}, matchend=Mock())
+        self.client.messages.put(("steam-result", ({"account_id": "1"}, "")))
+        self.client.messages.put(("steam-result", ({"account_id": "1"}, "")))  # повторная проверка профиля
+        installed.Panel.poll(panel)
+        panel.matchend.flush.assert_called_once_with()
 
     def test_healthy_candidate_is_promoted_without_waiting_for_next_shutdown(self):
         previous = "0.0.9"
@@ -129,6 +147,13 @@ class PanelViewTest(unittest.TestCase):
 
     def buttons(self, view):
         return {b["key"]: b for step in view["steps"] for b in step["buttons"]}
+
+    def test_match_end_line_shows_under_the_linked_steam_step(self):
+        text = installed.panel_view(view_state(profile=LINKED, matchend="Матч 5 ждёт сети"))["steps"][0]["text"]
+        self.assertEqual(text, "Привязан · Игрок\nМатч 5 ждёт сети")
+        self.assertEqual(installed.panel_view(view_state(profile=LINKED))["steps"][0]["text"], "Привязан · Игрок")
+        unlinked = installed.panel_view(view_state(matchend="Матч 5 ждёт сети"))["steps"][0]["text"]
+        self.assertNotIn("Матч", unlinked)
 
     def test_first_run_points_at_steam_with_the_only_gold_button(self):
         view = installed.panel_view(view_state())
