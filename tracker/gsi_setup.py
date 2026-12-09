@@ -137,7 +137,9 @@ def install(dirs, port, token):
     targets = [cfg_path(d) for d in dirs]
     for p in targets:
         if os.path.exists(p) and not is_ours(p):
-            raise FileExistsError("%s уже есть и не наш (нет строки %s); не перезаписываю" % (p, MARKER))
+            err = FileExistsError("%s уже есть и не наш (нет строки %s); не перезаписываю" % (p, MARKER))
+            err.path = p  # окно клиента показывает свой текст на языке игрока и подставляет путь
+            raise err
     for p in targets:
         os.makedirs(os.path.dirname(p), exist_ok=True)
         tmp = p + ".tmp"

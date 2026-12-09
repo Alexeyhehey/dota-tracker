@@ -8,10 +8,11 @@ import threading
 import time
 
 try:  # как пакет (tracker.matchend) и как отдельный модуль в клиенте
-    from . import account, outbox
+    from . import account, i18n, outbox
 except ImportError:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import account
+    import i18n
     import outbox
 
 MATCH_END = "/api/v1/client/match_end"
@@ -68,7 +69,7 @@ class Reporter:
         if self.shown is None:
             return None
         match_id, sent = self.shown
-        return "Матч %d отправлен на разбор" % match_id if sent else "Матч %d ждёт сети" % match_id
+        return i18n.t("win.match.sent" if sent else "win.match.wait", id=match_id)
 
     def _ready(self):
         return self.enabled() is not False and account.linked(self.token_path)

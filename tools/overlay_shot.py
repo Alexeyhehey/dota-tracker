@@ -3,7 +3,7 @@
 Segoe UI из Windows, иконки — те же файлы с CDN Valve, что в игре. Нужен Pillow (только для разработки, в клиент
 не входит).
 
-    python tools/overlay_shot.py <папка> [--font 12] [--only часть-имени]
+    python tools/overlay_shot.py <папка> [--font 12] [--only часть-имени] [--lang ru|en|both]
 
 Оверлей: выбор героев, стратегия с пятью врагами, цель до горна, матч на 25-й минуте, плашка «нет выкупа», конец
 игры. Окно клиента: первый запуск, всё настроено, настройки изменены во время матча.
@@ -22,7 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tracker"))
 
-from tracker import installed, overlay, winprob  # noqa: E402
+import i18n as flat_i18n  # noqa: E402 — оверлей берёт модуль языка по короткому имени, окно — из пакета
+from tracker import i18n, installed, overlay, winprob  # noqa: E402
 
 FONT_FILES = {("Segoe UI", False): "segoeui.ttf", ("Segoe UI", True): "segoeuib.ttf",
               ("Segoe UI Semibold", False): "seguisb.ttf", ("Segoe UI Semibold", True): "seguisb.ttf"}
@@ -190,10 +191,10 @@ class Client:
 
 def panel_scenes(name):
     linked = {"account_id": "0", "name": name}
-    yield "7-окно-первый-запуск", dict(dota_ok=False, profile=None, gsi=installed.WAITING, idle=True, form={})
+    yield "7-окно-первый-запуск", dict(dota_ok=False, profile=None, gsi=i18n.t("win.waiting"), idle=True, form={})
     yield "8-окно-всё-готово", dict(dota_ok=True, profile=linked, idle=True, form={},
-                                   gsi="Ожидаем первый сигнал. Dota передаёт данные при входе в матч.")
-    yield "9-окно-в-матче", dict(dota_ok=True, profile=linked, gsi="Dota подключена · в матче", idle=False,
+                                   gsi=i18n.t("gsi.first"))
+    yield "9-окно-в-матче", dict(dota_ok=True, profile=linked, gsi=i18n.t("gsi.match"), idle=False,
                                 form={"capture": True, "font": 15})
 
 
@@ -227,15 +228,21 @@ def main():
     ap.add_argument("--font", type=int, default=12)
     ap.add_argument("--only", default="")
     ap.add_argument("--name", default="Игрок", help="имя профиля Steam на снимках окна клиента")
+    ap.add_argument("--lang", default="both", choices=("ru", "en", "both"), help="язык снимков; both — оба, с суффиксом")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
+    langs = i18n.LANGS if args.lang == "both" else (args.lang,)
     with tempfile.TemporaryDirectory() as folder:
-        for name, picks, states in scenes():
-            if args.only in name:
-                shoot(name, picks, states, args.font, args.out, folder)
-        for name, scene in panel_scenes(args.name):
-            if args.only in name:
-                shoot_panel(name, scene, args.out, folder)
+        for lang in langs:
+            i18n.set_lang(lang)
+            flat_i18n.set_lang(lang)
+            suffix = "-" + lang if len(langs) > 1 else ""
+            for name, picks, states in scenes():
+                if args.only in name:
+                    shoot(name + suffix, picks, states, args.font, args.out, folder)
+            for name, scene in panel_scenes(args.name):
+                if args.only in name:
+                    shoot_panel(name + suffix, scene, args.out, folder)
 
 
 if __name__ == "__main__":

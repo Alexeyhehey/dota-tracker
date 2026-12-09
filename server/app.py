@@ -17,7 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import db as dbm
-from . import accounts, admin, devices, jobs, pipeline, steam, usage
+from . import accounts, admin, devices, jobs, pipeline, steam, texts, usage
 
 ROOT = Path(__file__).resolve().parent.parent
 SESSION_TTL = 30 * 86400
@@ -35,18 +35,27 @@ SHARE_PATH = re.compile(r"^/s/([A-Za-z0-9_-]{8,64})(/.*)?$")
 STATUS_PATH = re.compile(r"^/api/u/(\d{1,10})/status$")
 VOTE_VALUES = ("A", "B", "=")
 WHO = '<!--who-->'  # место строки «Вы вошли как …» в шапке
-PAGE = ('<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">%s<title>DotaImprove</title>'
-        '<link rel="stylesheet" href="/style.css?v=18"></head><body><header class="top"><a class="brand" href="/">DotaImprove</a>'
+PAGE = ('<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">%s<title>DotaImprove</title>'
+        '<link rel="stylesheet" href="/style.css?v=19"></head><body><header class="top"><a class="brand" href="/">DotaImprove</a>'
         + WHO + '</header><main><h1>DotaImprove</h1>%s</main></body></html>')
 SETUP_URL = "https://github.com/Alexeyhehey/dota-tracker/releases/download/stable/DotaImprove-Setup.cmd"
-LANDING = f"""<!doctype html>
-<html lang="ru">
+
+
+def page(lang, head, body):
+    return PAGE % (lang, head, body)
+
+
+def landing(lang):
+    def t(key):
+        return texts.tr(lang, key)
+    return f"""<!doctype html>
+<html lang="{lang}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="История матчей и разбор игры в Dota 2 с рекомендациями для следующего матча.">
-  <title>DotaImprove — разбор матчей Dota 2</title>
-  <link rel="stylesheet" href="/style.css?v=18">
+  <meta name="description" content="{t("landing.desc")}">
+  <title>{t("landing.title")}</title>
+  <link rel="stylesheet" href="/style.css?v=19">
   <link rel="stylesheet" href="/landing.css?v=3">
 </head>
 <body class="landing-page">
@@ -54,62 +63,72 @@ LANDING = f"""<!doctype html>
 <main class="landing">
   <section class="landing-hero" aria-labelledby="landing-title">
     <div>
-      <h1 id="landing-title">Что улучшить в следующем матче Dota 2?</h1>
-      <p class="landing-lead">Импортируйте матчи из OpenDota и разберите свою игру: где потеряли темп
-        и над чем поработать в следующей катке.</p>
+      <h1 id="landing-title">{t("landing.h1")}</h1>
+      <p class="landing-lead">{t("landing.lead")}</p>
       <div class="landing-actions">
-        <a class="btn" href="/auth/steam">Войти через Steam</a>
-        <a href="{SETUP_URL}">Скачать для Windows</a>
+        <a class="btn" href="/auth/steam">{t("landing.login")}</a>
+        <a href="{SETUP_URL}">{t("landing.download")}</a>
       </div>
     </div>
     <article class="landing-example" aria-labelledby="example-title">
-      <h2 id="example-title">Разбор матча · условный пример</h2>
+      <h2 id="example-title">{t("landing.example")}</h2>
       <div class="landing-match">
         <img src="https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/spectre.png"
           width="88" height="50" alt="">
-        <div><strong>Spectre</strong><br><span class="loss">Поражение</span> · <span class="num">38:24</span></div>
+        <div><strong>Spectre</strong><br><span class="loss">{t("landing.loss")}</span> · <span class="num">38:24</span></div>
       </div>
       <div class="landing-metric">
-        <div><h3>Добивания к 10-й минуте</h3><span>Цель · 50 крипов</span></div>
+        <div><h3>{t("landing.metric")}</h3><span>{t("landing.goal")}</span></div>
         <strong class="num">38</strong>
       </div>
       <div class="landing-advice">
-        <h3>Фокус на следующую игру</h3>
-        <p>Потренируйте добивания на линии и сравните результат на 10-й минуте следующего матча.</p>
+        <h3>{t("landing.focus")}</h3>
+        <p>{t("landing.advice")}</p>
       </div>
     </article>
   </section>
   <section class="landing-setup" aria-labelledby="setup-title">
-    <h2 id="setup-title">Первый запуск</h2>
+    <h2 id="setup-title">{t("landing.setup")}</h2>
     <div>
-      <section><h3>Разбор в браузере</h3><p>Включите общедоступную историю матчей в настройках Dota 2.
-        Войдите через Steam и дождитесь импорта. Разбор появится в карточке матча.</p></section>
-      <section><h3>Оверлей по желанию</h3><p>Для подсказок в игре установите клиент Windows, привяжите Steam,
-        нажмите «Настроить Dota» и перезапустите игру.</p></section>
+      <section><h3>{t("landing.browser")}</h3><p>{t("landing.browser.text")}</p></section>
+      <section><h3>{t("landing.overlay")}</h3><p>{t("landing.overlay.text")}</p></section>
     </div>
   </section>
 </main>
-<footer class="landing-foot"><p>Данные матчей — OpenDota</p>
-  <p><a href="https://github.com/Alexeyhehey/dota-tracker">Код проекта</a></p></footer>
+<footer class="landing-foot"><p>{t("landing.data")}</p>
+  <p><a href="https://github.com/Alexeyhehey/dota-tracker">{t("landing.code")}</a></p></footer>
 </body>
 </html>"""
-LINK = PAGE % ("", '<p>Привязать приложение «%s» к вашему аккаунту?</p><p class="muted">Подтверждайте, только если '
-                   'сами только что запустили приложение и видите в нём этот же код: %s.</p>'
-                   '<form method="post" action="/api/device/approve"><input type="hidden" name="code" value="%s">'
-                   '<button>Привязать</button></form>')
-LINK_ASK = PAGE % ("", '<form method="get" action="/link"><p>Код из приложения: <input name="code" '
-                       'autocomplete="off" maxlength="12"> <button>Дальше</button></p></form>%s')
-WAITING = PAGE % ('<meta http-equiv="refresh" content="10">',
-                  "<h2>Импортируем матчи из OpenDota</h2><p>Страница обновится автоматически.</p>%s")
-IMPORT_FAILED = PAGE % ("", "<h2>Импорт матчей пока не завершён</h2>%s"
-                       "<p>Проверьте, что в Dota 2 включена общедоступная история матчей.</p>"
-                       '<p><a class="btn" href="/auth/steam">Повторить импорт через Steam</a></p>')
 
 
-def who(u):
+def link_page(lang, name, shown):
+    """Подтверждение кода устройства; name — уже экранированное имя приложения."""
+    return page(lang, "", '<p>%s</p><p class="muted">%s</p><form method="post" action="/api/device/approve">'
+                '<input type="hidden" name="code" value="%s"><button>%s</button></form>' % (
+                    texts.tr(lang, "link.ask") % name, texts.tr(lang, "link.warn") % shown, shown,
+                    texts.tr(lang, "link.button")))
+
+
+def link_ask(lang, note):
+    return page(lang, "", '<form method="get" action="/link"><p>%s <input name="code" autocomplete="off" maxlength="12">'
+                ' <button>%s</button></p></form>%s' % (texts.tr(lang, "link.enter"), texts.tr(lang, "link.next"), note))
+
+
+def waiting_page(lang, error):
+    return page(lang, '<meta http-equiv="refresh" content="10">', "<h2>%s</h2><p>%s</p>%s" % (
+        texts.tr(lang, "wait.h"), texts.tr(lang, "wait.text"), error))
+
+
+def import_failed_page(lang, error):
+    return page(lang, "", "<h2>%s</h2>%s<p>%s</p><p><a class=\"btn\" href=\"/auth/steam\">%s</a></p>" % (
+        texts.tr(lang, "fail.h"), error, texts.tr(lang, "fail.text"), texts.tr(lang, "fail.retry")))
+
+
+def who(u, lang="ru"):
     """Строка шапки «Вы вошли как …» с кнопкой выхода (обычная форма: работает и без скриптов)."""
-    return ('<span class="who">Вы вошли как %s</span><form class="who" method="post" action="/api/logout">'
-            '<button>Выйти</button></form>' % html.escape(u["name"] or str(u["account_id"])))
+    return ('<span class="who">%s</span><form class="who" method="post" action="/api/logout">'
+            '<button>%s</button></form>' % (texts.tr(lang, "who") % html.escape(u["name"] or str(u["account_id"])),
+                                            texts.tr(lang, "logout")))
 
 
 def device_code(raw):
@@ -133,7 +152,7 @@ def _hash(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def login(db, steam_id, now, admins=(), cfg=None):
+def login(db, steam_id, now, admins=(), cfg=None, lang="ru"):
     """Создаёт или обновляет пользователя, открывает сессию; возвращает токен для cookie.
     Роль admin — только у Steam ID из DT_ADMIN_STEAM_IDS. Вход в 7 дней после запроса на удаление отменяет его;
     позже — удаление уже обещано: данные стираются сразу, и вход начинает аккаунт с нуля."""
@@ -141,9 +160,10 @@ def login(db, steam_id, now, admins=(), cfg=None):
     old = db.execute("SELECT deleted FROM users WHERE steam_id=?", (steam_id,)).fetchone()
     if cfg is not None and old and old["deleted"] and old["deleted"] <= now - accounts.PURGE_AFTER:
         accounts.purge(cfg, db, steam.account_id(steam_id), now=now)
-    db.execute("INSERT INTO users(steam_id, account_id, created, last_seen, role) VALUES (?, ?, ?, ?, ?) "
+    # язык задаётся при первом входе (по cookie или языку браузера); дальше его меняет только сам игрок
+    db.execute("INSERT INTO users(steam_id, account_id, created, last_seen, role, lang) VALUES (?, ?, ?, ?, ?, ?) "
                "ON CONFLICT(steam_id) DO UPDATE SET last_seen=excluded.last_seen, role=excluded.role",
-               (steam_id, steam.account_id(steam_id), now, now, role))
+               (steam_id, steam.account_id(steam_id), now, now, role, lang if lang in texts.LANGS else "ru"))
     uid = db.execute("SELECT id FROM users WHERE steam_id=?", (steam_id,)).fetchone()[0]
     accounts.undelete(db, uid, now)
     jobs.enqueue(db, "sync", str(steam.account_id(steam_id)), now=now)
@@ -172,12 +192,14 @@ def status(db, account_id):
                      (str(account_id),)).fetchone()
     followup = db.execute("SELECT 1 FROM jobs WHERE kind='followup' AND key GLOB ? "
                           "AND state IN ('queued', 'running') LIMIT 1", (f"{account_id}:*",)).fetchone()
-    error = None
+    error = code = None
+    retry = bool(job and job["state"] == "queued")
     if job and job["state"] != "done" and job["error"]:
-        error = ("Источник данных OpenDota сейчас не отвечает." if "OpenDota" in job["error"]
-                 else "Не получилось собрать матчи.") + (" Повторим сами." if job["state"] == "queued" else "")
+        code = "source" if "OpenDota" in job["error"] else "failed"
+        error = texts.tr("ru", "err." + code) + (texts.tr("ru", "err.retry") if retry else "")
+    # error — готовый русский текст (для старых страниц), error_code и retry — для сайта на любом языке
     return {"synced": synced, "queued": bool(job and job["state"] in ("queued", "running")),
-            "followup": followup is not None, "error": error}
+            "followup": followup is not None, "error": error, "error_code": code, "retry": retry and code is not None}
 
 
 def me(cfg, db, u, now):
@@ -263,6 +285,10 @@ class Handler(BaseHTTPRequestHandler):
     def json(self, obj):
         self.send(200, json.dumps(obj).encode(), JSON, [("Cache-Control", "no-store")])
 
+    def lang(self, user=None):
+        """Язык страницы: аккаунт, иначе cookie lang от переключателя сайта, иначе язык браузера."""
+        return texts.pick(user, self.token("lang"), self.headers.get("Accept-Language"))
+
     def token(self, name):
         c = cookies.SimpleCookie(self.headers.get("Cookie", ""))
         return c[name].value if name in c else ""
@@ -302,7 +328,9 @@ class Handler(BaseHTTPRequestHandler):
                 if u:
                     self.redirect("/u/%d/" % u["account_id"])
                 else:
-                    self.send(200, LANDING.encode(), TYPES[".html"])
+                    # язык главной зависит от Accept-Language и cookie: кэши не должны отдать её не тому
+                    self.send(200, landing(self.lang()).encode(), TYPES[".html"],
+                              headers=[("Vary", "Accept-Language, Cookie")])
             elif USER_PATH.match(url.path):
                 account_id, rest = USER_PATH.match(url.path).groups()
                 owner = db.execute("SELECT * FROM users WHERE account_id=?", (int(account_id),)).fetchone()
@@ -327,8 +355,8 @@ class Handler(BaseHTTPRequestHandler):
                 u = user_of(db, self.token("sid"), int(time.time()))
                 if u is None or u["role"] != "admin":
                     return self.send(404, b"not found\n")  # страницу оператора чужим не показываем вовсе
-                page = (PAGE % ("", admin.page(db))).replace(WHO, who(u))
-                self.send(200, page.encode(), TYPES[".html"], [("Cache-Control", "no-store"),
+                body = page("ru", "", admin.page(db)).replace(WHO, who(u))  # страница оператора — только по-русски
+                self.send(200, body.encode(), TYPES[".html"], [("Cache-Control", "no-store"),
                                                                 ("X-Robots-Tag", "noindex")])
             elif url.path == "/healthz":
                 n = db.execute("SELECT COUNT(*) FROM jobs WHERE state='queued'").fetchone()[0]
@@ -379,8 +407,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise steam.LoginError("повтор параметра")
             sid = steam.verify(params, self.server.cfg.base_url, db, self.server.opener, state=state)
         except steam.LoginError:
-            return self.send(403, "Вход не удался. Попробуйте ещё раз.\n".encode())
-        token = login(db, sid, int(time.time()), self.server.cfg.admins, self.server.cfg)
+            return self.send(403, (texts.tr(self.lang(), "login.failed") + "\n").encode())
+        token = login(db, sid, int(time.time()), self.server.cfg.admins, self.server.cfg, self.lang())
         code = device_code(self.token("login_device"))
         self.redirect("/link?code=" + code if code else "/", [self.cookie("sid", token, SESSION_TTL),
                       self.cookie("login_state", "", 0), self.cookie("login_device", "", 0)])
@@ -392,15 +420,17 @@ class Handler(BaseHTTPRequestHandler):
         if u is None:
             code = device_code(code)
             url = "/auth/steam" + ("?device=" + code if code else "")
-            page = PAGE % ("", f'<p><a href="{url}">Войти через Steam и привязать приложение</a></p>')
-            return self.send(200, page.encode(), TYPES[".html"], [("Cache-Control", "no-store")])
+            lang = self.lang()
+            body = page(lang, "", f'<p><a href="{url}">{texts.tr(lang, "link.login")}</a></p>')
+            return self.send(200, body.encode(), TYPES[".html"], [("Cache-Control", "no-store")])
         row = devices.pending(db, code, now) if code else None
+        lang = self.lang(u)
         if row is None:
-            note = '<p class="muted">Код не найден или устарел. Запросите новый в приложении.</p>' if code else ""
-            return self.send(200, (LINK_ASK % note).replace(WHO, who(u)).encode(), TYPES[".html"])
+            note = '<p class="muted">%s</p>' % texts.tr(lang, "link.notfound") if code else ""
+            return self.send(200, link_ask(lang, note).replace(WHO, who(u, lang)).encode(), TYPES[".html"])
         shown = row["user_code"][:4] + "-" + row["user_code"][4:]
-        page = LINK % (html.escape(row["name"] or "Dota Tracker"), shown, shown)
-        self.send(200, page.replace(WHO, who(u)).encode(), TYPES[".html"])
+        body = link_page(lang, html.escape(row["name"] or "Dota Tracker"), shown)
+        self.send(200, body.replace(WHO, who(u, lang)).encode(), TYPES[".html"])
 
     def bearer(self):
         kind, _, token = self.headers.get("Authorization", "").partition(" ")
@@ -442,7 +472,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/v1/client/usage":
             return self.client_usage(db, u, data, now)
         if path == "/api/v1/client/me":
-            return self.json({"account_id": u["account_id"], "name": u["name"], "heroes": accounts.pool(db, u["id"])})
+            return self.json({"account_id": u["account_id"], "name": u["name"], "lang": u["lang"],
+                              "heroes": accounts.pool(db, u["id"])})
         if path == "/api/v1/device/revoke":
             devices.revoke(db, self.bearer())
             return self.json({"ok": True})
@@ -508,11 +539,15 @@ class Handler(BaseHTTPRequestHandler):
         if rest in ("/", "/index.html") and not os.path.isfile(os.path.join(folder, own + ".json")):
             activity = status(db, account_id)
             error = activity["error"]
-            page = WAITING if activity["queued"] or activity["followup"] else IMPORT_FAILED
-            message = page % ("<p>%s</p>" % html.escape(error) if error else "")
             viewer = user_of(db, self.token("sid"), int(time.time()))
+            lang = self.lang(viewer)
+            if error:
+                error = "<p>%s</p>" % html.escape(texts.tr(lang, "err." + activity["error_code"])
+                                                  + (texts.tr(lang, "err.retry") if activity["retry"] else ""))
+            build = waiting_page if activity["queued"] or activity["followup"] else import_failed_page
+            message = build(lang, error or "")
             if viewer and viewer["account_id"] == account_id:
-                message = message.replace(WHO, who(viewer))
+                message = message.replace(WHO, who(viewer, lang))
             return self.send(200, message.encode(), TYPES[".html"], [("Cache-Control", "no-store")])
         self.static(rest)
 
@@ -569,10 +604,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(401, b"login required\n")
             if path == "/api/device/approve":
                 ok = devices.approve(db, (self.body() or {}).get("code", ""), u["id"], now)
-                text = ("Готово: приложение привязано, окно можно закрыть." if ok
-                        else "Код не найден или устарел. Запросите новый в приложении.")
-                page = (PAGE % ("", "<p>%s</p>" % text)).replace(WHO, who(u))
-                return self.send(200 if ok else 410, page.encode(), TYPES[".html"])
+                lang = self.lang(u)
+                text = texts.tr(lang, "link.done" if ok else "link.notfound")
+                body = page(lang, "", "<p>%s</p>" % text).replace(WHO, who(u, lang))
+                return self.send(200 if ok else 410, body.encode(), TYPES[".html"])
             if path == "/api/device/revoke":
                 data = self.body() or {}
                 ok = type(data.get("id")) is int and devices.revoke_own(db, data["id"], u["id"])

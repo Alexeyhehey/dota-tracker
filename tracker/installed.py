@@ -9,11 +9,12 @@ from hashlib import sha256
 from pathlib import Path
 
 if __package__:
-    from . import account, gsi_setup, launcher, settings, updater
+    from . import account, gsi_setup, i18n, launcher, settings, updater
     from .version import VERSION
 else:
     import account
     import gsi_setup
+    import i18n
     import launcher
     import settings
     import updater
@@ -28,10 +29,10 @@ BG, CARD, RAISED, LINE = "#0e1217", "#141920", "#1b212a", "#28303b"
 TEXT, MUTED, DIM = "#e8ecf1", "#8f9bab", "#66717f"
 GOLD, ON_GOLD, GOOD = "#e6b450", "#14110a", "#57c98c"
 WIDTH = 480
-WAITING = "Ждём данные игры"
-CONNECTED = "Dota подключена"   # так начинается строка состояния, когда пакеты GSI идут
+WAITING = i18n.RU["win.waiting"]       # русский текст-образец; на экране — i18n.t("win.waiting")
+CONNECTED = (i18n.RU["gsi.connected"], i18n.EN["gsi.connected"])   # так начинается строка состояния, когда пакеты GSI идут
 STEPS = {"font": (8, 40, 1), "alpha": (20, 100, 5)}  # настройка: (от, до, шаг); alpha — в процентах
-RESTART_NOTE = "Сохранено. Изменения применятся после перезапуска DotaImprove."
+RESTART_NOTE = i18n.RU["win.restart_note"]
 
 
 def read_config(root):
@@ -41,10 +42,10 @@ def read_config(root):
     if (not manifest.hostname or manifest.username is not None or manifest.fragment or manifest.query
             or not manifest.path.endswith(".json")
             or not (manifest.scheme == "https" or (manifest.scheme == "http" and manifest.hostname == "127.0.0.1"))):
-        raise ValueError("Нужен HTTPS-адрес манифеста стабильных обновлений")
+        raise ValueError("Нужен HTTPS-адрес манифеста стабильных обновлений")  # i18n-ok: ошибка настройки
     keys = {name: bytes.fromhex(key) for name, key in cfg["release_keys"].items()}
     if not keys or any(not name or len(key) != 32 for name, key in keys.items()):
-        raise ValueError("Нужен публичный ключ Ed25519")
+        raise ValueError("Нужен публичный ключ Ed25519")  # i18n-ok: ошибка настройки
     return server, cfg["manifest"], keys
 
 
@@ -79,7 +80,7 @@ class Installed:
         state = launcher.load_state(self.root)
         if state.get("current") != VERSION:
             if manual:
-                self.messages.put(("update", "Новая версия проверяется после запуска. Подожди минуту."))
+                self.messages.put(("update", i18n.t("win.update.wait")))
             return
         self.checking = True
         self.next_check = self.clock() + CHECK_EVERY
@@ -156,6 +157,21 @@ def dota_configured(port, token, dirs=None):
         return False
 
 
+def explain(exc):
+    """Что игрок читает вместо текста исключения: по типу и признакам, на языке клиента. Текст самой ошибки
+    (он русский или от системы) остаётся в журнале, а не в окне."""
+    if isinstance(exc, FileExistsError):
+        return i18n.t("err.foreign", path=getattr(exc, "path", "") or str(getattr(exc, "filename", "") or ""))
+    text = str(exc)
+    if isinstance(exc, ValueError) and text.startswith("KeyValues"):  # i18n-ok: признак текста ошибки
+        return i18n.t("err.keyvalues")
+    if isinstance(exc, ValueError) and text.startswith("токен"):  # i18n-ok: признак текста ошибки
+        return i18n.t("err.token")
+    if isinstance(exc, OSError) and text.startswith("нет свободного порта"):  # i18n-ok: признак текста ошибки
+        return i18n.t("err.port")
+    return i18n.t("err.default")
+
+
 def stepped(key, value, direction):
     """Соседнее значение настройки на шаг вверх (+1) или вниз (−1), в границах STEPS."""
     low, high, step = STEPS[key]
@@ -175,54 +191,56 @@ def panel_view(st):
     steps = [
         {"key": "steam", "title": "Steam", "done": bool(profile),
          "text": notes.get("steam") or (
-             "Привязан · %s" % name + ("\n" + st["matchend"] if st.get("matchend") else "") if profile
-             else "Войди — матчи и цель на игру появятся на сайте."),
-         "buttons": ([{"key": "dashboard", "text": "Мои матчи", "enabled": True},
-                      {"key": "unlink", "text": "Отвязать", "enabled": not st["busy"]}] if profile
-                     else [{"key": "link", "text": "Войти через Steam", "enabled": not st["busy"]}])},
+             i18n.t("win.steam.linked", name=name) + ("\n" + st["matchend"] if st.get("matchend") else "") if profile
+             else i18n.t("win.steam.login")),
+         "buttons": ([{"key": "dashboard", "text": i18n.t("win.steam.matches"), "enabled": True},
+                      {"key": "unlink", "text": i18n.t("win.steam.unlink"), "enabled": not st["busy"]}] if profile
+                     else [{"key": "link", "text": i18n.t("win.steam.signin"), "enabled": not st["busy"]}])},
         {"key": "dota", "title": "Dota 2", "done": dota_done,
          "text": notes.get("dota") or (
-             "Связь настроена. В параметрах запуска Dota должен стоять -gamestateintegration." if dota_done
-             else "Dota 2 не найдена в библиотеках Steam." if st["dota_ok"] is None
-             else "Один раз запиши настройки связи в папку Dota."),
-         "buttons": [{"key": "setup", "text": "Настроить заново" if dota_done else "Настроить Dota",
+             i18n.t("win.dota.ok") if dota_done
+             else i18n.t("win.dota.none") if st["dota_ok"] is None
+             else i18n.t("win.dota.todo")),
+         "buttons": [{"key": "setup", "text": i18n.t("win.dota.again" if dota_done else "win.dota.setup"),
                       "enabled": True}]},
-        {"key": "game", "title": "Связь с игрой", "done": connected, "text": st["gsi"], "buttons": []},
+        {"key": "game", "title": i18n.t("win.game"), "done": connected, "text": st["gsi"], "buttons": []},
     ]
     todo = [step for step in steps[:2] if not step["done"]]
     for step in steps:
         for n, button in enumerate(step["buttons"]):
             button["primary"] = bool(todo) and step is todo[0] and n == 0
     if todo:
-        summary = "Осталось настроить: " + ", ".join(step["title"] for step in todo)
+        summary = i18n.t("win.todo", list=", ".join(step["title"] for step in todo))
     elif connected:
-        summary = "Dota на связи — панель работает."
+        summary = i18n.t("win.connected")
     else:
-        summary = "Всё готово. Зайди в матч — панель появится сама."
+        summary = i18n.t("win.ready")
     low_f, high_f, _ = STEPS["font"]
     low_a, high_a, _ = STEPS["alpha"]
     alpha = round(form["alpha"] * 100)
     rows = [
-        {"kind": "toggle", "key": "capture", "title": "Пики врагов до горна", "on": form["capture"],
-         "text": "Читает верхнюю полосу экрана с портретами героев. Только до горна."},
-        {"kind": "toggle", "key": "winprob", "title": "Шанс победы", "on": form["winprob"],
-         "text": "Оценка по драфту и счёту — рядом с крипами."},
-        {"kind": "toggle", "key": "usage", "title": "Отправлять обезличенную статистику", "on": form.get("usage", True),
-         "text": "Версия, был ли оверлей в матче, ошибки. Без адресов и данных компьютера."},
-        {"kind": "stepper", "key": "font", "title": "Размер панели", "value": str(form["font"]),
+        {"kind": "toggle", "key": "capture", "title": i18n.t("win.row.capture"), "on": form["capture"],
+         "text": i18n.t("win.row.capture.text")},
+        {"kind": "toggle", "key": "winprob", "title": i18n.t("win.row.winprob"), "on": form["winprob"],
+         "text": i18n.t("win.row.winprob.text")},
+        {"kind": "toggle", "key": "usage", "title": i18n.t("win.row.usage"), "on": form.get("usage", True),
+         "text": i18n.t("win.row.usage.text")},
+        {"kind": "stepper", "key": "font", "title": i18n.t("win.row.font"), "value": str(form["font"]),
          "down": form["font"] > low_f, "up": form["font"] < high_f},
-        {"kind": "stepper", "key": "alpha", "title": "Непрозрачность", "value": "%d %%" % alpha,
+        {"kind": "stepper", "key": "alpha", "title": i18n.t("win.row.alpha"), "value": i18n.t("win.pct", n=alpha),
          "down": alpha > low_a, "up": alpha < high_a},
+        {"kind": "lang", "key": "lang", "title": i18n.t("win.row.lang"), "value": st.get("lang") or i18n.lang()},
     ]
     restart = None
     if st["restart"]:
         ready = st["idle"] and not st["busy"] and not st["checking"]
-        restart = {"key": "restart", "text": "Перезапустить" if ready else "После матча", "enabled": ready,
+        restart = {"key": "restart", "text": i18n.t("win.restart" if ready else "win.restart.later"), "enabled": ready,
                    "primary": False}
     return {"summary": summary, "ready": not todo, "steps": steps, "rows": rows,
-            "overlay_note": notes.get("overlay") or (RESTART_NOTE if st["restart"] else ""), "restart": restart,
-            "version": "Версия %s · %s" % (st["version"], notes.get("update") or "стабильный канал"),
-            "check": {"key": "check", "text": "Проверить обновления", "primary": False,
+            "overlay_note": notes.get("overlay") or (i18n.t("win.restart_note") if st["restart"] else ""),
+            "restart": restart,
+            "version": i18n.t("win.version", v=st["version"], note=notes.get("update") or i18n.t("win.channel")),
+            "check": {"key": "check", "text": i18n.t("win.check"), "primary": False,
                       "enabled": not st["checking"] and not st["pending"]}}
 
 
@@ -261,8 +279,8 @@ class Panel:
         self.profile = None
         self.busy = False
         self.close_requested = False
-        self.notes = {"steam": "Проверяем привязку Steam…"}
-        self.gsi_text = WAITING
+        self.notes = {"steam": i18n.t("win.note.steam")}
+        self.gsi_text = i18n.t("win.waiting")
         self.dota_ok = dota_configured(client.settings["gsi_port"], client.gsi_token)
         self.form = {key: client.settings[key] for key in ("capture", "winprob", "usage", "font", "alpha")}
         self.at_start = dict(self.form)
@@ -297,7 +315,8 @@ class Panel:
                 "notes": self.notes, "form": self.form,
                 "restart": any(self.form[k] != self.at_start[k] for k in self.form if k != "usage"),  # usage — сразу
                 "idle": self.idle(), "checking": self.client.checking, "pending": self.client.pending,
-                "version": VERSION, "matchend": self.matchend.status() if self.matchend else None}
+                "version": VERSION, "matchend": self.matchend.status() if self.matchend else None,
+                "lang": i18n.lang()}
 
     def refresh(self):
         view = panel_view(self.state())
@@ -328,20 +347,20 @@ class Panel:
                     account.unlink(client.server, client.token_path)
                     profile = None
                 elif action == "link" and not account.link(client.server, client.token_path, "DotaImprove", show):
-                    message = "Вход не завершён. Запроси новый код и повтори."
+                    message = i18n.t("win.note.nologin")
                 else:
                     profile = account.profile(client.server, client.token_path)
             except account.Unlinked:
                 profile = None
             except (OSError, ValueError):
-                message = "Сервер входа недоступен. Попробуй ещё раз."
+                message = i18n.t("win.note.noserver")
             client.messages.put(("steam-result", (profile, message)))
 
         threading.Thread(target=work, daemon=True, name="steam-link").start()
 
     # --- действия ---
     def sign_in(self):
-        self.notes["steam"] = "Запрашиваем код устройства…"
+        self.notes["steam"] = i18n.t("win.note.code_req")
         self.run_account("link")
 
     def sign_out(self):
@@ -360,9 +379,21 @@ class Panel:
                 return
             gsi_setup.install(dirs, port, token)
             self.dota_ok = dota_configured(port, token, dirs)
-            self.notes["dota"] = "Настройки записаны. Добавь -gamestateintegration и перезапусти Dota."
+            self.notes["dota"] = i18n.t("win.note.written")
         except (OSError, ValueError) as exc:
-            self.notes["dota"] = f"Не удалось настроить связь. {exc}"
+            self.notes["dota"] = i18n.t("win.note.setup_fail", exc=explain(exc))
+
+    def set_lang(self, lang):
+        """Выбор языка в окне: действует сразу (окно и оверлей — один процесс) и запоминается в settings.json."""
+        if lang not in i18n.LANGS:
+            return
+        i18n.set_lang(lang)
+        self.notes = {key: None for key in self.notes if key != "steam"} | {"steam": self.notes.get("steam")}
+        try:
+            self.client.settings = settings.save(str(self.client.profile / "settings.json"),
+                                                 {**self.client.settings, "lang": lang})
+        except OSError:
+            self.notes["overlay"] = i18n.t("win.note.save_fail")
 
     def toggle(self, key):
         self.form[key] = not self.form[key]
@@ -377,14 +408,14 @@ class Panel:
         saved = {key: self.client.settings[key] for key in self.form}
         if any(not settings.SPEC[key][1](value) for key, value in self.form.items()):
             self.form.update(saved)
-            self.notes["overlay"] = "Размер панели от 8 до 40, непрозрачность от 20 до 100 %."
+            self.notes["overlay"] = i18n.t("win.note.range")
             return False
         try:
             self.client.settings = settings.save(str(self.client.profile / "settings.json"),
                                                  {**self.client.settings, **self.form})
         except OSError:
             self.form.update(saved)
-            self.notes["overlay"] = "Не удалось сохранить настройки. Попробуй ещё раз."
+            self.notes["overlay"] = i18n.t("win.note.save_fail")
             return False
         self.notes["overlay"] = None
         return True
@@ -397,7 +428,7 @@ class Panel:
         self.root.destroy()
 
     def check_now(self):
-        self.notes["update"] = "проверяем обновления…"
+        self.notes["update"] = i18n.t("win.note.checking")
         self.client.check_updates(manual=True)
 
     def act(self, action):
@@ -407,6 +438,8 @@ class Panel:
             simple[action]()
         elif action.startswith("toggle:"):
             self.toggle(action[7:])
+        elif action.startswith("lang:"):
+            self.set_lang(action[5:])
         elif action[-1:] in "+-" and action[:-1] in STEPS:
             self.step(action[:-1], 1 if action.endswith("+") else -1)
         else:
@@ -427,10 +460,12 @@ class Panel:
             kind, data = self.client.messages.get_nowait()
             if kind == "steam-code":
                 code, url = data
-                self.notes["steam"] = f"Код {code}. Сверь его в браузере и подтверди привязку."
+                self.notes["steam"] = i18n.t("win.note.code", code=code)
                 webbrowser.open(url + "?" + urllib.parse.urlencode({"code": code}))
             elif kind == "steam-result":
                 was_linked, (self.profile, message) = self.profile is not None, data
+                if self.profile and self.client.settings.get("lang") == "auto":
+                    i18n.set_lang(i18n.resolve("auto", self.profile.get("lang")))  # язык аккаунта с сервера
                 if self.profile and not was_linked and self.matchend:
                     self.matchend.flush()  # привязали (или проверили при старте): отправить накопленное
                 self.busy = False
@@ -440,9 +475,9 @@ class Panel:
                 self.client.checking = False
                 self.client.pending = version
                 if version:
-                    self.notes["update"] = f"версия {version} готова, установится между матчами"
+                    self.notes["update"] = i18n.t("win.note.ready", v=version)
                 elif manual:
-                    self.notes["update"] = "новой версии нет"
+                    self.notes["update"] = i18n.t("win.note.latest")
                 else:
                     self.notes.pop("update", None)
             elif kind == "update":
@@ -454,7 +489,7 @@ class Panel:
             self.root.destroy()
             return
         if self.gsi_status is not None:
-            self.gsi_text = self.gsi_status() or WAITING
+            self.gsi_text = self.gsi_status() or i18n.t("win.waiting")
         if self.matchend and self.profile:
             self.matchend.retry()
         self.client.tick(self.idle() and not self.busy)
@@ -536,7 +571,7 @@ class Panel:
                              width=W - 2 * pad))[3]
 
         y += round(18 * k)
-        self.text(pad, y, "ПОДКЛЮЧЕНИЕ", label_f, DIM)
+        self.text(pad, y, i18n.t("win.label.connect"), label_f, DIM)
         y += self.line_h(label_f) + round(6 * k)
         top = y
         for n, step in enumerate(view["steps"]):
@@ -555,7 +590,7 @@ class Panel:
         self.card(pad, top, W - pad, y, CARD, LINE)
 
         y += round(18 * k)
-        self.text(pad, y, "ПАНЕЛЬ В ИГРЕ", label_f, DIM)
+        self.text(pad, y, i18n.t("win.label.panel"), label_f, DIM)
         y += self.line_h(label_f) + round(6 * k)
         top = y
         for n, row in enumerate(view["rows"]):
@@ -575,6 +610,22 @@ class Panel:
                 kx = right - gap - knob if row["on"] else right - sw + gap
                 c.create_oval(kx, cy - knob / 2, kx + knob, cy + knob / 2, fill=BG if row["on"] else MUTED, outline="")
                 self.hits.append((x, y - round(6 * k), right, bottom + round(6 * k), "toggle:" + row["key"]))
+            elif row["kind"] == "lang":
+                bottom = y + max(self.line_h(name_f), round(26 * k))
+                cy = (y + bottom) / 2
+                self.text(x, cy, row["title"], name_f, TEXT, anchor="w")
+                pill_f = self.font(9, True)
+                pill_w, gap = round(44 * k), round(6 * k)
+                half = (self.line_h(pill_f) + round(12 * k)) / 2
+                x1 = right
+                for code in reversed(i18n.LANGS):
+                    on = code == row["value"]
+                    c.create_polygon(rounded_points(x1 - pill_w, cy - half, x1, cy + half, round(7 * k)), smooth=True,
+                                     fill=LINE if on else CARD, outline=MUTED if on else LINE)  # золото — только у главной кнопки
+                    self.text(x1 - pill_w / 2, cy, code.upper(), pill_f, TEXT if on else DIM, anchor="center")
+                    self.hits.append((x1 - pill_w, cy - half, x1, cy + half, "lang:" + code))
+                    x1 -= pill_w + gap
+                bottom = max(bottom, cy + half)
             else:
                 box, value_w = round(26 * k), round(58 * k)
                 bottom = y + max(self.line_h(name_f), box)

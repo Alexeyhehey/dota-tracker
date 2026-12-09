@@ -76,7 +76,8 @@ function setup(responses = [], api = {}) {
   const history = { urls: [], replaceState(_state, _title, url) { this.urls.push(url); } };
   const load = new Function("document", "localStorage", "fetch", "location", "history",
     app + "\nreturn { S, viewMatch, viewMatches, viewAb, viewHome, viewHero, viewAccount, viewDraft, setNav, render, loadMe, " +
-    "checkReply, footer, setSleep: (f) => { sleep = f; } };");
+    "checkReply, footer, RU, EN, t, tn, pickLang, useLang, setLang, langSwitch, getLang: () => LANG, fmt, dt, pct, " +
+    "setSleep: (f) => { sleep = f; } };");
   const ui = load(document, localStorage, fetch, location, history);
   const delays = [];
   ui.setSleep(async (sec) => { delays.push(sec); });
@@ -492,7 +493,7 @@ test("Шапка — статический режим: ни входа, ни к
   const t = setup();
   await t.loadMe();
   assert.equal(t.S.server, false);
-  assert.equal(nav(t).textContent, "");
+  assert.equal(nav(t).textContent, "RUEN");  // только переключатель языка: ни входа, ни кабинета
   assert.doesNotMatch(t.viewAccount().textContent, /Выйти|Обновить матчи/);
   assert.equal(t.calls.length, 1);
 });
@@ -962,7 +963,7 @@ test("Кабинет — выгрузка чаще трёх раз в час: с
   assert.match(root.textContent, /не чаще трёх раз в час/);
 });
 
-test("Строки кабинета идут через t(ключ, текст)", () => {
+test("Строки кабинета идут через t(ключ)", () => {
   const src = readFileSync(__dirname + "/../docs/app.js", "utf8");
   for (const key of ["vis.title", "pool.title", "data.title", "del.ask", "pool.max"]) assert.ok(src.includes('t("' + key + '"'), key);
 });
@@ -1027,4 +1028,160 @@ test("Статистика — goal_shown один раз на свою цель
     other.viewMatch("1");
     assert.deepEqual(usageCalls(other), []);
   });
+});
+
+/* ---------- язык: русский и английский ---------- */
+const CYR = /[А-Яа-яЁё]/;
+const placeholders = (text) => (String(text).match(/\{\w+\}/g) || []).sort().join();
+
+test("Язык — у en есть все ключи ru и наоборот, формы и подстановки совпадают", () => {
+  const { RU, EN } = setup();
+  assert.deepEqual(Object.keys(EN).sort(), Object.keys(RU).sort());
+  for (const key of Object.keys(RU)) {
+    assert.equal(Array.isArray(RU[key]), Array.isArray(EN[key]), key);
+    if (Array.isArray(RU[key])) {
+      assert.equal(RU[key].length, 3, key);  // по-русски три формы числительного
+      assert.equal(EN[key].length, 2, key);
+      assert.equal(placeholders(RU[key][0]), placeholders(EN[key][0]), key);
+    } else assert.equal(placeholders(RU[key]), placeholders(EN[key]), key);
+    assert.doesNotMatch([EN[key]].flat().join(" "), CYR, key + ": английский текст без русских букв");
+  }
+});
+
+test("Язык — сторож: русских строк интерфейса мимо словаря в app.js нет", () => {
+  const src = readFileSync(__dirname + "/../docs/app.js", "utf8");
+  const a = src.indexOf("/* i18n:ru:begin */"), b = src.indexOf("/* i18n:en:end */");
+  assert.ok(a > 0 && b > a);
+  const code = (src.slice(0, a) + src.slice(b)).replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
+  const bad = code.split("\n").filter((line) => CYR.test(line.replace(/(^|\s)\/\/.*$/, "")) && !line.includes("i18n-data"));
+  assert.deepEqual(bad, [], "русская строка мимо словаря RU: заведи ключ в RU и EN и бери его через t(\"ключ\")");
+});
+
+test("Язык — выбор: аккаунт, затем сохранённый выбор, затем язык браузера (ru/uk/be/kk — русский)", () => {
+  const t = setup();
+  const was = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const browser = (language) => Object.defineProperty(globalThis, "navigator", { value: { language }, configurable: true });
+  try {
+    browser("en-US");
+    assert.equal(t.pickLang(), "en");
+    for (const lang of ["ru-RU", "uk-UA", "be", "kk-KZ"]) { browser(lang); assert.equal(t.pickLang(), "ru", lang); }
+    browser("de-DE");
+    assert.equal(t.pickLang(), "en");
+    t.stored.set("dt_lang", "ru");
+    assert.equal(t.pickLang(), "ru");
+    t.stored.set("dt_lang", "xx");
+    assert.equal(t.pickLang(), "en");
+    t.S.me = { lang: "ru" };
+    t.stored.set("dt_lang", "en");
+    assert.equal(t.pickLang(), "ru", "у вошедшего язык аккаунта сильнее браузера");
+  } finally { was ? Object.defineProperty(globalThis, "navigator", was) : delete globalThis.navigator; }
+});
+
+test("Язык — числительные: русские формы 1 / 2–4 / 5+ и 11–14, английские 1 / остальное", () => {
+  const t = setup();
+  t.useLang("ru");
+  assert.deepEqual([1, 2, 5, 11, 21, 22, 25].map((n) => t.tn("n.games", n)),
+    ["1 игра", "2 игры", "5 игр", "11 игр", "21 игра", "22 игры", "25 игр"]);
+  t.useLang("en");
+  assert.deepEqual([0, 1, 2, 5].map((n) => t.tn("n.games", n)), ["0 games", "1 game", "2 games", "5 games"]);
+});
+
+test("Язык — числа и даты: запятая и «%» с пробелом по-русски, точка и «%» вплотную по-английски", () => {
+  const t = setup();
+  t.useLang("ru");
+  assert.equal(t.fmt(1.5), "1,5");
+  assert.equal(t.pct(1, 2), "50 %");
+  assert.match(t.dt(1700000000, true), /^\d\d\.\d\d\.\d{4}/);
+  t.useLang("en");
+  assert.equal(t.fmt(1.5), "1.5");
+  assert.equal(t.pct(1, 2), "50%");
+  assert.match(t.dt(1700000000, true), /Nov 2023/);
+});
+
+test("Язык — переключатель RU/EN: язык страницы, localStorage, cookie; у вошедшего — PUT настроек", async () => {
+  const t = await server({ ...me, name: "Remi", lang: "ru", pool: [] }, { "PUT /api/me/settings": { json: { user: { lang: "en" } } } });
+  global.window = { scrollTo() {}, addEventListener() {} };
+  t.document.documentElement = { lang: "ru" };
+  t.document.cookie = "";
+  try {
+    t.location.hash = "#/";
+    t.setNav("home");
+    const sw = find(t.byId.acct, (n) => n.className === "lang-switch");
+    assert.deepEqual(sw.childNodes.map((b) => [b.textContent, b.attrs["aria-pressed"]]), [["RU", "true"], ["EN", "false"]]);
+    t.setLang("en");
+    await tick();
+    assert.equal(t.getLang(), "en");
+    assert.equal(t.document.documentElement.lang, "en");
+    assert.equal(t.stored.get("dt_lang"), "en");
+    assert.match(t.document.cookie, /^lang=en;/);
+    // после перерисовки может уйти и событие статистики visit — смотрим последний запрос кабинета
+    assert.deepEqual(t.calls.filter((c) => c.url !== "/api/usage").at(-1), { url: "/api/me/settings", method: "PUT", body: { lang: "en" } });
+    assert.equal(t.S.me.lang, "en");
+    assert.equal(button(t.byId.acct, "EN").attrs["aria-pressed"], "true");
+  } finally { delete global.window; }
+});
+
+// Данные для английского: серверные тексты идут парой (text / text_en, label / label_en).
+function englishData(t) {
+  t.S.p.profile = { name: "Remi" };
+  t.S.p.updated = 1700000000;
+  t.S.p.overview = { games: 3, wins: 1, decided: 2, mmr: { est: 3000, anchor: 2900, target: 3100, medal: "Archon III", medal_floor: 2800,
+    medal_ceil: 3000, w: 4, l: 3, wr30: 0.55, per_game: 25, games_needed: 8, note: "оценка ниже", note_en: "estimate was below", est_raw: 2950 } };
+  t.S.p.heroes[67] = { games: 12, wins: 6, decided: 12, last10: [5, 10], avg: { last10: { gpm: 480 } },
+    goals: [{ key: "lh10", label: "Крипы к 10-й минуте", label_en: "Last hits by minute 10", target: 48, target_note: "медиана профи",
+      target_note_en: "pro median", norm: 60, norm_note: "лучшая четверть профи", norm_note_en: "pro top quarter", step_note: "ступень",
+      step_note_en: "step 1 of 2", value: 40, n: 5, more: true, ok: false },
+    { key: "d", label: "Смертей за игру", label_en: "Deaths per game", target: 4, target_note: "личная цель", target_note_en: "personal goal",
+      value: 3, n: 1, more: false, ok: true }],
+    series: [{ t: 1700000000, d: 5, gpm: 400, lh10: 40, lh20: 90, lh30: 150, core: 18, win: true }], items: [["radiance", 5, 3, 18]],
+    matchups: [[8, 3, 1]] };
+  t.S.c.cfg_heroes[67] = { core: "radiance" };
+  Object.assign(t.S.p.matches[0], { t: 1700000000, k: 2, d: 9, a: 5, dur: 1800, gpm: 380, xpm: 500, lh: 175, dn: 5, lh5: [10, 21, 45, 101],
+    ranked: true, parsed: true, items: [], buys: {}, flags: [{ id: "R-DEATHS", sev: "bad", text: "Девять смертей.", text_en: "9 deaths.", ev: {} },
+      { id: "R-CS10", sev: "warn", text: "Крипы к 10-й: 21.", text_en: "Last hits at 10 min: 21.", ev: { pro_p50: 51 } }] });
+}
+
+test("Английский — страницы сайта без русских букв, а русские тексты данных заменены на text_en", async () => {
+  const t = await server({ ...me, name: "Remi", lang: "en", pool: [], devices: [] });
+  englishData(t);
+  t.S.draft = structuredClone(DRAFT);
+  t.S.draft.playbook_en = { "R-INVIS": { "*": ["Buy Dust before the first fight."], 67: ["Haunt after Dust."] } };
+  t.useLang("en");
+  global.window = { scrollTo() {}, addEventListener() {} };
+  try {
+    const pages = {
+      home: t.viewHome(), hero: t.viewHero("67"), matches: t.viewMatches(new URLSearchParams()), match: t.viewMatch("1"),
+      draft: t.viewDraft(new URLSearchParams("e=93,26")), account: t.viewAccount(), ab: t.viewAb(),
+    };
+    for (const [name, root] of Object.entries(pages)) assert.doesNotMatch(root.textContent, CYR, name + ": " + root.textContent.match(/.{0,30}[А-Яа-яЁё]+.{0,30}/)?.[0]);
+    assert.match(pages.match.textContent, /9 deaths\./);
+    assert.match(pages.hero.textContent, /Last hits by minute 10/);
+    assert.match(pages.draft.textContent, /Buy Dust before the first fight/);
+    assert.match(pages.draft.textContent, /invisibility: Slark/);
+    t.location.hash = "#/";
+    t.render();
+    assert.doesNotMatch(t.byId.nav.textContent + t.byId.acct.textContent, CYR);
+    assert.equal(t.document.title, "DotaImprove — Remi — overview");
+    t.footer();
+    assert.doesNotMatch(t.byId.foot.textContent, CYR);
+  } finally { delete global.window; }
+});
+
+test("Английский — старые данные без text_en показываются по-русски, а не пустыми", () => {
+  const t = setup();
+  t.useLang("en");
+  Object.assign(t.S.p.matches[0], { d: 9, k: 1, a: 1, flags: [{ id: "R-CS10", sev: "warn", text: "Крипы к 10-й: 21.", ev: { pro_p50: 51 } }] });
+  assert.match(t.viewMatch("1").textContent, /Крипы к 10-й: 21\./);
+});
+
+test("Английский — разбор своим ключом просит ответ по-английски и принимает английские слова", async () => {
+  const good = JSON.stringify({ summaryRu: "You lost: 10 deaths.", goals: [{ ruleId: "R-DEATHS", actionRu: "Wait for their stuns.", whyRu: "You died 10 deaths." }],
+    abstain: false });
+  const t = setup([good]);
+  t.useLang("en");
+  const bad = t.checkReply(JSON.stringify({ summaryRu: "You lost with 7 deaths.", goals: [{ ruleId: "R-DEATHS", actionRu: "Wait.", whyRu: "Ok." }], abstain: false }), facts);
+  assert.equal(bad.c.numbers, 0, "число смертей из английского текста сверяется с фактами");
+  assert.equal(bad.c.result, 1);
+  const wrong = t.checkReply(JSON.stringify({ summaryRu: "You won the game.", goals: [{ ruleId: "R-DEATHS", actionRu: "Wait.", whyRu: "Ok." }], abstain: false }), facts);
+  assert.equal(wrong.c.result, 0, "исход «поражение» нельзя назвать победой по-английски");
 });

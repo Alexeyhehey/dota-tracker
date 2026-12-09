@@ -11,10 +11,11 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import i18n  # noqa: E402
 import paths  # noqa: E402
 
 ROOT = paths.ROOT
-from rules import GOAL_LEVELS, pro_lh_at  # noqa: E402
+from rules import GOAL_LEVELS, GOAL_LEVELS_EN, pro_lh_at  # noqa: E402
 
 PORT = 3010
 CHECKPOINTS = (5, 10, 15, 20, 25, 30)
@@ -31,30 +32,33 @@ HERO_IDS = {
     "legion_commander": 104,
     "phantom_assassin": 44,
 }
-ITEM_NAMES = {
-    "radiance": "Радиант",
-    "bfury": "Баттл Фьюри",
-    "blink": "Блинк",
-    "manta": "Манта",
-    "black_king_bar": "БКБ",
-}
-MINUTE_NAMES = {
-    5: "Пять",
-    10: "Десять",
-    15: "Пятнадцать",
-    20: "Двадцать",
-    25: "Двадцать пять",
-    30: "Тридцать",
-}
+def item_name(core):
+    """Название предмета для озвучки на языке тренера; незнакомый предмет читается как есть."""
+    key = "coach.item." + str(core)
+    return i18n.t(key) if key in i18n.RU else core
+
+
+def minute_name(minute):
+    return i18n.t("coach.min.%d" % minute)
 PRE_GAME = "DOTA_GAMERULES_STATE_PRE_GAME"
 POST_GAME = "DOTA_GAMERULES_STATE_POST_GAME"
+# Голос по языку тренера. Русский — Microsoft Irina (ru-RU), как раньше. Английский — любой установленный en-голос
+# (en-US в приоритете). Нет голоса нужного языка — тренер молчит и пишет ошибку озвучки: русский голос, читающий
+# английский текст, хуже тишины.
 POWERSHELL_SCRIPT = """
 Add-Type -AssemblyName System.Speech
 $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$voice = $s.GetInstalledVoices() | Where-Object {
-    $_.VoiceInfo.Name -like 'Microsoft Irina*' -and $_.VoiceInfo.Culture.Name -eq 'ru-RU'
-} | Select-Object -First 1
-if (-not $voice) { throw 'Microsoft Irina (ru-RU) is not installed' }
+$all = @($s.GetInstalledVoices() | Where-Object { $_.Enabled })
+if ($env:DOTA_COACH_LANG -eq 'en') {
+    $voice = ($all | Where-Object { $_.VoiceInfo.Culture.Name -eq 'en-US' } | Select-Object -First 1)
+    if (-not $voice) { $voice = ($all | Where-Object { $_.VoiceInfo.Culture.Name -like 'en-*' } | Select-Object -First 1) }
+    if (-not $voice) { throw 'No English (en-*) voice is installed' }
+} else {
+    $voice = ($all | Where-Object {
+        $_.VoiceInfo.Name -like 'Microsoft Irina*' -and $_.VoiceInfo.Culture.Name -eq 'ru-RU'
+    } | Select-Object -First 1)
+    if (-not $voice) { throw 'Microsoft Irina (ru-RU) is not installed' }
+}
 $s.SelectVoice($voice.VoiceInfo.Name)
 $s.Rate = 1
 $s.Volume = 100
@@ -71,6 +75,7 @@ def load_json(path):
 def speak(text):
     env = os.environ.copy()
     env["DOTA_COACH_TEXT"] = text
+    env["DOTA_COACH_LANG"] = i18n.lang()
     subprocess.run(
         ["powershell", "-NoProfile", "-NonInteractive", "-Command", POWERSHELL_SCRIPT],
         env=env,
@@ -99,7 +104,7 @@ class VoiceQueue:
                     return
                 speak(text)
             except Exception as exc:
-                print("Ошибка озвучки: %s" % exc, file=sys.stderr)
+                print("Ошибка озвучки: %s" % exc, file=sys.stderr)  # i18n-ok: журнал
             finally:
                 self.queue.task_done()
 
@@ -210,11 +215,11 @@ class Coach:
                 if target is None:
                     continue
                 if last_hits >= target:
-                    phrase = "%s минут. Крипов %d — %s, так держать." % (
-                        MINUTE_NAMES[minute], last_hits, ("не ниже медианы профи", "уровень лучшей четверти профи")[level])
+                    phrase = i18n.t("coach.pass", minute=minute_name(minute), lh=last_hits,
+                                    level=i18n.t("coach.pass.%d" % level))
                 else:
-                    phrase = "%s минут. Крипов %d, цель %d — %s." % (
-                        MINUTE_NAMES[minute], last_hits, target, GOAL_LEVELS[level])
+                    phrase = i18n.t("coach.fail", minute=minute_name(minute), lh=last_hits, target=target,
+                                    level=(GOAL_LEVELS_EN if i18n.lang() == "en" else GOAL_LEVELS)[level])
                 self.say(phrase)
 
             hero_bench = self.bench.get("heroes", {}).get(str(hero_id)) or {}
@@ -223,8 +228,7 @@ class Coach:
             if (not self.core_reminded and timing is not None and minute_time >= timing + CORE_GRACE_MIN
                     and core not in items):
                 self.core_reminded = True
-                self.say("%s опаздывает: у профи он к %d-й минуте." % (
-                    ITEM_NAMES.get(core, core), round(timing)))
+                self.say(i18n.t("coach.core", item=item_name(core), n=round(timing)))
 
             if game_state == POST_GAME and not self.post_game_logged:
                 self.post_game_logged = True
@@ -236,15 +240,15 @@ class Coach:
         hero = (self.config.get("heroes", {}).get(str(self.hero_id)) or {}).get("name", str(self.hero_id))
         checkpoints = []
         for minute, result in sorted(self.checkpoint_results.items()):
-            text = "%d мин: %d" % (minute, result["last_hits"])
+            text = "%d мин: %d" % (minute, result["last_hits"])  # i18n-ok: журнал
             if result["target"] is not None:
                 text += "/%d" % result["target"]
             checkpoints.append(text)
-        results = " | ".join(checkpoints) or "контрольных точек нет"
+        results = " | ".join(checkpoints) or "контрольных точек нет"  # i18n-ok: журнал
         os.makedirs(os.path.dirname(self.log_path), exist_ok=True)
         trim_log(self.log_path)
         with open(self.log_path, "a", encoding="utf-8") as f:
-            f.write("матч %s | герой %s | %s\n" % (self.match_id or "—", hero, results))
+            f.write("матч %s | герой %s | %s\n" % (self.match_id or "—", hero, results))  # i18n-ok: журнал
 
 
 def handle_request(client_ip, body, coach, token=None):
@@ -353,11 +357,13 @@ def test_sequence():
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Голосовой тренер Dota 2 GSI")
+    parser = argparse.ArgumentParser(description="Голосовой тренер Dota 2 GSI")  # i18n-ok: справка разработчика
     group = parser.add_mutually_exclusive_group()
-    group.add_argument("--test", action="store_true", help="прогнать встроенную последовательность без сервера и голоса")
-    group.add_argument("--say", metavar="TEXT", help="проверить голос Microsoft Irina")
+    group.add_argument("--test", action="store_true", help="прогнать встроенную последовательность без сервера и голоса")  # i18n-ok
+    group.add_argument("--say", metavar="TEXT", help="проверить голос Microsoft Irina")  # i18n-ok: справка разработчика
+    parser.add_argument("--lang", choices=i18n.LANGS, default=None, help="voice language (default: Windows language)")
     args = parser.parse_args()
+    i18n.set_lang(args.lang or i18n.system_lang())
     if args.test:
         test_sequence()
         return
@@ -368,7 +374,7 @@ def main():
         return
     coach = Coach(say=voice.say)
     server = GSIServer(("127.0.0.1", PORT), coach, token=os.environ.get("DOTA_GSI_TOKEN"))
-    print("GSI-тренер слушает http://127.0.0.1:%d/" % PORT)
+    print("GSI-тренер слушает http://127.0.0.1:%d/" % PORT)  # i18n-ok: консоль
     try:
         server.serve_forever()
     except KeyboardInterrupt:

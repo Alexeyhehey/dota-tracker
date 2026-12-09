@@ -2,9 +2,7 @@
 const REPO = "Alexeyhehey/dota-tracker";
 const CDN = "https://cdn.cloudflare.steamstatic.com";
 const LEGACY_HERO_ORDER = ["67", "8", "104", "44"];
-const SEV = { bad: "Плохо", warn: "Внимание", good: "Хорошо", info: "Справка" };
 // bench.json: lh = [p50, p75, p90], gpm = [p50, p75] турнирных матчей OpenDota
-const P50 = "медиана профи", P75 = "лучшая четверть профи";
 const MEDALS = ["Herald", "Guardian", "Crusader", "Archon", "Legend", "Ancient", "Divine", "Immortal"];
 function medal(rt) {
   const t = Math.floor(rt / 10), s = rt % 10;
@@ -14,10 +12,816 @@ function medal(rt) {
 const S = { idx: null, player: null, p: null, c: null, bench: null, ai: null, votes: null, draft: null, aiIn: null,
   server: false, me: null, sv: null };
 
-/* ---------- строки интерфейса ---------- */
-// Строки кабинета идут через t(ключ, русский текст): следующий этап положит английские в STRINGS по ключу.
-const STRINGS = {};
-const t = (key, ru) => STRINGS[key] ?? ru;
+/* ---------- язык и строки интерфейса ---------- */
+// Все строки интерфейса — в словарях RU и EN ниже и только через t(ключ, {параметры}); русский — запасной язык.
+const LANGS = ["ru", "en"];
+const LANG_KEY = "dt_lang";
+const CIS_LANGS = ["ru", "uk", "be", "kk"];  // русскоязычным по умолчанию — русский, остальным — английский
+let LANG = "ru";
+/* i18n:ru:begin */
+const RU = {
+  "sev.bad": "Плохо",
+  "sev.warn": "Внимание",
+  "sev.good": "Хорошо",
+  "sev.info": "Справка",
+  "pro.p50": "медиана профи",
+  "pro.p75": "лучшая четверть профи",
+  "loading": "Загружаем статистику матчей…",
+  "outcome.unknown": "Исход неизвестен",
+  "outcome.win": "Победа",
+  "outcome.loss": "Поражение",
+  "hero.fallback": "Герой {id}",
+  "vote.equal": "равны",
+  "vote.variant": "вариант {v}",
+  "vote.login": "Войдите через Steam, чтобы проголосовать",
+  "vote.yours": "Ваш голос: {v}",
+  "vote.which": "Какой разбор лучше?",
+  "vote.A": "Вариант A",
+  "vote.B": "Вариант B",
+  "vote.eq": "Равны",
+  "vote.fail": "Не удалось отправить голос, попробуйте ещё раз.",
+  "chart.default": "График",
+  "chart.empty": "Нет данных для графика",
+  "chart.avg": " · среднее по 5 играм: {v}",
+  "home.title": "Обзор",
+  "home.last": "Последний матч",
+  "home.open": "Открыть разбор",
+  "home.inthis": "в этой игре",
+  "mmr.est": "Оценка MMR",
+  "mmr.medal": "Медаль",
+  "mmr.range": "диапазон {a}–{b}",
+  "mmr.from": "от {a}",
+  "mmr.lobby": "Средний MMR лобби",
+  "mmr.lobby.all": "по рейтинговым матчам",
+  "mmr.lobby.n": "по {n} из последних 10 рейтинговых",
+  "mmr.progress": "Прогресс от {a} к {b}",
+  "mmr.start": "старт {a}",
+  "mmr.goal": "цель {a}",
+  "fact.wl": "победы / поражения в рейтинге с якоря",
+  "fact.wr30": "винрейт последних 30 рейтинговых",
+  "fact.pergame": "MMR за игру",
+  "fact.decided": "победы / матчи с известным исходом",
+  "mmr.rawnote": "{note} (по счёту игр было бы {raw}).",
+  "mmr.unranked": "Неранговых игр после якоря: {n}. Они MMR не меняют.",
+  "mmr.reached": "Цель достигнута.",
+  "mmr.games": "До цели при текущем винрейте: примерно {n} игр.",
+  "mmr.nodata": "Пока недостаточно данных для прогноза.",
+  "mmr.nogain": "При таком винрейте прогнозируемого прироста нет.",
+  "hc.games": "Игры",
+  "hc.wr": "Винрейт",
+  "hc.last10": "Последние 10",
+  "hc.last10v": "{a} из {b} ({p})",
+  "hc.gpm10": "GPM, последние 10",
+  "hc.goals": "Целей выполнено",
+  "hc.goalsv": "{a} из {b}",
+  "home.last20": "Последние 20 игр",
+  "strip.w": "В",
+  "strip.l": "П",
+  "home.stripnote": "В — победа, П — поражение; последняя игра слева.",
+  "home.more": "Рейтинг по лобби, винрейт и карточки героев.",
+  "fact.gold": "GPM: убийства / фарм",
+  "detail.show": "Показать подробно",
+  "nav.heroes": "Герои",
+  "hero.nodata": "По этому герою нет данных.",
+  "n.games": ["{n} игра", "{n} игры", "{n} игр"],
+  "hero.sub": "{games}, винрейт {wr}, последние 10: {a} из {b}",
+  "goals.title": "Цели",
+  "gh.goal": "Цель",
+  "gh.now": "Сейчас",
+  "gh.need": "Нужно",
+  "gh.state": "Состояние",
+  "goal.left.none": "не выполнено",
+  "goal.left.more": "осталось {n}",
+  "goal.left.less": "нужно меньше на {n}",
+  "goal.ok": "выполнено",
+  "goal.work": "в работе · {left}",
+  "goal.na": "нет данных",
+  "goal.last5": "последние 5",
+  "goal.bymatches": ["по {n} матчу", "по {n} матчам", "по {n} матчам"],
+  "goal.pre": "цель: ",
+  "goal.min": "не меньше",
+  "goal.max": "не больше",
+  "goal.sub": "{pre}{dir} {target}{note} · сейчас ({sample}) {value}",
+  "goal.normnote": " · {name} {value}",
+  "legend.avg5": "среднее по 5 играм",
+  "chart.lh": "Крипы к {m}-й минуте",
+  "chart.deaths": "Смерти за игру",
+  "goal.personal": "личная цель",
+  "lower.better": "ниже — лучше",
+  "chart.core": "Минута предмета: {item}",
+  "chart.core.def": "ключевой",
+  "unit.min": " мин",
+  "items.title": "Предметы",
+  "th.item": "Предмет",
+  "th.games": "Игр",
+  "th.wr": "Винрейт",
+  "th.avgmin": "Ср. минута",
+  "mu.worst": "Худшие враги",
+  "mu.best": "Лучшие враги",
+  "mu.few": "Пока мало игр: нужно минимум 2 против одного героя.",
+  "th.hero": "Герой",
+  "matches.title": "Матчи",
+  "matches.none": "Матчей пока нет. Проверьте, что общедоступная история матчей включена в Dota 2.",
+  "filters.aria": "Фильтры матчей",
+  "filter.all": "Все герои",
+  "filter.ranked": "Только рейтинг",
+  "matches.shown": "Показано {a} из {b}",
+  "matches.empty": "Под фильтр ничего не подошло. Сбросьте фильтр: «Все герои».",
+  "matches.legend": "Флаги: красный — плохо, оранжевый — внимание, зелёный — хорошо, синий — справка.",
+  "th.date": "Дата",
+  "th.result": "Итог",
+  "th.time": "Время",
+  "th.cs": "Крипы / дены",
+  "th.rating": "Рейтинг",
+  "th.flags": "Флаги",
+  "th.action": "Действие",
+  "review.link": "Разбор",
+  "review.aria": "Разбор матча",
+  "badge.ranked": "рейтинг",
+  "badge.normal": "обычная",
+  "matches.more": "Длительность, крипы, GPM, рейтинг и отметки разбора по каждому матчу.",
+  "ai.variant": "Вариант {k}",
+  "ai.none": "Разбора по этому варианту нет.",
+  "ai.notready": "Вариант пока не готов.",
+  "ai.failed": "Вариант не прошёл проверку ответа.",
+  "ai.score": "Оценка: {v}",
+  "ai.abstain": "Вариант воздержался от разбора.",
+  "hero.more": "Графики по играм, предметы и герои, против которых идёт лучше и хуже.",
+  "ai.step": "Вариант {k}…",
+  "ai.err.check": "вариант {k} не прошёл проверку ответа: {why}",
+  "ai.retry": "Вариант {k}: ответ не прошёл проверку, пробую ещё раз ({n} из 3)…",
+  "chk.json": "не JSON",
+  "chk.schema": "не та структура",
+  "chk.rule_ids": "чужие правила",
+  "chk.numbers": "числа не из фактов",
+  "chk.length": "слишком длинно",
+  "chk.priority": "не тот приоритет",
+  "chk.result": "перепутан исход",
+  "err.nolink": "{name} не отвечает или не пускает запросы из браузера",
+  "err.key": "ключ не подошёл ({s})",
+  "err.limit": "лимит запросов {name}{reset}, попробуйте позже",
+  "err.limit.reset": ", до сброса {n} с",
+  "wait.limit": "Лимит запросов {name}, жду {n} с…",
+  "wait.down": "{name} временно недоступен ({s}), жду {n} с…",
+  "key.ph.saved": "можно использовать сохранённый ключ",
+  "key.ph.new": "вставьте API-ключ",
+  "key.run": "Разобрать",
+  "key.save": "Сохранить ключ",
+  "key.forget": "Забыть ключ",
+  "key.help.pre": "Бесплатный ключ: ",
+  "key.help.post": ". Ключ уходит только в выбранный сервис прямо из вашего браузера; на наш сайт и в репозиторий он не попадает.",
+  "key.need": "Вставьте ключ.",
+  "key.saved.local": "Ключ сохранён в этом браузере.",
+  "key.saved.session": "Ключ сохранён до закрытия страницы.",
+  "key.intro.run": "Разберите катку своим ключом прямо здесь:",
+  "key.intro": "Ключ для разбора катки своей моделью:",
+  "key.remember": " запомнить ключ в этом браузере",
+  "key.footer": "Ключ для разбора",
+  "ai.local": "Разбор сделан в вашем браузере вашим ключом и виден только здесь.",
+  "ai.quiet.noparse": "Предупреждений нет. Для проверки крипов по минутам и таймингов предметов нужен разобранный реплей.",
+  "ai.quiet": "Предупреждений по доступным данным нет.",
+  "replay.parsed": "Реплей разобран",
+  "replay.basic": "Базовые данные",
+  "ai.fail": "Не получилось: {e}",
+  "ai.again": "Разобрать всё равно",
+  "ai.calm": "Правила не нашли в этой катке проблем, поэтому сам разбор не появится. Его можно запросить своим ключом:",
+  "ai.ask": "Разбор этой катки можно сделать своим ключом:",
+  "ai.heroes": "Разбор делается для героев: {list}.",
+  "ai.notyet": "Разбор ещё не сделан. Факты для разбора в браузере публикуются только для 15 последних каток.",
+  "ng.deaths": "Перед входом в драку проверь, какие станы враг уже потратил. Закончи следующую игру с числом смертей не больше {n}.",
+  "ng.farm": "Добей хотя бы {n} крипов к {m}-й минуте.",
+  "ng.item": "Попробуй собрать {item} не позднее {n} мин.",
+  "ng.gpm": "В следующей игре на этом герое попробуй вернуться к своей норме — {n} GPM.",
+  "ng.cmp": "После следующей игры на этом герое сравни число смертей с этой игрой ({n}).",
+  "ng.fallback": "Отметь в следующей игре число добитых крипов к 10-й минуте.",
+  "obs.deaths": "Смертей за матч — {n}.",
+  "obs.kda": "Убийства / смерти / помощь — {kda}.",
+  "obs.gpm": "Золото в минуту — {n} GPM.",
+  "obs.lh": "Добито крипов за матч — {n}.",
+  "goalcard.title": "Цель на следующую игру",
+  "goalcard.goal": "цель",
+  "miss.both": "Крипы по минутам и тайминги покупок пока недоступны.",
+  "miss.buys": "Тайминги покупок пока недоступны.",
+  "miss.farm": "Крипы по минутам пока недоступны.",
+  "review.nostats": "Статистика матча пока недоступна.",
+  "match.nf": "Матч не найден. Вернитесь к списку матчей.",
+  "match.back": "К списку матчей",
+  "match.review": "Разбор матча",
+  "match.more": "Все числа, график крипов, покупки, предметы врагов и разбор ИИ.",
+  "mf.kda": "убийства / смерти / помощь",
+  "mf.dur": "длительность",
+  "mf.cs": "крипы / дены",
+  "mf.party": "размер группы",
+  "mf.medal": "медаль (OpenDota)",
+  "mf.lh": "крипы: ты / {hero}",
+  "mf.nw": "нетворс: ты / {hero}",
+  "match.lite": "Для этого матча сохранены только базовые данные.",
+  "flags.title": "Флаги",
+  "flags.none": "Флагов нет.",
+  "chart.minute": "{m}-я минута: {y} крипов",
+  "legend.you": "ты",
+  "cs.title": "Крипы по минутам",
+  "cs.note": "Медиана профи — турнирные игры на этом герое: половина профи к этой минуте добивает больше.",
+  "buys.title": "Покупки по минутам",
+  "buy.comp": " · возможный компонент для {item} к {m}-й",
+  "buy.gone": " · отсутствует в итоговом инвентаре",
+  "final.title": "Итоговые предметы",
+  "nodata": "Нет данных.",
+  "enemies.title": "Враги и их предметы",
+  "ab.extra": "Дополнительный разбор ИИ (A/B)",
+  "draft.title": "Драфт",
+  "draft.nodata": "Данных драфта пока нет: файл draft.json появится после ближайшего обновления.",
+  "draft.nopool": "Добавьте героев в пул, чтобы получить рекомендации.",
+  "draft.lead": "Отметь героев врага — скажу, кого из твоих брать и что собрать.",
+  "draft.enemies.aria": "Герои врага",
+  "draft.add": "Добавить врага",
+  "draft.clear": "Очистить",
+  "draft.notfound": "Героя «{name}» не нашёл. Выбери имя из списка.",
+  "draft.dup": "{name} уже среди врагов.",
+  "draft.remove.aria": "Убрать: {name}",
+  "draft.remove": "Убрать",
+  "draft.slot": "Враг {n}",
+  "draft.ph": "Имя героя",
+  "draft.full": "Все пять врагов указаны",
+  "draft.type": "Начни печатать и выбери имя из списка. Enter берёт первое совпадение.",
+  "draft.empty": "Добавь хотя бы одного героя врага.",
+  "draft.taken": "Все герои из твоего пула уже заняты.",
+  "draft.pick": "Кого брать",
+  "draft.take": "Бери {name}",
+  "draft.adv": "преимущество против этих врагов",
+  "draft.advnote": "Число — на сколько чаще обычного герой побеждает каждого из этих врагов, в сумме. Считается по твоим играм и играм профи; это не шанс победы.",
+  "draft.picks": "Твои герои против этого пика",
+  "draft.group.aria": "Герой для разбора",
+  "draft.picknote": "Нажми на героя — ниже будут его матчапы и сборка.",
+  "draft.vs": "{name} против каждого",
+  "draft.th.me": "Личные матчи",
+  "draft.th.pro": "Профи",
+  "draft.th.total": "Итог",
+  "draft.danger": "опасен",
+  "draft.wg": "Личные матчи и профи: побед / игр.",
+  "draft.build": "Что собрать",
+  "draft.core": "Основа",
+  "draft.how": "Как играть",
+  "draft.notips": "Для этой комбинации советов нет.",
+  "draft.more": "победы и игры по каждому матчапу — твои и у профи, надёжность оценок",
+  "trust.pro": "только профи",
+  "trust.pro.t": "Своих игр против этих героев нет: оценка только по играм профи.",
+  "trust.few": "мало своих игр",
+  "trust.few.t": "Своих игр против этих героев: {n}. Оценка в основном по играм профи.",
+  "trust.own": "своих игр: {n}",
+  "trust.own.t": "Оценка по твоим играм и играм профи.",
+  "why.evasion": "уклонение",
+  "why.invis": "невидимость",
+  "why.control": "много контроля",
+  "why.heal": "лечение",
+  "why.phys": "физический урон",
+  "why.lock": "одиночный контроль",
+  "imp.title": "Импорт матчей",
+  "imp.updated": "Данные на странице от {d}.",
+  "imp.lastpre": "Последний матч начался ",
+  "imp.check": "Проверяем состояние импорта…",
+  "imp.sync": "Обновить матчи",
+  "imp.reload": "Перезагрузить страницу",
+  "imp.started": "Сбор запущен, обновите страницу через минуту.",
+  "imp.often": "Обновлять можно не чаще раза в минуту.",
+  "imp.fail": "Не получилось запустить сбор ({s}).",
+  "imp.offline": "Нет связи с сервером.",
+  "imp.unknown": "Состояние импорта неизвестно.",
+  "imp.queued": "Идёт сбор матчей из OpenDota.",
+  "imp.followup": "Ждём свежий матч или его реплей из OpenDota.",
+  "imp.first": "Первый импорт ещё не завершён.",
+  "imp.empty": "OpenDota пока не вернул матчи.",
+  "imp.done": "Последний импорт завершён.",
+  "imp.err.source": "Источник данных OpenDota сейчас не отвечает.",
+  "imp.err.failed": "Не получилось собрать матчи.",
+  "imp.err.retry": " Повторим сами.",
+  "acct.title": "Кабинет",
+  "acct.login.pre": "Чтобы открыть кабинет, ",
+  "acct.login": "войдите через Steam",
+  "acct.static": "Кабинет есть только на сервере DotaImprove.",
+  "acct.foreign": "Это чужая страница. ",
+  "acct.mine": "Перейти в свой кабинет",
+  "acct.profile": "Профиль",
+  "acct.player": "Игрок",
+  "acct.nomedal": "Медаль неизвестна",
+  "acct.steam": "Профиль Steam",
+  "acct.app": "Приложение для Windows",
+  "acct.dl": "Скачать установщик",
+  "acct.linkcode": "Привязать по коду",
+  "acct.appnote": "Запустите установщик, привяжите Steam и нажмите «Настроить Dota». Затем перезапустите игру.",
+  "acct.devices": "Привязанные устройства",
+  "acct.nodev": "Устройств нет.",
+  "acct.unlink": "Отвязать",
+  "acct.unlinkfail": "Не получилось отвязать устройство.",
+  "acct.linked": "привязано {d}",
+  "acct.keytitle": "Ключ для разбора",
+  "acct.logout": "Выйти",
+  "acct.logoutfail": "Не удалось выйти, попробуйте ещё раз.",
+  "acct.account": "Аккаунт",
+  "vis.title": "Кто видит мой профиль",
+  "pool.title": "Мои герои",
+  "data.title": "Мои данные",
+  "vis.public": "Все",
+  "vis.link": "По ссылке",
+  "vis.private": "Только я",
+  "vis.public.hint": "Страницу с вашими матчами может открыть любой.",
+  "vis.link.hint": "Страницу видите вы и те, кому вы дали ссылку.",
+  "vis.private.hint": "Страницу видите только вы и ваше приложение.",
+  "vis.share": "Ссылка: ",
+  "vis.fail": "Не получилось сохранить, попробуйте ещё раз.",
+  "pool.manual": "Свой список: ",
+  "pool.auto": "Подбираем сами — до 5 героев, на которых вы чаще играли за 60 дней: ",
+  "pool.empty": "появятся после импорта матчей.",
+  "pool.edit": "Выбрать своих",
+  "pool.reset": "Вернуть автоподбор",
+  "pool.saved": "Сохранено. Цели по новым героям появятся после следующего импорта.",
+  "pool.fail": "Не получилось сохранить список героев.",
+  "pool.nocat": "Список героев сейчас недоступен, попробуйте позже.",
+  "pool.max": "Можно выбрать не больше {n} героев.",
+  "pool.save": "Сохранить",
+  "data.export": "Скачать мои данные",
+  "data.queued": "Готовим архив. Обновите страницу через минуту — здесь появится ссылка.",
+  "data.often": "Архив можно запросить не чаще трёх раз в час.",
+  "data.fail": "Не получилось запросить архив.",
+  "data.zip": "Архив готов — скачать (до {date})",
+  "data.wait": "Архив готовится…",
+  "data.wait2": "Новый архив готовится…",
+  "del.button": "Удалить аккаунт",
+  "del.yes": "Да, удалить",
+  "del.no": "Отмена",
+  "del.done": "Аккаунт и все данные будут стёрты {date}. Передумали — просто войдите через Steam до этого срока.",
+  "del.login": "Войти и отменить",
+  "del.fail": "Не получилось удалить аккаунт, попробуйте ещё раз.",
+  "del.ask": "Удалить аккаунт? Матчи, цели, разборы и привязки приложений сотрутся через 7 дней. Вы сразу выйдете на всех устройствах.",
+  "data.hint": "Архив со всем, что сервис хранит о вас: матчи, цели, разборы, голоса. Ссылка живёт сутки.",
+  "del.undo": "Отменить удаление",
+  "del.undone": "Удаление отменено.",
+  "del.fail2": "Не получилось отменить удаление.",
+  "ab.exp": "Эксперимент {id}: два варианта разбора катки, оба строятся вашим ключом в браузере.",
+  "ab.prompt": "Промпт: {v}",
+  "ab.model": "Модель: {v}",
+  "ab.login": "Войдите через Steam, чтобы голосовать и видеть счёт",
+  "ab.fa": "вариант A",
+  "ab.fb": "вариант B",
+  "ab.mine": "Ваши голоса",
+  "ab.all": "Все игроки",
+  "ab.minemat": "Ваши голоса по матчам",
+  "ab.novotes": "Вы ещё не голосовали. Откройте катку с предупреждениями, нажмите «Разобрать» и выберите лучший вариант.",
+  "ab.th.match": "Матч",
+  "ab.th.vote": "Голос",
+  "ab.title": "A/B-эксперимент разборов",
+  "ab.old": "старые голоса без привязки к паре: {n}",
+  "ab.nodata": "Данных эксперимента пока нет: разборы ещё не публиковались.",
+  "ab.nopairs": "Сопоставимых опубликованных пар пока нет.",
+  "ab.avg": "средняя оценка",
+  "ab.withreview": "матчей с разбором",
+  "ab.abst": "воздержался",
+  "ab.votes": "голосов",
+  "ab.parsed": "разобранные реплеи",
+  "ab.unparsed": "матчи без полного разбора реплея",
+  "ab.header": "Эксперимент {id} · {rv} · {group} · Голосов «равны»: {n}",
+  "ab.matches": "Матчи",
+  "ab.nomatches": "Пока нет разобранных матчей.",
+  "ab.error": "ошибка",
+  "ab.abstshort": "воздерж.",
+  "nav.player": "Игрок",
+  "nav.home": "Обзор",
+  "nav.sections": "Разделы",
+  "nav.detail": "Подробно",
+  "nav.detail.on": "Сейчас показано всё. Нажмите, чтобы оставить только итог и цель.",
+  "nav.detail.off": "Сейчас только итог и цель. Нажмите, чтобы показать числа, графики и разбор ИИ.",
+  "nav.login": "Войти через Steam",
+  "nav.account": "Кабинет",
+  "lang.label": "Язык",
+  "page.fail": "Не удалось построить страницу: {e}. Обновите страницу.",
+  "title.hero": "герой",
+  "title.matches": "матчи",
+  "title.match": "матч",
+  "title.draft": "драфт",
+  "title.ab": "A/B",
+  "title.account": "кабинет",
+  "title.home": "обзор",
+  "foot.updated": "Обновлено {d}",
+  "foot.source": "Источник: OpenDota",
+  "foot.bench": "; эталоны профи: {s}",
+  "foot.rules": "Версия правил: {v}",
+  "init.fail.pre": "Не удалось загрузить статистику матчей. Проверьте соединение и ",
+  "init.fail.link": "обновите страницу",
+};
+/* i18n:ru:end */
+/* i18n:en:begin */
+const EN = {
+  "sev.bad": "Bad",
+  "sev.warn": "Warning",
+  "sev.good": "Good",
+  "sev.info": "Info",
+  "pro.p50": "pro median",
+  "pro.p75": "pro top quarter",
+  "loading": "Loading match stats…",
+  "outcome.unknown": "Result unknown",
+  "outcome.win": "Win",
+  "outcome.loss": "Loss",
+  "hero.fallback": "Hero {id}",
+  "vote.equal": "equal",
+  "vote.variant": "variant {v}",
+  "vote.login": "Sign in with Steam to vote",
+  "vote.yours": "Your vote: {v}",
+  "vote.which": "Which review is better?",
+  "vote.A": "Variant A",
+  "vote.B": "Variant B",
+  "vote.eq": "Equal",
+  "vote.fail": "Couldn't send the vote, please try again.",
+  "chart.default": "Chart",
+  "chart.empty": "No data for the chart",
+  "chart.avg": " · 5-game average: {v}",
+  "home.title": "Overview",
+  "home.last": "Latest match",
+  "home.open": "Open review",
+  "home.inthis": "this game",
+  "mmr.est": "MMR estimate",
+  "mmr.medal": "Medal",
+  "mmr.range": "range {a}–{b}",
+  "mmr.from": "from {a}",
+  "mmr.lobby": "Average lobby MMR",
+  "mmr.lobby.all": "from ranked matches",
+  "mmr.lobby.n": "from {n} of the last 10 ranked",
+  "mmr.progress": "Progress from {a} to {b}",
+  "mmr.start": "start {a}",
+  "mmr.goal": "goal {a}",
+  "fact.wl": "wins / losses in ranked since the anchor",
+  "fact.wr30": "win rate over the last 30 ranked",
+  "fact.pergame": "MMR per game",
+  "fact.decided": "wins / matches with a known result",
+  "mmr.rawnote": "{note} (by game count it would be {raw}).",
+  "mmr.unranked": "Unranked games since the anchor: {n}. They don't change MMR.",
+  "mmr.reached": "Goal reached.",
+  "mmr.games": "To the goal at your current win rate: about {n} games.",
+  "mmr.nodata": "Not enough data for a forecast yet.",
+  "mmr.nogain": "At this win rate no gain is expected.",
+  "hc.games": "Games",
+  "hc.wr": "Win rate",
+  "hc.last10": "Last 10",
+  "hc.last10v": "{a} of {b} ({p})",
+  "hc.gpm10": "GPM, last 10",
+  "hc.goals": "Goals met",
+  "hc.goalsv": "{a} of {b}",
+  "home.last20": "Last 20 games",
+  "strip.w": "W",
+  "strip.l": "L",
+  "home.stripnote": "W — win, L — loss; the latest game is on the left.",
+  "home.more": "Lobby rating, win rate and hero cards.",
+  "fact.gold": "GPM: kills / farm",
+  "detail.show": "Show details",
+  "nav.heroes": "Heroes",
+  "hero.nodata": "No data for this hero.",
+  "n.games": ["{n} game", "{n} games"],
+  "hero.sub": "{games}, win rate {wr}, last 10: {a} of {b}",
+  "goals.title": "Goals",
+  "gh.goal": "Goal",
+  "gh.now": "Now",
+  "gh.need": "Target",
+  "gh.state": "Status",
+  "goal.left.none": "not met",
+  "goal.left.more": "{n} to go",
+  "goal.left.less": "{n} too high",
+  "goal.ok": "met",
+  "goal.work": "in progress · {left}",
+  "goal.na": "no data",
+  "goal.last5": "last 5",
+  "goal.bymatches": ["from {n} match", "from {n} matches"],
+  "goal.pre": "goal: ",
+  "goal.min": "at least",
+  "goal.max": "at most",
+  "goal.sub": "{pre}{dir} {target}{note} · now ({sample}) {value}",
+  "goal.normnote": " · {name} {value}",
+  "legend.avg5": "5-game average",
+  "chart.lh": "Last hits by minute {m}",
+  "chart.deaths": "Deaths per game",
+  "goal.personal": "personal goal",
+  "lower.better": "lower is better",
+  "chart.core": "Item timing: {item}",
+  "chart.core.def": "core item",
+  "unit.min": " min",
+  "items.title": "Items",
+  "th.item": "Item",
+  "th.games": "Games",
+  "th.wr": "Win rate",
+  "th.avgmin": "Avg. minute",
+  "mu.worst": "Worst enemies",
+  "mu.best": "Best enemies",
+  "mu.few": "Not enough games yet: at least 2 against one hero are needed.",
+  "th.hero": "Hero",
+  "matches.title": "Matches",
+  "matches.none": "No matches yet. Check that “Expose Public Match Data” is turned on in Dota 2.",
+  "filters.aria": "Match filters",
+  "filter.all": "All heroes",
+  "filter.ranked": "Ranked only",
+  "matches.shown": "Showing {a} of {b}",
+  "matches.empty": "Nothing matches the filter. Reset it with “All heroes”.",
+  "matches.legend": "Flags: red — bad, orange — warning, green — good, blue — info.",
+  "th.date": "Date",
+  "th.result": "Result",
+  "th.time": "Time",
+  "th.cs": "Last hits / denies",
+  "th.rating": "Rating",
+  "th.flags": "Flags",
+  "th.action": "Action",
+  "review.link": "Review",
+  "review.aria": "Match review",
+  "badge.ranked": "ranked",
+  "badge.normal": "normal",
+  "matches.more": "Duration, last hits, GPM, rating and review flags for every match.",
+  "ai.variant": "Variant {k}",
+  "ai.none": "No review for this variant.",
+  "ai.notready": "This variant isn't ready yet.",
+  "ai.failed": "This variant failed the answer check.",
+  "ai.score": "Score: {v}",
+  "ai.abstain": "This variant abstained from reviewing.",
+  "hero.more": "Per-game charts, items and the heroes you do better and worse against.",
+  "ai.step": "Variant {k}…",
+  "ai.err.check": "variant {k} failed the answer check: {why}",
+  "ai.retry": "Variant {k}: the answer failed the check, trying again ({n} of 3)…",
+  "chk.json": "not JSON",
+  "chk.schema": "wrong structure",
+  "chk.rule_ids": "unknown rules",
+  "chk.numbers": "numbers not from the facts",
+  "chk.length": "too long",
+  "chk.priority": "wrong priority",
+  "chk.result": "result mixed up",
+  "err.nolink": "{name} isn't responding or blocks requests from the browser",
+  "err.key": "the key was rejected ({s})",
+  "err.limit": "{name} rate limit{reset}, try again later",
+  "err.limit.reset": ", resets in {n} s",
+  "wait.limit": "{name} rate limit, waiting {n} s…",
+  "wait.down": "{name} is temporarily unavailable ({s}), waiting {n} s…",
+  "key.ph.saved": "you can use the saved key",
+  "key.ph.new": "paste an API key",
+  "key.run": "Analyze",
+  "key.save": "Save key",
+  "key.forget": "Forget key",
+  "key.help.pre": "Free key: ",
+  "key.help.post": ". The key goes only to the chosen service, straight from your browser; it never reaches our site or the repository.",
+  "key.need": "Paste a key.",
+  "key.saved.local": "Key saved in this browser.",
+  "key.saved.session": "Key saved until you close the page.",
+  "key.intro.run": "Analyze this game with your own key right here:",
+  "key.intro": "Key for analyzing games with your own model:",
+  "key.remember": " remember the key in this browser",
+  "key.footer": "Analysis key",
+  "ai.local": "This review was made in your browser with your key and is visible only here.",
+  "ai.quiet.noparse": "No warnings. Checking last hits by minute and item timings needs a parsed replay.",
+  "ai.quiet": "No warnings from the available data.",
+  "replay.parsed": "Replay parsed",
+  "replay.basic": "Basic data",
+  "ai.fail": "Failed: {e}",
+  "ai.again": "Analyze anyway",
+  "ai.calm": "The rules found no problems in this game, so a review won't appear on its own. You can request one with your own key:",
+  "ai.ask": "You can get a review of this game with your own key:",
+  "ai.heroes": "Reviews are made for these heroes: {list}.",
+  "ai.notyet": "The review isn't done yet. Facts for in-browser analysis are published only for the 15 latest games.",
+  "ng.deaths": "Before you jump into a fight, check which stuns the enemy has already used. Finish the next game with no more than {n} deaths.",
+  "ng.farm": "Get at least {n} last hits by minute {m}.",
+  "ng.item": "Try to have {item} by minute {n}.",
+  "ng.gpm": "In your next game on this hero, try to get back to your usual {n} GPM.",
+  "ng.cmp": "After your next game on this hero, compare your deaths with this one ({n}).",
+  "ng.fallback": "In your next game, note your last hits at minute 10.",
+  "obs.deaths": "Deaths this match: {n}.",
+  "obs.kda": "Kills / deaths / assists: {kda}.",
+  "obs.gpm": "Gold per minute: {n} GPM.",
+  "obs.lh": "Last hits this match: {n}.",
+  "goalcard.title": "Goal for the next game",
+  "goalcard.goal": "goal",
+  "miss.both": "Last hits by minute and purchase timings aren't available yet.",
+  "miss.buys": "Purchase timings aren't available yet.",
+  "miss.farm": "Last hits by minute aren't available yet.",
+  "review.nostats": "Match stats aren't available yet.",
+  "match.nf": "Match not found. Go back to the match list.",
+  "match.back": "Back to matches",
+  "match.review": "Match review",
+  "match.more": "All the numbers, the last-hit chart, purchases, enemy items and the AI review.",
+  "mf.kda": "kills / deaths / assists",
+  "mf.dur": "duration",
+  "mf.cs": "last hits / denies",
+  "mf.party": "party size",
+  "mf.medal": "medal (OpenDota)",
+  "mf.lh": "last hits: you / {hero}",
+  "mf.nw": "net worth: you / {hero}",
+  "match.lite": "Only basic data is saved for this match.",
+  "flags.title": "Flags",
+  "flags.none": "No flags.",
+  "chart.minute": "Minute {m}: {y} last hits",
+  "legend.you": "you",
+  "cs.title": "Last hits by minute",
+  "cs.note": "Pro median comes from tournament games on this hero: half of the pros have more last hits by this minute.",
+  "buys.title": "Purchases by minute",
+  "buy.comp": " · possibly a component for {item} by minute {m}",
+  "buy.gone": " · missing from the final inventory",
+  "final.title": "Final items",
+  "nodata": "No data.",
+  "enemies.title": "Enemies and their items",
+  "ab.extra": "Extra AI review (A/B)",
+  "draft.title": "Draft",
+  "draft.nodata": "No draft data yet: draft.json will appear after the next update.",
+  "draft.nopool": "Add heroes to your pool to get recommendations.",
+  "draft.lead": "Mark the enemy heroes and I'll tell you which of yours to pick and what to build.",
+  "draft.enemies.aria": "Enemy heroes",
+  "draft.add": "Add an enemy",
+  "draft.clear": "Clear",
+  "draft.notfound": "Couldn't find the hero “{name}”. Pick a name from the list.",
+  "draft.dup": "{name} is already among the enemies.",
+  "draft.remove.aria": "Remove: {name}",
+  "draft.remove": "Remove",
+  "draft.slot": "Enemy {n}",
+  "draft.ph": "Hero name",
+  "draft.full": "All five enemies are set",
+  "draft.type": "Start typing and pick a name from the list. Enter takes the first match.",
+  "draft.empty": "Add at least one enemy hero.",
+  "draft.taken": "All the heroes in your pool are already taken.",
+  "draft.pick": "Who to pick",
+  "draft.take": "Pick {name}",
+  "draft.adv": "advantage against these enemies",
+  "draft.advnote": "The number is how much more often than usual the hero beats each of these enemies, summed up. It comes from your games and pro games; it is not a win chance.",
+  "draft.picks": "Your heroes against this draft",
+  "draft.group.aria": "Hero to inspect",
+  "draft.picknote": "Click a hero to see their matchups and build below.",
+  "draft.vs": "{name} against each enemy",
+  "draft.th.me": "Your games",
+  "draft.th.pro": "Pros",
+  "draft.th.total": "Total",
+  "draft.danger": "dangerous",
+  "draft.wg": "Your games and pro games: wins / games.",
+  "draft.build": "What to build",
+  "draft.core": "Core",
+  "draft.how": "How to play",
+  "draft.notips": "No tips for this combination.",
+  "draft.more": "wins and games for each matchup, yours and pros', and how reliable the estimates are",
+  "trust.pro": "pros only",
+  "trust.pro.t": "You have no games against these heroes: the estimate comes from pro games only.",
+  "trust.few": "few of your games",
+  "trust.few.t": "Your games against these heroes: {n}. The estimate mostly comes from pro games.",
+  "trust.own": "your games: {n}",
+  "trust.own.t": "The estimate comes from your games and pro games.",
+  "why.evasion": "evasion",
+  "why.invis": "invisibility",
+  "why.control": "lots of control",
+  "why.heal": "healing",
+  "why.phys": "physical damage",
+  "why.lock": "single-target control",
+  "imp.title": "Match import",
+  "imp.updated": "Page data from {d}.",
+  "imp.lastpre": "The latest match started ",
+  "imp.check": "Checking the import status…",
+  "imp.sync": "Update matches",
+  "imp.reload": "Reload the page",
+  "imp.started": "Collection started, refresh the page in a minute.",
+  "imp.often": "You can update at most once a minute.",
+  "imp.fail": "Couldn't start the collection ({s}).",
+  "imp.offline": "No connection to the server.",
+  "imp.unknown": "The import status is unknown.",
+  "imp.queued": "Collecting matches from OpenDota.",
+  "imp.followup": "Waiting for a fresh match or its replay from OpenDota.",
+  "imp.first": "The first import isn't finished yet.",
+  "imp.empty": "OpenDota hasn't returned any matches yet.",
+  "imp.done": "The last import is finished.",
+  "imp.err.source": "The OpenDota data source isn't responding right now.",
+  "imp.err.failed": "Couldn't collect the matches.",
+  "imp.err.retry": " We'll retry on our own.",
+  "acct.title": "Account",
+  "acct.login.pre": "To open your account, ",
+  "acct.login": "sign in with Steam",
+  "acct.static": "The account page exists only on the DotaImprove server.",
+  "acct.foreign": "This is someone else's page. ",
+  "acct.mine": "Go to your account",
+  "acct.profile": "Profile",
+  "acct.player": "Player",
+  "acct.nomedal": "Medal unknown",
+  "acct.steam": "Steam profile",
+  "acct.app": "Windows app",
+  "acct.dl": "Download the installer",
+  "acct.linkcode": "Link by code",
+  "acct.appnote": "Run the installer, link Steam and press “Set up Dota”. Then restart the game.",
+  "acct.devices": "Linked devices",
+  "acct.nodev": "No devices.",
+  "acct.unlink": "Unlink",
+  "acct.unlinkfail": "Couldn't unlink the device.",
+  "acct.linked": "linked {d}",
+  "acct.keytitle": "Analysis key",
+  "acct.logout": "Sign out",
+  "acct.logoutfail": "Couldn't sign out, please try again.",
+  "acct.account": "Account",
+  "vis.title": "Who can see my profile",
+  "pool.title": "My heroes",
+  "data.title": "My data",
+  "vis.public": "Everyone",
+  "vis.link": "Anyone with the link",
+  "vis.private": "Only me",
+  "vis.public.hint": "Anyone can open the page with your matches.",
+  "vis.link.hint": "You and the people you give the link to can see the page.",
+  "vis.private.hint": "Only you and your app can see the page.",
+  "vis.share": "Link: ",
+  "vis.fail": "Couldn't save, please try again.",
+  "pool.manual": "Your own list: ",
+  "pool.auto": "Picked automatically — up to 5 heroes you played most in the last 60 days: ",
+  "pool.empty": "will appear after your matches are imported.",
+  "pool.edit": "Choose my own",
+  "pool.reset": "Back to automatic",
+  "pool.saved": "Saved. Goals for the new heroes will appear after the next import.",
+  "pool.fail": "Couldn't save the hero list.",
+  "pool.nocat": "The hero list is unavailable right now, try again later.",
+  "pool.max": "You can choose at most {n} heroes.",
+  "pool.save": "Save",
+  "data.export": "Download my data",
+  "data.queued": "Preparing the archive. Refresh the page in a minute — the link will appear here.",
+  "data.often": "You can request the archive at most three times an hour.",
+  "data.fail": "Couldn't request the archive.",
+  "data.zip": "Archive ready — download (until {date})",
+  "data.wait": "Preparing the archive…",
+  "data.wait2": "Preparing a new archive…",
+  "del.button": "Delete account",
+  "del.yes": "Yes, delete",
+  "del.no": "Cancel",
+  "del.done": "Your account and all data will be erased on {date}. Changed your mind? Just sign in with Steam before then.",
+  "del.login": "Sign in and cancel",
+  "del.fail": "Couldn't delete the account, please try again.",
+  "del.ask": "Delete your account? Matches, goals, reviews and app links will be erased in 7 days. You'll be signed out on all devices right away.",
+  "data.hint": "An archive of everything the service stores about you: matches, goals, reviews, votes. The link works for a day.",
+  "del.undo": "Cancel deletion",
+  "del.undone": "Deletion cancelled.",
+  "del.fail2": "Couldn't cancel the deletion.",
+  "ab.exp": "Experiment {id}: two variants of a game review, both built with your key in the browser.",
+  "ab.prompt": "Prompt: {v}",
+  "ab.model": "Model: {v}",
+  "ab.login": "Sign in with Steam to vote and see the score",
+  "ab.fa": "variant A",
+  "ab.fb": "variant B",
+  "ab.mine": "Your votes",
+  "ab.all": "All players",
+  "ab.minemat": "Your votes by match",
+  "ab.novotes": "You haven't voted yet. Open a game with warnings, press “Analyze” and pick the better variant.",
+  "ab.th.match": "Match",
+  "ab.th.vote": "Vote",
+  "ab.title": "A/B experiment of reviews",
+  "ab.old": "old votes not tied to a pair: {n}",
+  "ab.nodata": "No experiment data yet: reviews haven't been published.",
+  "ab.nopairs": "No comparable published pairs yet.",
+  "ab.avg": "average score",
+  "ab.withreview": "matches with a review",
+  "ab.abst": "abstained",
+  "ab.votes": "votes",
+  "ab.parsed": "parsed replays",
+  "ab.unparsed": "matches without a full replay parse",
+  "ab.header": "Experiment {id} · {rv} · {group} · “Equal” votes: {n}",
+  "ab.matches": "Matches",
+  "ab.nomatches": "No reviewed matches yet.",
+  "ab.error": "error",
+  "ab.abstshort": "abst.",
+  "nav.player": "Player",
+  "nav.home": "Overview",
+  "nav.sections": "Sections",
+  "nav.detail": "Details",
+  "nav.detail.on": "Everything is shown now. Click to keep only the summary and the goal.",
+  "nav.detail.off": "Only the summary and the goal are shown. Click to show numbers, charts and the AI review.",
+  "nav.login": "Sign in with Steam",
+  "nav.account": "Account",
+  "lang.label": "Language",
+  "page.fail": "Couldn't build the page: {e}. Refresh the page.",
+  "title.hero": "hero",
+  "title.matches": "matches",
+  "title.match": "match",
+  "title.draft": "draft",
+  "title.ab": "A/B",
+  "title.account": "account",
+  "title.home": "overview",
+  "foot.updated": "Updated {d}",
+  "foot.source": "Source: OpenDota",
+  "foot.bench": "; pro benchmarks: {s}",
+  "foot.rules": "Rules version: {v}",
+  "init.fail.pre": "Couldn't load the match stats. Check your connection and ",
+  "init.fail.link": "refresh the page",
+};
+/* i18n:en:end */
+const t = (key, params) => {
+  const s = (LANG === "en" ? EN[key] : RU[key]) ?? RU[key] ?? key;
+  return typeof s === "string" ? s.replace(/\{(\w+)\}/g, (_, name) => params?.[name] ?? "") : key;
+};
+// Числительное: у русского три формы (1 / 2–4 / 5+), у английского две (1 / остальное).
+const tn = (key, n, params) => {
+  const forms = (LANG === "en" ? EN[key] : RU[key]) ?? RU[key];
+  if (!Array.isArray(forms)) return key;
+  const index = { one: 0, few: 1, many: 2, other: forms.length - 1 }[new Intl.PluralRules(LANG).select(n)];
+  return forms[Math.min(index, forms.length - 1)].replace(/\{(\w+)\}/g, (_, name) => (name === "n" ? n : params?.[name] ?? ""));
+};
+function pickLang() {
+  if (LANGS.includes(S.me?.lang)) return S.me.lang;
+  const saved = lsGet(LANG_KEY);
+  if (LANGS.includes(saved)) return saved;
+  const nav = typeof navigator === "undefined" ? "" : String(navigator.language || "");
+  return !nav || CIS_LANGS.includes(nav.slice(0, 2).toLowerCase()) ? "ru" : "en";
+}
+function useLang(lang) {
+  LANG = lang;
+  if (document.documentElement) document.documentElement.lang = lang;
+}
 
 /* ---------- утилиты ---------- */
 function h(tag, cls, text) {
@@ -33,16 +837,21 @@ function add(parent, ...kids) {
 function fmt(n, d) {
   if (!Number.isFinite(n)) return "—";
   if (d == null) d = Number.isInteger(n) ? 0 : 1;
-  return n.toFixed(d).replace(".", ",");
+  const text = n.toFixed(d);
+  return LANG === "ru" ? text.replace(".", ",") : text;
 }
-const outcomeText = (win) => win == null ? "Исход неизвестен" : win ? "Победа" : "Поражение";
-const pct = (w, g, d = 0) => (g ? fmt((w / g) * 100, d) + " %" : "—");
+const outcomeText = (win) => t(win == null ? "outcome.unknown" : win ? "outcome.win" : "outcome.loss");
+const pct = (w, g, d = 0) => (g ? fmt((w / g) * 100, d) + (LANG === "ru" ? " %" : "%") : "—");
 const dur = (s) => s == null ? "—" : Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
-const dt = (t, long) => t == null ? "—" :
-  new Date(t * 1000).toLocaleString("ru-RU", long
-    ? { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }
-    : { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-const dshort = (t) => new Date(t * 1000).toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" });
+const LOCALE = { ru: "ru-RU", en: "en-GB" };
+const dateOptions = (long) => {
+  const time = { hour: "2-digit", minute: "2-digit" };
+  if (LANG === "ru") return long ? { day: "2-digit", month: "2-digit", year: "numeric", ...time } : { day: "2-digit", month: "2-digit", ...time };
+  return long ? { day: "numeric", month: "short", year: "numeric", ...time } : { day: "numeric", month: "short", ...time };
+};
+const dt = (ts, long) => ts == null ? "—" : new Date(ts * 1000).toLocaleString(LOCALE[LANG], dateOptions(long));
+const dshort = (ts) => new Date(ts * 1000).toLocaleDateString(LOCALE[LANG],
+  LANG === "ru" ? { day: "2-digit", month: "2-digit" } : { day: "numeric", month: "short" });
 function link(href, text, cls, ext) {
   const a = h("a", cls, text);
   a.href = href;
@@ -65,21 +874,23 @@ function img(kind, key, cls) {
   else i.hidden = true;
   return i;
 }
-const heroName = (id) => (S.c.heroes[id] ? S.c.heroes[id][0] : "Герой " + id);
+const heroName = (id) => (S.c.heroes[id] ? S.c.heroes[id][0] : t("hero.fallback", { id }));
 const itemName = (k) => (S.c.items[k] ? S.c.items[k][0] : k);
 function heroCell(id) {
   const s = h("span", "cell");
   add(s, img("heroes", id, "himg"), h("span", null, heroName(id)));
   return s;
 }
+const gtext = (g, field) => (LANG === "en" && g[field + "_en"]) || g[field];  // тексты целей: по-английски, если сервер их дал
+const ftext = (f) => (LANG === "en" && f.text_en) || f.text;                  // и текст флага
 const kfmt = (x) => (x >= 1000 ? (x / 1000).toFixed(1) + "k" : String(x));
-const fact = (v, t) => add(h("div"), h("b", "num", v), h("span", null, t));
+const fact = (v, label) => add(h("div"), h("b", "num", v), h("span", null, label));
 // Золото за матч: от убийств героев и от фарма (крипы + лес), в GPM; только у разобранных реплеев.
 function goldFact(m) {
   const g = m.gsrc;
   if (!g || !m.dur) return null;
   const min = m.dur / 60;
-  return fact(`${Math.round(g.kill / min)} / ${Math.round(g.farm / min)}`, "GPM: убийства / фарм");
+  return fact(`${Math.round(g.kill / min)} / ${Math.round(g.farm / min)}`, t("fact.gold"));
 }
 function iconFig(key, label) {
   const f = h("figure");
@@ -120,7 +931,7 @@ function detailButton(text, cls) {
   });
   return b;
 }
-const detailInvite = (what) => add(h("p", "more"), detailButton("Показать подробно", "more-btn"), h("span", "muted", what));
+const detailInvite = (what) => add(h("p", "more"), detailButton(t("detail.show"), "more-btn"), h("span", "muted", what));
 // Доля пути до цели для полоски: 100 — цель достигнута, в какую бы сторону она ни была.
 function closeness(now, target) {
   if (!Number.isFinite(now) || !Number.isFinite(target)) return 0;
@@ -165,21 +976,21 @@ async function loadMe() {
   if (!record(S.sv?.votes)) S.sv = { votes: {}, totals: {} };
   if (!record(S.sv.totals)) S.sv.totals = {};
 }
-const voteText = (v) => v === "=" ? "равны" : "вариант " + v;
+const voteText = (v) => v === "=" ? t("vote.equal") : t("vote.variant", { v });
 // Голосование за свои два разбора: после успеха выбор выделен и его можно поменять.
 function voteBlock(id, mine) {
   const box = h("div", "votes");
   box.style.marginTop = "12px";
-  if (!own()) return add(box, link("/auth/steam", "Войдите через Steam, чтобы проголосовать"));
+  if (!own()) return add(box, link("/auth/steam", t("vote.login")));
   const label = h("span", "muted"), msg = h("span", "muted"), btns = [];
   const paint = () => {
     const v = S.sv.votes[id]?.value;
-    label.textContent = v ? "Ваш голос: " + voteText(v) : "Какой разбор лучше?";
+    label.textContent = v ? t("vote.yours", { v: voteText(v) }) : t("vote.which");
     btns.forEach(([k, b]) => b.setAttribute("aria-pressed", String(k === v)));
   };
   add(box, label);
-  [["A", "Вариант A"], ["B", "Вариант B"], ["=", "Равны"]].forEach(([k, t]) => {
-    const b = h("button", "vote", t);
+  [["A", "vote.A"], ["B", "vote.B"], ["=", "vote.eq"]].forEach(([k, name]) => {
+    const b = h("button", "vote", t(name));
     b.addEventListener("click", async () => {
       msg.textContent = "";
       const exp = S.aiIn?.exp;
@@ -192,7 +1003,7 @@ function voteBlock(id, mine) {
         tot[k] = (tot[k] || 0) + 1;
         S.sv.votes[id] = { value: k, exp };
         paint();
-      } catch { msg.textContent = "Не удалось отправить голос, попробуйте ещё раз."; }
+      } catch { msg.textContent = t("vote.fail"); }
     });
     btns.push([k, b]);
     box.append(b);
@@ -247,10 +1058,10 @@ function lineChart(o) {
   const W = 560, H = 230, L = 40, R = 46, T = 22, B = 28;
   const pts = (o.points || []).filter((p) => p.y != null).sort((a, b) => a.x - b.x);
   const lines = o.lines || [], ticks = o.xTicks || [], second = o.series?.points || [];
-  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": o.label || "График" });
+  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": o.label || t("chart.default") });
   const wrap = add(h("div", "chart-wrap"), svg);
   if (!pts.length) {
-    svg.append(sv("text", { x: W / 2, y: H / 2, class: "empty" }, "Нет данных для графика"));
+    svg.append(sv("text", { x: W / 2, y: H / 2, class: "empty" }, t("chart.empty")));
     return wrap;
   }
   const avg = o.ma !== false && pts.length > 2;
@@ -261,7 +1072,7 @@ function lineChart(o) {
   const step = niceStep((hi - lo) / 3);
   lo = Math.floor(lo / step) * step;
   hi = Math.ceil((hi + (hi - lo) * 0.04) / step) * step;
-  const xv = [...pts.map((p) => p.x), ...second.map((p) => p.x), ...ticks.map((t) => t.x)];
+  const xv = [...pts.map((p) => p.x), ...second.map((p) => p.x), ...ticks.map((tick) => tick.x)];
   let x0 = Math.min(...xv), x1 = Math.max(...xv);
   if (x0 === x1) { x0 -= 1; x1 += 1; }
   const sx = (x) => L + ((x - x0) / (x1 - x0)) * (W - L - R);
@@ -275,9 +1086,9 @@ function lineChart(o) {
     svg.append(sv("line", { x1: L, x2: W - R, y1: sy(v), y2: sy(v), class: "grid-l" }));
     svg.append(sv("text", { x: L - 8, y: sy(v) + 4, "text-anchor": "end" }, fmt(v, step < 1 ? 1 : 0)));
   }
-  ticks.forEach((t, i) => svg.append(sv("text", {
-    x: sx(t.x), y: H - 8, "text-anchor": i === 0 ? "start" : i === ticks.length - 1 ? "end" : "middle",
-  }, t.label)));
+  ticks.forEach((tick, i) => svg.append(sv("text", {
+    x: sx(tick.x), y: H - 8, "text-anchor": i === 0 ? "start" : i === ticks.length - 1 ? "end" : "middle",
+  }, tick.label)));
   if (shown.length > 1) {
     const path = shown.map((p) => p.px + "," + p.py).join(" ");
     svg.append(sv("polygon", { class: "area", points: `${shown[0].px},${sy(lo)} ${path} ${shown.at(-1).px},${sy(lo)}` }));
@@ -295,7 +1106,7 @@ function lineChart(o) {
   });
   svg.append(sv("circle", { cx: last.px, cy: last.py, r: 4.5, class: "end" }));
   texts.push(sv("text", { x: last.px + 9, y: last.py + 4, class: "val" }, round(last.v)));
-  texts.forEach((t) => svg.append(t));
+  texts.forEach((text) => svg.append(text));
   // наведение: ближайшая точка, вертикаль и подсказка с её значениями
   const cross = sv("line", { y1: T, y2: H - B, class: "cross", visibility: "hidden" });
   const hot = sv("circle", { r: 5, class: "hot", visibility: "hidden" });
@@ -310,7 +1121,7 @@ function lineChart(o) {
     const other = second.find((q) => q.x === p.x);
     for (const [k, v] of [["x1", p.px], ["x2", p.px], ["visibility", "visible"]]) cross.setAttribute(k, v);
     for (const [k, v] of [["cx", p.px], ["cy", sy(p.y)], ["visibility", "visible"]]) hot.setAttribute(k, v);
-    tip.textContent = (p.title || fmt(p.y)) + (avg ? ` · среднее по 5 играм: ${round(p.v)}` : "")
+    tip.textContent = (p.title || fmt(p.y)) + (avg ? t("chart.avg", { v: round(p.v) }) : "")
       + (other ? ` · ${o.series.name}: ${fmt(other.y)}` : "");
     tip.className = "chart-tip" + (p.px < W * 0.3 ? " at-left" : p.px > W * 0.7 ? " at-right" : "");
     tip.style.left = p.px / W * 100 + "%";
@@ -342,7 +1153,7 @@ function viewHome() {
   const o = S.p.overview, m = o.mmr, root = h("div");
   const pr = S.p.profile;
   if (pr?.name) root.append(add(h("h1", "who-name"), avatar(pr.avatar, 32), h("span", null, pr.name)));
-  else root.append(h("h1", null, "Обзор"));
+  else root.append(h("h1", null, t("home.title")));
   const latest = S.p.matches[0];
   const full = detailed();
   if (latest?.id != null) {
@@ -350,40 +1161,39 @@ function viewHome() {
       h("span", latest.win == null ? "muted" : latest.win ? "win" : "loss", outcomeText(latest.win)),
       Number.isFinite(latest.t) ? h("span", "muted num", dt(latest.t, true)) : null);
     root.append(add(h("section", "panel overview-latest"),
-      add(h("div", "overview-latest-head"), add(h("div"), h("h2", null, "Последний матч"), summary),
-        link("#/match/" + latest.id, "Открыть разбор", "btn")),
-      goalCard(reviewOf(latest).goal, "в этой игре", latest.id)));
+      add(h("div", "overview-latest-head"), add(h("div"), h("h2", null, t("home.last")), summary),
+        link("#/match/" + latest.id, t("home.open"), "btn")),
+      goalCard(reviewOf(latest).goal, t("home.inthis"), latest.id)));
   }
   const card = h("section", "panel");
   const top = h("div", "mmr");
   const est = h("div");
-  add(est, h("div", "muted", "Оценка MMR"), h("div", "big num", fmt(m.est, 0)));
-  add(top, est, add(h("div"), h("div", "muted", "Медаль"), h("div", null, m.medal || "—"),
+  add(est, h("div", "muted", t("mmr.est")), h("div", "big num", fmt(m.est, 0)));
+  add(top, est, add(h("div"), h("div", "muted", t("mmr.medal")), h("div", null, m.medal || "—"),
     m.medal_floor != null ? h("div", "muted num", m.medal_ceil != null
-      ? "диапазон " + fmt(m.medal_floor, 0) + "–" + fmt(m.medal_ceil, 0) : "от " + fmt(m.medal_floor, 0)) : null));
-  if (full && m.lobby_mmr) add(top, add(h("div"), h("div", "muted", "Средний MMR лобби"), h("div", "num", fmt(m.lobby_mmr, 0)),
-    h("div", "muted num", m.lobby_n == null
-      ? "по рейтинговым матчам" : `по ${m.lobby_n} из последних 10 рейтинговых`)));
+      ? t("mmr.range", { a: fmt(m.medal_floor, 0), b: fmt(m.medal_ceil, 0) }) : t("mmr.from", { a: fmt(m.medal_floor, 0) })) : null));
+  if (full && m.lobby_mmr) add(top, add(h("div"), h("div", "muted", t("mmr.lobby")), h("div", "num", fmt(m.lobby_mmr, 0)),
+    h("div", "muted num", m.lobby_n == null ? t("mmr.lobby.all") : t("mmr.lobby.n", { n: m.lobby_n }))));
   card.append(top);
   const bar = h("div", "bar");
   const fill = h("i");
   fill.style.width = Math.max(0, Math.min(100, ((m.est - m.anchor) / (m.target - m.anchor)) * 100)) + "%";
   bar.append(fill);
   bar.setAttribute("role", "img");
-  bar.setAttribute("aria-label", `Прогресс от ${m.anchor} к ${m.target}`);
-  card.append(bar, add(h("div", "bar-labels num"), h("span", null, "старт " + fmt(m.anchor, 0)), h("span", null, "цель " + fmt(m.target, 0))));
+  bar.setAttribute("aria-label", t("mmr.progress", { a: m.anchor, b: m.target }));
+  card.append(bar, add(h("div", "bar-labels num"), h("span", null, t("mmr.start", { a: fmt(m.anchor, 0) })), h("span", null, t("mmr.goal", { a: fmt(m.target, 0) }))));
   const f = h("div", "facts");
-  if (full) add(f, fact(`${m.w} / ${m.l}`, "победы / поражения в рейтинге с якоря"),
-    fact(m.wr30 == null ? "—" : fmt(m.wr30 * 100, 1) + " %", "винрейт последних 30 рейтинговых"),
-    fact(m.per_game ? "±" + m.per_game : "—", "MMR за игру"),
-    fact([o.wins, o.decided ?? o.games].join(" / "), "победы / матчи с известным исходом"));
+  if (full) add(f, fact(`${m.w} / ${m.l}`, t("fact.wl")),
+    fact(m.wr30 == null ? "—" : fmt(m.wr30 * 100, 1) + (LANG === "ru" ? " %" : "%"), t("fact.wr30")),
+    fact(m.per_game ? "±" + m.per_game : "—", t("fact.pergame")),
+    fact([o.wins, o.decided ?? o.games].join(" / "), t("fact.decided")));
   if (full) card.append(f);
-  if (full && m.note) card.append(h("p", "note", m.note + " (по счёту игр было бы " + fmt(m.est_raw, 0) + ")."));
-  if (full && m.unranked) card.append(h("p", "note", "Неранговых игр после якоря: " + m.unranked + ". Они MMR не меняют."));
-  card.append(h("p", "note", m.games_needed === 0 ? "Цель достигнута."
-    : m.games_needed != null ? "До цели при текущем винрейте: примерно " + fmt(m.games_needed, 0) + " игр."
-    : m.wr30 == null ? "Пока недостаточно данных для прогноза."
-    : "При таком винрейте прогнозируемого прироста нет."));
+  if (full && m.note) card.append(h("p", "note", t("mmr.rawnote", { note: (LANG === "en" && m.note_en) || m.note, raw: fmt(m.est_raw, 0) })));
+  if (full && m.unranked) card.append(h("p", "note", t("mmr.unranked", { n: m.unranked })));
+  card.append(h("p", "note", m.games_needed === 0 ? t("mmr.reached")
+    : m.games_needed != null ? t("mmr.games", { n: fmt(m.games_needed, 0) })
+    : m.wr30 == null ? t("mmr.nodata")
+    : t("mmr.nogain")));
   root.append(card);
   const sec = h("div", "grid");
   sec.style.marginTop = "16px";
@@ -396,57 +1206,57 @@ function viewHome() {
     hd.lastChild.style.margin = "0";
     const dl = h("dl");
     const row = (k, v) => add(dl, h("dt", null, k), h("dd", "num", v));
-    row("Игры", d.games);
-    row("Винрейт", pct(d.wins, d.decided ?? d.games));
-    row("Последние 10", d.last10[1] ? `${d.last10[0]} из ${d.last10[1]} (${pct(d.last10[0], d.last10[1])})` : "—");
-    row("GPM, последние 10", fmt(d.avg.last10.gpm, 0));
-    row("Целей выполнено", `${ok} из ${d.goals.length}`);
+    row(t("hc.games"), d.games);
+    row(t("hc.wr"), pct(d.wins, d.decided ?? d.games));
+    row(t("hc.last10"), d.last10[1] ? t("hc.last10v", { a: d.last10[0], b: d.last10[1], p: pct(d.last10[0], d.last10[1]) }) : "—");
+    row(t("hc.gpm10"), fmt(d.avg.last10.gpm, 0));
+    row(t("hc.goals"), t("hc.goalsv", { a: ok, b: d.goals.length }));
     add(c, hd, dl);
     sec.append(c);
   });
   if (full) root.append(sec);
   const rec = h("section", "panel");
   rec.style.marginTop = "16px";
-  rec.append(h("h2", null, "Последние 20 игр"));
+  rec.append(h("h2", null, t("home.last20")));
   const strip = h("div", "strip");
   S.p.matches.slice(0, 20).forEach((x) => {
-    const a = link("#/match/" + x.id, x.win == null ? "?" : x.win ? "В" : "П", x.win == null ? "" : x.win ? "w" : "l");
+    const a = link("#/match/" + x.id, x.win == null ? "?" : t(x.win ? "strip.w" : "strip.l"), x.win == null ? "" : x.win ? "w" : "l");
     a.title = `${heroName(x.hero)}, ${outcomeText(x.win)}, ${dt(x.t)}`;
     a.setAttribute("aria-label", a.title);
     strip.append(a);
   });
-  add(rec, strip, h("p", "note", "В — победа, П — поражение; последняя игра слева."));
+  add(rec, strip, h("p", "note", t("home.stripnote")));
   root.append(rec);
-  if (!full) root.append(detailInvite("Рейтинг по лобби, винрейт и карточки героев."));
+  if (!full) root.append(detailInvite(t("home.more")));
   return root;
 }
 
 /* ---------- Герой ---------- */
 function heroTabs(cur) {
-  const t = h("nav", "tabs");
-  t.setAttribute("aria-label", "Герои");
+  const tabs = h("nav", "tabs");
+  tabs.setAttribute("aria-label", t("nav.heroes"));
   trackedHeroes().forEach((id) => {
     const a = link("#/hero/" + id, null);
     a.append(img("heroes", id, "himg sm"), heroName(id));
     if (id === cur) a.setAttribute("aria-current", "page");
-    t.append(a);
+    tabs.append(a);
   });
-  return t;
+  return tabs;
 }
 function viewHero(id) {
   const d = S.p.heroes[id];
   const root = h("div");
   root.append(heroTabs(id));
-  if (!d) return add(root, state("По этому герою нет данных."));
+  if (!d) return add(root, state(t("hero.nodata")));
   const bn = S.bench && S.bench.heroes[id], cfg = S.c.cfg_heroes[id] || {};
   const body = h("div");
   body.style.marginTop = "16px";
   const full = detailed();
   body.append(add(h("div", "hero-head"), img("heroes", id, "himg lg"), add(h("div"), h("h1", null, heroName(id)),
-    h("p", "muted num", `${d.games} игр, винрейт ${pct(d.wins, d.decided ?? d.games)}, последние 10: ${d.last10[0]} из ${d.last10[1]}`))));
+    h("p", "muted num", t("hero.sub", { games: tn("n.games", d.games), wr: pct(d.wins, d.decided ?? d.games), a: d.last10[0], b: d.last10[1] })))));
   const gp = h("section", "panel");
   gp.style.marginTop = "16px";
-  gp.append(h("h2", null, "Цели"));
+  gp.append(h("h2", null, t("goals.title")));
   const deathsMax = d.goals.find((g) => g.key === "d")?.target ?? 4;
   const rows = d.goals.map((g) => {
     const target = g.key === "d" ? deathsMax : g.target;
@@ -455,29 +1265,29 @@ function viewHero(id) {
   });
   // В работе одна цель — невыполненная, до которой ближе всего; остальные видны, но не выделены.
   const focus = rows.filter((r) => r.g.ok === false && r.gap != null).sort((a, b) => a.rel - b.rel)[0];
-  if (rows.length) gp.append(add(h("div", "goal-head"), h("span", null, "Цель"), h("span", null, "Сейчас"),
-    h("span"), h("span", null, "Нужно"), h("span", null, "Состояние")));
+  if (rows.length) gp.append(add(h("div", "goal-head"), h("span", null, t("gh.goal")), h("span", null, t("gh.now")),
+    h("span"), h("span", null, t("gh.need")), h("span", null, t("gh.state"))));
   rows.forEach((r) => {
     const { g, target, gap } = r;
     const row = h("div", r === focus ? "goal focus" : "goal");
-    const left = gap == null ? "не выполнено" : (g.more ? "осталось " : "нужно меньше на ") + fmt(gap);
-    const st = g.ok === true ? ["выполнено", "ok"] : g.ok === false ? [r === focus ? "в работе · " + left : left, "no"]
-      : ["нет данных", "na"];
-    const sample = g.n == null ? "последние 5" : g.n === 1 ? "по 1 матчу" : `по ${g.n} матчам`;
-    const note = g.target_note
-      ? ` (${g.target_note})` + (g.norm != null ? ` · ${g.norm_note || P50} ${fmt(g.norm)}` : "")
+    const left = gap == null ? t("goal.left.none") : t(g.more ? "goal.left.more" : "goal.left.less", { n: fmt(gap) });
+    const st = g.ok === true ? [t("goal.ok"), "ok"] : g.ok === false ? [r === focus ? t("goal.work", { left }) : left, "no"]
+      : [t("goal.na"), "na"];
+    const sample = g.n == null ? t("goal.last5") : tn("goal.bymatches", g.n);
+    const targetNote = gtext(g, "target_note");
+    const note = targetNote
+      ? ` (${targetNote})` + (g.norm != null ? t("goal.normnote", { name: gtext(g, "norm_note") || t("pro.p50"), value: fmt(g.norm) }) : "")
       : "";
-    add(row, h("div", "goal-name", g.label), h("div", "goal-now num", fmt(g.value)), track(g.value, target, "goal-bar"),
+    add(row, h("div", "goal-name", gtext(g, "label")), h("div", "goal-now num", fmt(g.value)), track(g.value, target, "goal-bar"),
       h("div", "goal-to num", fmt(target)), h("div", "st " + st[1], st[0]),
-      full ? h("div", "sub num", (g.target_note ? "цель: " : "")
-        + `${g.more ? "не меньше" : "не больше"} ${fmt(target)}${note}`
-        + ` · сейчас (${sample}) ${fmt(g.value)}`) : null,
-      full && g.step_note ? h("div", "sub step", g.step_note) : null);
+      full ? h("div", "sub num", t("goal.sub", { pre: targetNote ? t("goal.pre") : "", dir: t(g.more ? "goal.min" : "goal.max"),
+        target: fmt(target), note, sample, value: fmt(g.value) })) : null,
+      full && g.step_note ? h("div", "sub step", gtext(g, "step_note")) : null);
     gp.append(row);
   });
   body.append(gp);
   if (!full) {
-    body.append(detailInvite("Графики по играм, предметы и герои, против которых идёт лучше и хуже."));
+    body.append(detailInvite(t("hero.more")));
     root.append(body);
     return root;
   }
@@ -497,24 +1307,24 @@ function viewHero(id) {
   charts.style.marginTop = "16px";
   const mk = (title, k, line, extra, unit) => charts.append(chartBox(title, lineChart({
     points: pts(k, unit), lines: line ? [line] : [], xTicks: ticksFor(k), label: title, yMin: k === "d" ? 0 : undefined,
-  }), legend([["me", "среднее по 5 играм"], ...(line ? [["pro", line.label + " " + fmt(line.y)]] : []), ...(extra ? [extra] : [])])));
+  }), legend([["me", t("legend.avg5")], ...(line ? [["pro", line.label + " " + fmt(line.y)]] : []), ...(extra ? [extra] : [])])));
   const gpm = bn && bn.gpm;
-  mk("GPM", "gpm", gpm && { y: gpm[0], label: P50 });
+  mk("GPM", "gpm", gpm && { y: gpm[0], label: t("pro.p50") });
   ["10", "20", "30"].forEach((m) => {
     const q = bn && bn.lh && bn.lh[m];
-    mk(`Крипы к ${m}-й минуте`, "lh" + m, q && { y: q[0], label: P50 });
+    mk(t("chart.lh", { m }), "lh" + m, q && { y: q[0], label: t("pro.p50") });
   });
-  mk("Смерти за игру", "d", { y: deathsMax, label: "личная цель" }, "ниже — лучше");
+  mk(t("chart.deaths"), "d", { y: deathsMax, label: t("goal.personal") }, t("lower.better"));
   const ct = bn && bn.timing && bn.timing[cfg.core];
-  mk(`Минута предмета: ${cfg.core ? itemName(cfg.core) : "ключевой"}`, "core",
-    ct && { y: ct, label: P50 }, "ниже — лучше", " мин");
+  mk(t("chart.core", { item: cfg.core ? itemName(cfg.core) : t("chart.core.def") }), "core",
+    ct && { y: ct, label: t("pro.p50") }, t("lower.better"), t("unit.min"));
   body.append(charts);
   // предметы
   const it = h("section", "panel");
   it.style.marginTop = "16px";
-  it.append(h("h2", null, "Предметы"));
+  it.append(h("h2", null, t("items.title")));
   const tb = h("table");
-  tb.append(add(h("thead"), add(h("tr"), h("th", null, "Предмет"), ...["Игр", "Винрейт", "Ср. минута"].map((x) => h("th", "r", x)))));
+  tb.append(add(h("thead"), add(h("tr"), h("th", null, t("th.item")), ...["th.games", "th.wr", "th.avgmin"].map((x) => h("th", "r", t(x))))));
   const tbd = h("tbody");
   d.items.forEach(([k, g, w, m]) => tbd.append(add(h("tr"),
     add(h("td"), add(h("span", "cell"), img("items", k, "iimg"), h("span", null, itemName(k)))),
@@ -528,13 +1338,13 @@ function viewHero(id) {
   const best = [...mu].filter((x) => !worst.includes(x)).sort((a, b) => b.r - a.r || b.g - a.g).slice(0, 5);
   const grid = h("div", "grid wide");
   grid.style.marginTop = "16px";
-  [["Худшие враги", worst], ["Лучшие враги", best]].forEach(([t, list]) => {
+  [["mu.worst", worst], ["mu.best", best]].forEach(([title, list]) => {
     const p = h("section", "panel");
-    p.append(h("h2", null, t));
-    if (!list.length) p.append(h("p", "muted", "Пока мало игр: нужно минимум 2 против одного героя."));
+    p.append(h("h2", null, t(title)));
+    if (!list.length) p.append(h("p", "muted", t("mu.few")));
     else {
       const tt = h("table");
-      tt.append(add(h("thead"), add(h("tr"), h("th", null, "Герой"), h("th", "r", "Игр"), h("th", "r", "Винрейт"))));
+      tt.append(add(h("thead"), add(h("tr"), h("th", null, t("th.hero")), h("th", "r", t("th.games")), h("th", "r", t("th.wr")))));
       const b = h("tbody");
       list.forEach((x) => b.append(add(h("tr"), add(h("td"), heroCell(x.id)), h("td", "r", x.g),
         h("td", "r " + (x.r >= 0.5 ? "win" : "loss"), pct(x.w, x.g)))));
@@ -554,21 +1364,21 @@ function flagCount(m) {
   if (m.lite || !m.flags) return h("span", "muted", "—");
   ["bad", "warn", "good", "info"].forEach((s) => {
     const n = m.flags.filter((f) => f.sev === s).length;
-    if (n) { const b = h("b", s, n); b.title = SEV[s] + ": " + n; c.append(b); }
+    if (n) { const b = h("b", s, n); b.title = t("sev." + s) + ": " + n; c.append(b); }
   });
   return c.childNodes.length ? c : h("span", "muted", "—");
 }
 function viewMatches(q) {
   const root = h("div", "matches-page");
-  root.append(h("h1", null, "Матчи"));
+  root.append(h("h1", null, t("matches.title")));
   if (S.server && own()) root.append(matchImportPanel(true));
   if (!S.p.matches.length) {
-    return add(root, state("Матчей пока нет. Проверьте, что общедоступная история матчей включена в Dota 2."));
+    return add(root, state(t("matches.none")));
   }
   const hid = q.get("h") || "", rk = q.get("r") === "1";
   const fl = h("div", "filters");
   fl.setAttribute("role", "group");
-  fl.setAttribute("aria-label", "Фильтры матчей");
+  fl.setAttribute("aria-label", t("filters.aria"));
   const mkf = (key, text, hh, rr, on) => {
     const p = [];
     if (hh) p.push("h=" + hh);
@@ -578,19 +1388,19 @@ function viewMatches(q) {
     if (on) a.setAttribute("aria-current", "true");
     return a;
   };
-  fl.append(mkf("all", "Все герои", "", rk, !hid));
+  fl.append(mkf("all", t("filter.all"), "", rk, !hid));
   trackedHeroes().forEach((id) => fl.append(mkf("hero-" + id, heroName(id), id, rk, hid === id)));
-  fl.append(h("span", "muted", "·"), mkf("ranked", "Только рейтинг", hid, !rk, rk));
+  fl.append(h("span", "muted", "·"), mkf("ranked", t("filter.ranked"), hid, !rk, rk));
   const list = S.p.matches.filter((m) => (!hid || String(m.hero) === hid) && (!rk || m.ranked));
   root.append(add(h("div", "matches-toolbar"), fl,
-    h("p", "muted matches-count num", `Показано ${list.length} из ${S.p.matches.length}`)));
-  if (!list.length) return add(root, state("Под фильтр ничего не подошло. Сбросьте фильтр: «Все герои»."));
+    h("p", "muted matches-count num", t("matches.shown", { a: list.length, b: S.p.matches.length }))));
+  if (!list.length) return add(root, state(t("matches.empty")));
   const full = detailed();
-  if (full) root.append(h("p", "muted matches-legend", "Флаги: красный — плохо, оранжевый — внимание, зелёный — хорошо, синий — справка."));
+  if (full) root.append(h("p", "muted matches-legend", t("matches.legend")));
   const tb = h("table");
-  const heads = [["Дата"], ["Герой"], ["Итог"], ["KDA", "r"], ...(full ? [["Время", "r hide-s"], ["Крипы / дены", "r"],
-    ["GPM", "r hide-s"], ["Рейтинг"], ["Флаги"]] : []), ["Действие", "match-action"]];
-  tb.append(add(h("thead"), add(h("tr"), ...heads.map(([t, c]) => h("th", c, t)))));
+  const heads = [["th.date"], ["th.hero"], ["th.result"], ["KDA", "r"], ...(full ? [["th.time", "r hide-s"], ["th.cs", "r"],
+    ["GPM", "r hide-s"], ["th.rating"], ["th.flags"]] : []), ["th.action", "match-action"]];
+  tb.append(add(h("thead"), add(h("tr"), ...heads.map(([key, c]) => h("th", c, key.startsWith("th.") ? t(key) : key)))));
   const b = h("tbody");
   list.forEach((m) => {
     const tr = h("tr", "click");
@@ -599,8 +1409,8 @@ function viewMatches(q) {
       if (event.target.closest("a") || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       location.hash = href;
     });
-    const review = link(href, "Разбор", "match-review-link");
-    review.setAttribute("aria-label", ["Разбор матча", heroName(m.hero),
+    const review = link(href, t("review.link"), "match-review-link");
+    review.setAttribute("aria-label", [t("review.aria"), heroName(m.hero),
       Number.isFinite(m.t) ? dt(m.t, true) : null, outcomeText(m.win)].filter(Boolean).join(", "));
     add(tr, add(h("td"), link(href, dt(m.t)), full ? h("div", "muted replay-label", replayLabel(m)) : null),
       add(h("td"), heroCell(m.hero)),
@@ -608,28 +1418,28 @@ function viewMatches(q) {
       h("td", "r", [m.k, m.d, m.a].map((n) => fmt(n)).join("/")),
       ...(full ? [h("td", "r hide-s", dur(m.dur)),
         h("td", "r", [m.lh, m.dn].map((n) => fmt(n)).join(" / ")), h("td", "r hide-s", m.gpm),
-        add(h("td"), m.ranked ? h("span", "badge rk", "рейтинг") : h("span", "muted", "—")),
+        add(h("td"), m.ranked ? h("span", "badge rk", t("badge.ranked")) : h("span", "muted", "—")),
         add(h("td"), flagCount(m))] : []), add(h("td", "match-action"), review));
     b.append(tr);
   });
   tb.append(b);
   root.append(add(h("div", "tbl-wrap tall"), tb));
-  if (!full) root.append(detailInvite("Длительность, крипы, GPM, рейтинг и отметки разбора по каждому матчу."));
+  if (!full) root.append(detailInvite(t("matches.more")));
   return root;
 }
 
 /* ---------- Матч ---------- */
 function aiArm(key, arm) {
   const box = h("div", "ai");
-  box.append(h("h3", null, "Вариант " + key));
+  box.append(h("h3", null, t("ai.variant", { k: key })));
   if (arm?.model) box.append(h("div", "muted", [arm.model, arm.prompt].filter(Boolean).join(" · ")));
-  if (!arm) return add(box, h("p", "muted", "Разбора по этому варианту нет."));
-  if (!arm.ok) return arm.score == null ? add(box, h("p", "muted", "Вариант пока не готов."))
-    : add(box, h("p", "loss", "Вариант не прошёл проверку ответа."),
-      h("p", "num", "Оценка: " + fmt(arm.score, 2)));
+  if (!arm) return add(box, h("p", "muted", t("ai.none")));
+  if (!arm.ok) return arm.score == null ? add(box, h("p", "muted", t("ai.notready")))
+    : add(box, h("p", "loss", t("ai.failed")),
+      h("p", "num", t("ai.score", { v: fmt(arm.score, 2) })));
   const o = arm.out || {};
-  box.append(h("p", "num", "Оценка: " + fmt(arm.score, 2)));
-  if (o.abstain) box.append(h("p", "muted", "Вариант воздержался от разбора."));
+  box.append(h("p", "num", t("ai.score", { v: fmt(arm.score, 2) })));
+  if (o.abstain) box.append(h("p", "muted", t("ai.abstain")));
   if (o.summaryRu) box.append(h("p", "words", o.summaryRu));
   if (o.goals && o.goals.length) {
     const ul = h("ul");
@@ -654,8 +1464,8 @@ const NUM_RE = /\d+(?:[.,]\d+)?/g;
 // Как в Python: ровно посередине округляем к чётному.
 const roundTenth = (n) => Math.abs(n % 1) === 0.25 ? Math.trunc(n * 10) / 10 : Number(n.toFixed(1));
 const replyNumber = (n) => roundTenth(Number(n.replace(",", ".")));
-const METRICS = { deaths: "смерт[а-яё]*", kills: "(?:убийств|килл)[а-яё]*",
-  assists: "(?:ассист|помощ)[а-яё]*", gpm: "gpm", last_hits: "крип[а-яё]*" };
+const METRICS = { deaths: "смерт[а-яё]*|deaths?", kills: "(?:убийств|килл)[а-яё]*|kills?", // i18n-data
+  assists: "(?:ассист|помощ)[а-яё]*|assists?", gpm: "gpm", last_hits: "крип[а-яё]*|last hits?|creeps?|cs" }; // i18n-data
 function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function lsSet(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* приватный режим */ } }
 function numbersIn(v, acc) {
@@ -677,14 +1487,14 @@ function validNumbers(texts, facts) {
   const keysLh = ["lh10", "lh20", "lh30"];
   const total = facts.flags?.find((f) => f.id === "R-CSTOTAL")?.ev;
   const carry = facts.flags?.find((f) => f.id === "R-CARRY");
-  const enemyLh = carry?.ev?.enemy_lh ?? Number(carry?.text?.match(/(\d+) крипов/)?.[1]);
+  const enemyLh = carry?.ev?.enemy_lh ?? Number(carry?.text?.match(/(\d+) крипов/)?.[1]); // i18n-data
   const extra = { deaths: [facts.baseline?.deaths_last10, facts.pro?.deaths_win, facts.pro?.deaths_loss],
     gpm: [norm, gold?.kill_gpm, gold?.farm_gpm],
     last_hits: [...keysLh.map((k) => facts[k]), ...keysLh.flatMap((k) => facts.pro?.[k] || []),
       enemyLh, total?.pro_p50, total?.pro_p75] };
   return Object.entries(METRICS).every(([key, word]) => {
-    const before = new RegExp("(" + NUM_RE.source + ")\\s+" + word + "(?![a-zа-яё])", "gi");
-    const after = new RegExp("(?<![a-zа-яё])" + word + "\\s*[:=]?\\s*(" + NUM_RE.source + ")", "gi");
+    const before = new RegExp("(" + NUM_RE.source + ")\\s+(?:" + word + ")(?![a-zа-яё])", "gi"); // i18n-data
+    const after = new RegExp("(?<![a-zа-яё])(?:" + word + ")\\s*[:=]?\\s*(" + NUM_RE.source + ")", "gi"); // i18n-data
     const valid = numbersIn([facts[key], ...(extra[key] || [])], new Set());
     return texts.every((t) => [...t.matchAll(before), ...t.matchAll(after)]
       .every((m) => valid.has(replyNumber(m[1]))));
@@ -710,15 +1520,23 @@ function checkReply(raw, facts) {
     && goals.every((g) => [...g.actionRu].length <= 140 && [...g.whyRu].length <= 200));
   const bad = (facts.flags || []).filter((f) => f.sev === "bad");
   c.priority = +(!bad.length || bad.some((f) => f.id === ids[0]));
-  const win = out.summaryRu.search(/побед|выигр/i), loss = out.summaryRu.search(/поражени|проигр/i);
-  const [right, wrong] = facts.result === "победа" ? [win, loss] : facts.result === "поражение" ? [loss, win]
+  const win = out.summaryRu.search(/побед|выигр|\bwon\b|\bwin\b|victory/i), loss = out.summaryRu.search(/поражени|проигр|\blost\b|\bloss\b|defeat/i); // i18n-data
+  const [right, wrong] = facts.result === "победа" ? [win, loss] : facts.result === "поражение" ? [loss, win] // i18n-data
     : [-1, win >= 0 ? win : loss];
   c.result = +(wrong < 0 || (right >= 0 && right < wrong));
   return { c, out };
 }
 let sleep = (sec) => new Promise((done) => setTimeout(done, sec * 1000));
-const CHECK_RU = { json: "не JSON", schema: "не та структура", rule_ids: "чужие правила", numbers: "числа не из фактов",
-  length: "слишком длинно", priority: "не тот приоритет", result: "перепутан исход" };
+// Ответ на английском: ключи JSON остаются прежними (summaryRu, actionRu, whyRu), значения пишутся по-английски.
+const EN_REPLY_RULE = "\n\nLanguage: write the values of summaryRu, actionRu and whyRu in natural English, in the style of Dota players "
+  + "(lane, last hits, BKB timing, net worth). Keep all JSON keys exactly as specified. The facts below may contain Russian field values: "
+  + "translate their meaning, never copy Russian text.";
+// Для модели флаги и исход матча идут по-английски, а проверка ответа остаётся по исходным фактам.
+function forModel(facts) {
+  const out = { ...facts, result: { "победа": "win", "поражение": "loss" }[facts.result] ?? facts.result }; // i18n-data
+  if (Array.isArray(facts.flags)) out.flags = facts.flags.map((x) => ({ ...x, text: x.text_en ?? x.text }));
+  return out;
+}
 // 429 и 5xx — не ошибка: ждём и повторяем тот же запрос (всего 4 попытки, ждать дольше минуты не станем).
 async function askModel(prov, key, model, system, user, onStep) {
   const body = { model, temperature: 0.2, response_format: { type: "json_object" },
@@ -730,8 +1548,8 @@ async function askModel(prov, key, model, system, user, onStep) {
     try {
       r = await fetch(PROV[prov].url, { method: "POST", body: JSON.stringify(body),
         headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" } });
-    } catch { throw new Error(name + " не отвечает или не пускает запросы из браузера"); }
-    if (r.status === 401 || r.status === 403) throw new Error("ключ не подошёл (" + r.status + ")");
+    } catch { throw new Error(t("err.nolink", { name })); }
+    if (r.status === 401 || r.status === 403) throw new Error(t("err.key", { s: r.status }));
     if (r.status === 429 || r.status >= 500) {
       const text = await r.text();
       const known = r.status === 429 ? Number(r.headers?.get?.("retry-after"))
@@ -739,11 +1557,11 @@ async function askModel(prov, key, model, system, user, onStep) {
       const wait = r.status === 429 ? (known || 20) + 1 : 3;
       if (wait > 60 || attempt === 3) {
         throw new Error(r.status === 429
-          ? "лимит запросов " + name + (known ? ", до сброса " + Math.ceil(known) + " с" : "") + ", попробуйте позже"
+          ? t("err.limit", { name, reset: known ? t("err.limit.reset", { n: Math.ceil(known) }) : "" })
           : name + " " + r.status + ": " + text.slice(0, 160));
       }
-      onStep(r.status === 429 ? "Лимит запросов " + name + ", жду " + Math.round(wait) + " с…"
-        : name + " временно недоступен (" + r.status + "), жду " + wait + " с…");
+      onStep(r.status === 429 ? t("wait.limit", { name, n: Math.round(wait) })
+        : t("wait.down", { name, s: r.status, n: wait }));
       await sleep(wait);
       continue;
     }
@@ -761,7 +1579,7 @@ async function analyzeHere(id, prov, key, res, onStep) {
   const inp = S.aiIn, facts = inp.matches[id];
   for (const [name, arm] of Object.entries(inp.arms)) {
     if (res[name]) continue;
-    onStep("Вариант " + name + "…");
+    onStep(t("ai.step", { k: name }));
     const f = { ...facts };
     if (!arm.playbook) delete f.playbook;
     if (f.baseline?.gpm_last10 != null) {
@@ -771,10 +1589,11 @@ async function analyzeHere(id, prov, key, res, onStep) {
     const model = prov === "groq" && arm.model.startsWith("groq:") ? arm.model.slice(5)
       : (inp.fallback || "gemini:gemini-3.1-flash-lite").split(":").slice(1).join(":");
     const t0 = Date.now();
-    const system = inp.prompts[arm.prompt];
+    const system = inp.prompts[arm.prompt] + (LANG === "en" ? EN_REPLY_RULE : "");
+    const asked = LANG === "en" ? forModel(f) : f;
     // Ответ не прошёл проверку — просим тот же вариант ещё раз, но не больше трёх запросов.
     for (let n = 1; ; n++) {
-      const { raw, model: used } = await askModel(prov, key, model, system, JSON.stringify(f), onStep);
+      const { raw, model: used } = await askModel(prov, key, model, system, JSON.stringify(asked), onStep);
       const { c, out } = checkReply(raw, f);
       const failed = Object.keys(c).filter((k) => !c[k]);
       if (!failed.length) {
@@ -783,9 +1602,9 @@ async function analyzeHere(id, prov, key, res, onStep) {
         break;
       }
       if (n === 3) {
-        throw new Error("вариант " + name + " не прошёл проверку ответа: " + failed.map((k) => CHECK_RU[k]).join(", "));
+        throw new Error(t("ai.err.check", { k: name, why: failed.map((k) => t("chk." + k)).join(", ") }));
       }
-      onStep("Вариант " + name + ": ответ не прошёл проверку, пробую ещё раз (" + (n + 1) + " из 3)…");
+      onStep(t("ai.retry", { k: name, n: n + 1 }));
     }
   }
 }
@@ -802,68 +1621,66 @@ function keyForm(run) {
   sel.value = lsGet(LKEY.prov) || "gemini";
   const inp = h("input");
   inp.type = "password"; inp.autocomplete = "off";
-  inp.placeholder = aiKey || lsGet(LKEY.key) ? "можно использовать сохранённый ключ" : "вставьте API-ключ";
+  inp.placeholder = aiKey || lsGet(LKEY.key) ? t("key.ph.saved") : t("key.ph.new");
   const remember = h("input"); remember.type = "checkbox";
-  const btn = h("button", null, run ? "Разобрать" : "Сохранить ключ");
+  const btn = h("button", null, run ? t("key.run") : t("key.save"));
   const msg = h("p", "muted");
   const help = h("p", "note");
-  const setHelp = () => { help.textContent = ""; help.append("Бесплатный ключ: ", link(PROV[sel.value].help, PROV[sel.value].name, null, true),
-    ". Ключ уходит только в выбранный сервис прямо из вашего браузера; на наш сайт и в репозиторий он не попадает."); };
+  const setHelp = () => { help.textContent = ""; help.append(t("key.help.pre"), link(PROV[sel.value].help, PROV[sel.value].name, null, true),
+    t("key.help.post")); };
   setHelp();
   sel.addEventListener("change", setHelp);
   btn.addEventListener("click", async () => {
     const key = inp.value.trim() || aiKey || lsGet(LKEY.key);
-    if (!key) { msg.textContent = "Вставьте ключ."; return; }
+    if (!key) { msg.textContent = t("key.need"); return; }
     aiKey = key;
     lsSet(LKEY.prov, sel.value);
     lsSet(LKEY.key, remember.checked ? key : null);
-    if (!run) { msg.textContent = "Ключ сохранён" + (remember.checked ? " в этом браузере." : " до закрытия страницы."); return; }
+    if (!run) { msg.textContent = t(remember.checked ? "key.saved.local" : "key.saved.session"); return; }
     btn.disabled = true;
-    await run(sel.value, key, (t) => { msg.textContent = t; });
+    await run(sel.value, key, (text) => { msg.textContent = text; });
     btn.disabled = false;
   });
-  const forget = h("button", "ghost", "Забыть ключ");
+  const forget = h("button", "ghost", t("key.forget"));
   forget.addEventListener("click", () => {
     aiKey = "";
     lsSet(LKEY.key, null);
     inp.value = "";
-    inp.placeholder = "вставьте API-ключ";
+    inp.placeholder = t("key.ph.new");
     remember.checked = false;
     msg.textContent = "";
   });
-  add(box, h("p", null, run ? "Разберите катку своим ключом прямо здесь:" : "Ключ для разбора катки своей моделью:"),
-    add(h("div", "row"), sel, inp, btn, forget), add(h("label", "muted"), remember, " запомнить ключ в этом браузере"), msg, help);
+  add(box, h("p", null, t(run ? "key.intro.run" : "key.intro")),
+    add(h("div", "row"), sel, inp, btn, forget), add(h("label", "muted"), remember, t("key.remember")), msg, help);
   return box;
 }
 function localArms(as, res) {
   const g = h("div", "grid wide");
   g.append(aiArm("A", res.A), aiArm("B", res.B));
-  as.append(h("p", "note", "Разбор сделан в вашем браузере вашим ключом и виден только здесь."), g);
+  as.append(h("p", "note", t("ai.local")), g);
 }
 
-const quietText = (m) => m.parsed === false
-  ? "Предупреждений нет. Для проверки крипов по минутам и таймингов предметов нужен разобранный реплей."
-  : "Предупреждений по доступным данным нет.";
-const replayLabel = (m) => m.parsed === true ? "Реплей разобран" : "Базовые данные";
+const quietText = (m) => t(m.parsed === false ? "ai.quiet.noparse" : "ai.quiet");
+const replayLabel = (m) => t(m.parsed === true ? "replay.parsed" : "replay.basic");
 // Разбор матча без опубликованного: свой (из этого браузера), «тихий» матч, кнопка «Разобрать» или объяснение, почему нельзя.
 function matchAi(as, m, id) {
   const mine = localAi(id), result = h("div");
   const calm = !m.lite && !(m.flags || []).some((x) => x.sev === "bad" || x.sev === "warn");
   const canRun = S.aiIn?.matches?.[id];
   const run = async (prov, key, say) => {
-    try { await analyzeHere(id, prov, key, mine, say); } catch (e) { say("Не получилось: " + e.message); }
+    try { await analyzeHere(id, prov, key, mine, say); } catch (e) { say(t("ai.fail", { e: e.message })); }
     show();
   };
   let action = null;
   if (canRun && !(aiKey || lsGet(LKEY.key))) action = keyForm(run);
   else if (canRun) {
-    const msg = h("p", "muted"), btn = h("button", null, calm ? "Разобрать всё равно" : "Разобрать");
+    const msg = h("p", "muted"), btn = h("button", null, t(calm ? "ai.again" : "key.run"));
     btn.addEventListener("click", async () => {
       btn.disabled = true;
-      await run(lsGet(LKEY.prov) || "gemini", aiKey || lsGet(LKEY.key), (t) => { msg.textContent = t; });
+      await run(lsGet(LKEY.prov) || "gemini", aiKey || lsGet(LKEY.key), (text) => { msg.textContent = text; });
       btn.disabled = false;
     });
-    action = add(h("div"), h("p", null, calm ? "Правила не нашли в этой катке проблем, поэтому сам разбор не появится. Его можно запросить своим ключом:" : "Разбор этой катки можно сделать своим ключом:"), btn, msg);
+    action = add(h("div"), h("p", null, t(calm ? "ai.calm" : "ai.ask")), btn, msg);
   }
   function show() {
     result.textContent = "";
@@ -872,8 +1689,8 @@ function matchAi(as, m, id) {
     else if (!action) {
       const cfg = Object.keys(S.c.cfg_heroes || {});
       result.append(h("p", "muted", m.lite || !S.c.cfg_heroes?.[m.hero]
-        ? "Разбор делается для героев: " + cfg.map(heroName).join(", ") + "."
-        : "Разбор ещё не сделан. Факты для разбора в браузере публикуются только для 15 последних каток."));
+        ? t("ai.heroes", { list: cfg.map(heroName).join(", ") })
+        : t("ai.notyet")));
     }
     if (mine.A && mine.B) {
       action?.remove();
@@ -891,27 +1708,26 @@ function nextMatchGoal(m, concerns) {
     if (id === "R-DEATHS" && Number.isFinite(m.d) && m.d > 0) {
       const personal = S.p.heroes?.[m.hero]?.goals?.find((g) => g.key === "d")?.target;
       const target = Number.isInteger(personal) && personal >= 0 && personal < m.d ? personal : m.d - 1;
-      return { rule: id, now: m.d, target, text: "Перед входом в драку проверь, какие станы враг уже потратил. "
-        + `Закончи следующую игру с числом смертей не больше ${target}.` };
+      return { rule: id, now: m.d, target, text: t("ng.deaths", { n: target }) };
     }
     const minute = FARM_CHECKPOINT.exec(id)?.[1];
     if (minute && Number.isFinite(ev?.pro_p50)) {
       const target = Math.ceil(ev.pro_p50);
-      return { rule: id, now: m.lh5?.[minute / 5 - 1], target, text: `Добей хотя бы ${target} крипов к ${minute}-й минуте.` };
+      return { rule: id, now: m.lh5?.[minute / 5 - 1], target, text: t("ng.farm", { n: target, m: minute }) };
     }
     if ((id === "R-CORE" || id === "R-BOOTS") && ev?.item && Number.isFinite(ev.pro_median)) {
       return { rule: id, now: m.buys?.[ev.item], target: ev.pro_median,
-        text: `Попробуй собрать ${itemName(ev.item)} не позднее ${fmt(ev.pro_median)} мин.` };
+        text: t("ng.item", { item: itemName(ev.item), n: fmt(ev.pro_median) }) };
     }
     if (id === "R-GPM" && Number.isFinite(ev?.baseline)) {
       const target = Math.ceil(ev.baseline);
-      return { rule: id, now: m.gpm, target, text: `В следующей игре на этом герое попробуй вернуться к своей норме — ${target} GPM.` };
+      return { rule: id, now: m.gpm, target, text: t("ng.gpm", { n: target }) };
     }
   }
   if (Number.isFinite(m.d)) {
-    return { text: `После следующей игры на этом герое сравни число смертей с этой игрой (${fmt(m.d)}).` };
+    return { text: t("ng.cmp", { n: fmt(m.d) }) };
   }
-  return { text: "Отметь в следующей игре число добитых крипов к 10-й минуте." };
+  return { text: t("ng.fallback") };
 }
 
 // Разбор по правилам: цель на следующую игру и до трёх наблюдений; только по данным, которые у матча есть.
@@ -929,26 +1745,26 @@ function reviewOf(m) {
   const concerns = [...flags.filter((f) => f.sev === "bad"), ...flags.filter((f) => f.sev === "warn")];
   const findings = [...concerns, ...flags.filter((f) => f.sev === "good")];
   const observed = findings.map((f) => f.id === "R-DEATHS" && Number.isFinite(m.d)
-    ? `Смертей за матч — ${fmt(m.d)}.` : f.text);
+    ? t("obs.deaths", { n: fmt(m.d) }) : ftext(f));
   if (["k", "d", "a"].some((key) => Number.isFinite(m[key])) && !findings.some((f) => f.id === "R-DEATHS")) {
     const kda = [m.k, m.d, m.a].map((value) => fmt(value)).join("/");
-    observed.push(`Убийства / смерти / помощь — ${kda}.`);
+    observed.push(t("obs.kda", { kda }));
   }
   if (Number.isFinite(m.gpm) && !findings.some((f) => f.id === "R-GPM")) {
-    observed.push(`Золото в минуту — ${fmt(m.gpm)} GPM.`);
+    observed.push(t("obs.gpm", { n: fmt(m.gpm) }));
   }
-  if (Number.isFinite(m.lh)) observed.push(`Добито крипов за матч — ${fmt(m.lh)}.`);
+  if (Number.isFinite(m.lh)) observed.push(t("obs.lh", { n: fmt(m.lh) }));
   return { farm, purchases, observed: observed.slice(0, 3), goal: nextMatchGoal(m, concerns) };
 }
 
 // Знак продукта: одна цель, число «сейчас → цель» и полоска, насколько до неё близко.
 function goalCard(goal, nowLabel, matchId) {
   if (goal.rule && matchId != null && own()) goalShown(matchId, goal.rule);
-  const box = add(h("div", "match-next-goal"), h("h3", null, "Цель на следующую игру"), h("p", "goal-say", goal.text));
+  const box = add(h("div", "match-next-goal"), h("h3", null, t("goalcard.title")), h("p", "goal-say", goal.text));
   if (Number.isFinite(goal.now) && Number.isFinite(goal.target) && goal.now !== goal.target) {
     box.append(add(h("div", "goal-pair num"),
       add(h("span"), h("b", null, fmt(goal.now)), h("small", null, nowLabel)), h("span", "goal-arrow", "→"),
-      add(h("span", "goal-target"), h("b", null, fmt(goal.target)), h("small", null, "цель"))),
+      add(h("span", "goal-target"), h("b", null, fmt(goal.target)), h("small", null, t("goalcard.goal")))),
     track(goal.now, goal.target, "goal-bar"));
   }
   return box;
@@ -956,84 +1772,83 @@ function goalCard(goal, nowLabel, matchId) {
 
 function matchReview(section, m) {
   const { farm, purchases, observed, goal } = reviewOf(m);
-  section.append(goalCard(goal, "в этой игре", m.id));
+  section.append(goalCard(goal, t("home.inthis"), m.id));
   if (observed.length) {
     section.append(add(h("ul", "review-observations"), ...observed.map((item) => h("li", null, item))));
     if (!farm || !purchases) {
-      const missing = !farm && !purchases ? "Крипы по минутам и тайминги покупок пока недоступны."
-        : farm ? "Тайминги покупок пока недоступны." : "Крипы по минутам пока недоступны.";
+      const missing = t(!farm && !purchases ? "miss.both" : farm ? "miss.buys" : "miss.farm");
       section.append(h("p", "note", missing));
     }
-  } else section.append(h("p", "muted", "Статистика матча пока недоступна."));
+  } else section.append(h("p", "muted", t("review.nostats")));
 }
 
 function viewMatch(id) {
   const m = S.p.matches.find((x) => String(x.id) === id);
-  if (!m) return add(h("div"), state("Матч не найден. Вернитесь к списку матчей."), add(h("p", "state"), link("#/matches", "К списку матчей")));
+  if (!m) return add(h("div"), state(t("match.nf")), add(h("p", "state"), link("#/matches", t("match.back"))));
   const root = h("div", "match-page"), full = detailed();
   const hd = h("section", "panel mhead");
   add(hd, img("heroes", m.hero, "himg lg"),
     add(h("div", "mhead-main"), h("h1", null, heroName(m.hero)),
       add(h("p", "mhead-meta"), h("span", "res " + (m.win == null ? "muted" : m.win ? "win" : "loss"), outcomeText(m.win)),
-        h("span", "muted num", dt(m.t, true)), m.ranked ? h("span", "badge rk", "рейтинг") : h("span", "badge", "обычная"),
+        h("span", "muted num", dt(m.t, true)), m.ranked ? h("span", "badge rk", t("badge.ranked")) : h("span", "badge", t("badge.normal")),
         full ? h("span", "muted replay-label", replayLabel(m)) : null)));
-  const sec = (t) => { const s = h("section", "panel"); s.style.marginTop = "16px"; s.append(h("h2", null, t)); root.append(s); return s; };
+  const sec = (title) => { const s = h("section", "panel"); s.style.marginTop = "16px"; s.append(h("h2", null, title)); root.append(s); return s; };
   if (!full) {
     const line = [[m.k, m.d, m.a].some(Number.isFinite) ? [m.k, m.d, m.a].map((n) => fmt(n)).join(" / ") : null,
       m.dur == null ? null : dur(m.dur), Number.isFinite(m.gpm) ? fmt(m.gpm) + " GPM" : null].filter(Boolean);
     if (line.length) hd.lastChild.append(h("p", "muted num mhead-line", line.join(" · ")));
     root.append(hd);
-    matchReview(sec("Разбор матча"), m);
-    root.append(detailInvite("Все числа, график крипов, покупки, предметы врагов и разбор ИИ."),
-      add(h("div", "links"), link("#/matches", "К списку матчей")));
+    matchReview(sec(t("match.review")), m);
+    root.append(detailInvite(t("match.more")),
+      add(h("div", "links"), link("#/matches", t("match.back"))));
     return root;
   }
   const f = h("div", "facts");
-  add(f, fact([m.k, m.d, m.a].map((n) => fmt(n)).join("/"), "убийства / смерти / помощь"), fact(dur(m.dur), "длительность"),
-    fact([m.lh, m.dn].map((n) => fmt(n)).join(" / "), "крипы / дены"), fact([m.gpm, m.xpm].map((n) => fmt(n)).join(" / "), "GPM / XPM"),
-    m.party ? fact(m.party, "размер группы") : null, m.rank ? fact(medal(m.rank), "медаль (OpenDota)") : null,
-    goldFact(m), m.ec ? fact([m.lh, m.ec.lh].map((n) => fmt(n)).join(" / "), `крипы: ты / ${heroName(m.ec.hero)}`) : null,
-    m.ec && m.nw ? fact(`${kfmt(m.nw)} / ${kfmt(m.ec.nw)}`, `нетворс: ты / ${heroName(m.ec.hero)}`) : null);
+  add(f, fact([m.k, m.d, m.a].map((n) => fmt(n)).join("/"), t("mf.kda")), fact(dur(m.dur), t("mf.dur")),
+    fact([m.lh, m.dn].map((n) => fmt(n)).join(" / "), t("mf.cs")), fact([m.gpm, m.xpm].map((n) => fmt(n)).join(" / "), "GPM / XPM"),
+    m.party ? fact(m.party, t("mf.party")) : null, m.rank ? fact(medal(m.rank), t("mf.medal")) : null,
+    goldFact(m), m.ec ? fact([m.lh, m.ec.lh].map((n) => fmt(n)).join(" / "), t("mf.lh", { hero: heroName(m.ec.hero) })) : null,
+    m.ec && m.nw ? fact(`${kfmt(m.nw)} / ${kfmt(m.ec.nw)}`, t("mf.nw", { hero: heroName(m.ec.hero) })) : null);
   hd.append(f);
   root.append(hd);
-  matchReview(sec("Разбор матча"), m);
+  matchReview(sec(t("match.review")), m);
   if (m.lite) {
-    root.append(add(h("section", "panel"), h("p", "muted", "Для этого матча сохранены только базовые данные.")));
+    root.append(add(h("section", "panel"), h("p", "muted", t("match.lite"))));
   } else {
-    const fs = sec("Флаги");
-    if (!m.flags || !m.flags.length) fs.append(h("p", "muted", "Флагов нет."));
-    (m.flags || []).forEach((x) => fs.append(add(h("div", "flag " + x.sev), h("b", null, SEV[x.sev] + ": "), x.text)));
+    const fs = sec(t("flags.title"));
+    if (!m.flags || !m.flags.length) fs.append(h("p", "muted", t("flags.none")));
+    (m.flags || []).forEach((x) => fs.append(add(h("div", "flag " + x.sev), h("b", null, t("sev." + x.sev) + ": "), ftext(x))));
     if (m.parsed && m.lh5 && m.lh5.length) {
       const bn = S.bench && S.bench.heroes[m.hero];
-      const pts = m.lh5.map((y, i) => ({ x: (i + 1) * 5, y, title: `${(i + 1) * 5}-я минута: ${y} крипов` }));
+      const pts = m.lh5.map((y, i) => ({ x: (i + 1) * 5, y, title: t("chart.minute", { m: (i + 1) * 5, y }) }));
       const pro = [10, 20, 30].filter((x) => Number.isFinite(bn?.lh?.[x]?.[0]) && x <= pts.length * 5)
         .map((x) => ({ x, y: bn.lh[x][0] }));
-      const ticks = pts.filter((p) => p.x % 10 === 0).map((p) => ({ x: p.x, label: p.x + " мин" }));
-      const cs = sec("Крипы по минутам");
-      cs.append(legend([["me", "ты"], ...(pro.length ? [["pro", P50]] : [])]),
-        lineChart({ points: pts, series: { name: P50, points: pro }, labels: [10, 20, 30], xTicks: ticks, ma: false,
-          label: "Крипы по минутам", yMin: 0 }));
-      if (pro.length) cs.append(h("p", "note", "Медиана профи — турнирные игры на этом герое: половина профи к этой минуте добивает больше."));
+      const ticks = pts.filter((p) => p.x % 10 === 0).map((p) => ({ x: p.x, label: p.x + t("unit.min") }));
+      const cs = sec(t("cs.title"));
+      cs.append(legend([["me", t("legend.you")], ...(pro.length ? [["pro", t("pro.p50")]] : [])]),
+        lineChart({ points: pts, series: { name: t("pro.p50"), points: pro }, labels: [10, 20, 30], xTicks: ticks, ma: false,
+          label: t("cs.title"), yMin: 0 }));
+      if (pro.length) cs.append(h("p", "note", t("cs.note")));
     }
     const buys = Object.entries(m.buys || {}).sort((a, b) => a[1] - b[1]);
     if (buys.length) {
-      const ps = sec("Покупки по минутам");
+      const ps = sec(t("buys.title"));
       const ic = h("div", "icons");
       const dis = Object.fromEntries((m.dis || []).map((x) => [x.from, x]));
-      buys.forEach(([k, t]) => {
+      buys.forEach(([k, minute]) => {
         const x = dis[k];
-        const tail = !x ? "" : x.to ? ` · возможный компонент для ${itemName(x.to)} к ${Math.round(x.min)}-й` : " · отсутствует в итоговом инвентаре";
-        ic.append(iconFig(k, fmt(t) + " мин" + tail));
+        const tail = !x ? "" : x.to ? t("buy.comp", { item: itemName(x.to), m: Math.round(x.min) }) : t("buy.gone");
+        ic.append(iconFig(k, fmt(minute) + t("unit.min") + tail));
       });
       ps.append(ic);
     }
   }
-  const its = sec("Итоговые предметы");
+  const its = sec(t("final.title"));
   const ic = h("div", "icons");
   (m.items || []).forEach((k) => ic.append(iconFig(k)));
-  its.append(m.items && m.items.length ? ic : h("p", "muted", "Нет данных."));
+  its.append(m.items && m.items.length ? ic : h("p", "muted", t("nodata")));
   if (m.en && m.en.length) {
-    const es = sec("Враги и их предметы");
+    const es = sec(t("enemies.title"));
     m.en.forEach((e) => {
       const r = h("div", "enemy");
       const icons = h("div", "icons");
@@ -1044,7 +1859,7 @@ function viewMatch(id) {
   }
   // Необязательное сравнение вариантов ИИ.
   const ai = S.ai, rec = ai && ai.matches && ai.matches[id];
-  const extra = add(h("details", "panel match-ai"), h("summary", null, "Дополнительный разбор ИИ (A/B)"));
+  const extra = add(h("details", "panel match-ai"), h("summary", null, t("ab.extra")));
   extra.style.marginTop = "16px";
   const as = h("div", "match-ai-content");
   extra.append(as);
@@ -1064,18 +1879,18 @@ function viewMatch(id) {
     const vv = voteFor(id, rec);
     const vt = h("div", "votes");
     vt.style.marginTop = "12px";
-    if (vv) vt.append(h("span", null, "Ваш голос: " + (vv === "=" ? "равны" : "вариант " + vv)));
-    else vt.append(h("span", "muted", "Какой разбор лучше?"));
-    [["A", "Вариант A"], ["B", "Вариант B"], ["=", "Равны"]].forEach(([k, t]) => {
+    if (vv) vt.append(h("span", null, t("vote.yours", { v: voteText(vv) })));
+    else vt.append(h("span", "muted", t("vote.which")));
+    [["A", "vote.A"], ["B", "vote.B"], ["=", "vote.eq"]].forEach(([k, name]) => {
       const title = encodeURIComponent(["vote", id, k, pair].join(" "));
       const u = "https://github.com/" + REPO + "/issues/new?title=" + title;
-      vt.append(link(u, t, null, true));
+      vt.append(link(u, t(name), null, true));
     });
     as.append(vt);
   }
   const ls = h("div", "links");
   ls.style.marginTop = "16px";
-  add(ls, link("https://www.opendota.com/matches/" + id, "OpenDota", null, true), link("https://www.dotabuff.com/matches/" + id, "Dotabuff", null, true), link("#/matches", "К списку матчей"));
+  add(ls, link("https://www.opendota.com/matches/" + id, "OpenDota", null, true), link("https://www.dotabuff.com/matches/" + id, "Dotabuff", null, true), link("#/matches", t("match.back")));
   root.append(ls);
   return root;
 }
@@ -1102,41 +1917,41 @@ function draftDelta(hid, eid) {
   return (me[1] + 0.3 * pro[1] + 5) / (me[0] + 0.3 * pro[0] + 10) - 0.5;
 }
 function draftPct(value) {
-  return (value >= 0 ? "+" : "") + fmt(value * 100, 1) + " %";
+  return (value >= 0 ? "+" : "") + fmt(value * 100, 1) + (LANG === "ru" ? " %" : "%");
 }
 // Сколько своих игр стоит за оценкой героя против этих врагов: от этого зависит, насколько ей верить.
 function draftTrust(hid, enemies) {
   const own = enemies.reduce((sum, eid) => sum + draftStats("me", hid, eid)[0], 0);
-  if (!own) return { own, text: "только профи", title: "Своих игр против этих героев нет: оценка только по играм профи." };
-  if (own < 5) return { own, text: "мало своих игр", title: "Своих игр против этих героев: " + own + ". Оценка в основном по играм профи." };
-  return { own, text: "своих игр: " + own, title: "Оценка по твоим играм и играм профи." };
+  if (!own) return { own, text: t("trust.pro"), title: t("trust.pro.t") };
+  if (own < 5) return { own, text: t("trust.few"), title: t("trust.few.t", { n: own }) };
+  return { own, text: t("trust.own", { n: own }), title: t("trust.own.t") };
 }
 const draftTone = (value) => (Math.abs(value) < 0.005 ? "" : value > 0 ? " win" : " loss");
 function viewDraft(q) {
   const root = h("div", "draft-page");
-  root.append(h("h1", null, "Драфт"));
-  if (!S.draft || !S.draft.heroes) return add(root, state("Данных драфта пока нет: файл draft.json появится после ближайшего обновления."));
+  root.append(h("h1", null, t("draft.title")));
+  if (!S.draft || !S.draft.heroes) return add(root, state(t("draft.nodata")));
   const ids = draftPool();
-  if (!ids.length) return add(root, state("Добавьте героев в пул, чтобы получить рекомендации."));
+  if (!ids.length) return add(root, state(t("draft.nopool")));
   const full = detailed();
   const heroIds = Object.keys(S.draft.heroes || {});
-  const names = heroIds.map((id) => [draftName(id).trim().toLocaleLowerCase("ru"), id])
-    .sort((x, y) => x[0].localeCompare(y[0], "ru"));
+  const names = heroIds.map((id) => [draftName(id).trim().toLocaleLowerCase(LANG), id])
+    .sort((x, y) => x[0].localeCompare(y[0], LANG));
   const byName = new Map(names);
   let enemies = [...new Set((q.get("e") || "").split(",").filter((id) => S.draft.heroes[id]))].slice(0, 5);
   let heroChoice = ids.includes(q.get("h")) ? q.get("h") : null;  // null — смотрим лучшего
 
-  root.append(h("p", "muted draft-lead", "Отметь героев врага — скажу, кого из твоих брать и что собрать."));
+  root.append(h("p", "muted draft-lead", t("draft.lead")));
   const form = h("section", "panel draft-form");
   const slots = h("div", "draft-slots");
   slots.setAttribute("role", "list");
-  slots.setAttribute("aria-label", "Герои врага");
+  slots.setAttribute("aria-label", t("draft.enemies.aria"));
   const input = h("input");
   input.id = "draft-enemy";
   input.type = "text";
   input.setAttribute("list", "draft-heroes");
   input.autocomplete = "off";
-  const label = h("label", null, "Добавить врага");
+  const label = h("label", null, t("draft.add"));
   label.htmlFor = input.id;
   const datalist = h("datalist");
   datalist.id = "draft-heroes";
@@ -1145,7 +1960,7 @@ function viewDraft(q) {
     option.value = draftName(id);
     datalist.append(option);
   });
-  const clear = h("button", "draft-clear", "Очистить");
+  const clear = h("button", "draft-clear", t("draft.clear"));
   clear.type = "button";
   const hint = h("p", "note draft-hint");
   hint.setAttribute("role", "status");
@@ -1166,7 +1981,7 @@ function viewDraft(q) {
   }
   // Точное имя добавляется сразу (выбор из списка), по Enter — первое имя, которое начинается с набранного или содержит его.
   function addEnemy(text, loose) {
-    const typed = text.trim().toLocaleLowerCase("ru");
+    const typed = text.trim().toLocaleLowerCase(LANG);
     if (!typed || enemies.length >= 5) return false;
     let id = byName.get(typed);
     if (!id && loose) {
@@ -1174,11 +1989,11 @@ function viewDraft(q) {
       id = (free.find(([name]) => name.startsWith(typed)) || free.find(([name]) => name.includes(typed)) || [])[1];
     }
     if (!id) {
-      if (loose) hint.textContent = "Героя «" + text.trim() + "» не нашёл. Выбери имя из списка.";
+      if (loose) hint.textContent = t("draft.notfound", { name: text.trim() });
       return false;
     }
     if (enemies.includes(id)) {
-      hint.textContent = draftName(id) + " уже среди врагов.";
+      hint.textContent = t("draft.dup", { name: draftName(id) });
       input.value = "";
       return false;
     }
@@ -1209,33 +2024,33 @@ function viewDraft(q) {
       if (id) {
         const remove = h("button", "draft-remove", "×");
         remove.type = "button";
-        remove.setAttribute("aria-label", "Убрать: " + draftName(id));
-        remove.title = "Убрать";
+        remove.setAttribute("aria-label", t("draft.remove.aria", { name: draftName(id) }));
+        remove.title = t("draft.remove");
         remove.addEventListener("click", () => {
           enemies = enemies.filter((eid) => eid !== id);
           update();
         });
         add(slot, S.c.heroes[id] ? img("heroes", id, "draft-portrait") : h("span", "draft-portrait noimg", draftName(id).slice(0, 2)),
           h("span", "draft-slot-name", draftName(id)), remove);
-      } else add(slot, h("span", "draft-portrait"), h("span", "draft-slot-name", "Враг " + (i + 1)));
+      } else add(slot, h("span", "draft-portrait"), h("span", "draft-slot-name", t("draft.slot", { n: i + 1 })));
       slots.append(slot);
     }
     const left = 5 - enemies.length;
     input.disabled = !left;
-    input.placeholder = left ? "Имя героя" : "Все пять врагов указаны";
+    input.placeholder = t(left ? "draft.ph" : "draft.full");
     clear.disabled = !enemies.length;
-    hint.textContent = left ? "Начни печатать и выбери имя из списка. Enter берёт первое совпадение." : "";
+    hint.textContent = left ? t("draft.type") : "";
   }
 
   function refresh() {
     out.textContent = "";
     if (!enemies.length) {
-      out.append(state("Добавь хотя бы одного героя врага."));
+      out.append(state(t("draft.empty")));
       return;
     }
     const free = ids.filter((id) => !enemies.includes(id));
     if (!free.length) {
-      out.append(state("Все герои из твоего пула уже заняты."));
+      out.append(state(t("draft.taken")));
       return;
     }
     const ranking = free.map((id, index) => ({
@@ -1249,21 +2064,21 @@ function viewDraft(q) {
     const trust = draftTrust(best.id, enemies);
     const badge = h("span", "badge", trust.text);
     badge.title = trust.title;
-    const say = add(h("div", "draft-verdict-text"), h("h3", null, "Кого брать"),
-      h("p", "goal-say", "Бери " + draftName(best.id)),
+    const say = add(h("div", "draft-verdict-text"), h("h3", null, t("draft.pick")),
+      h("p", "goal-say", t("draft.take", { name: draftName(best.id) })),
       add(h("p", "draft-score"), h("b", "num" + draftTone(best.score), draftPct(best.score)),
-        h("span", "muted", "преимущество против этих врагов"), badge));
+        h("span", "muted", t("draft.adv")), badge));
     add(verdict, add(h("div", "draft-verdict-main"),
       S.c.heroes[best.id] ? img("heroes", best.id, "himg lg") : null, say),
-    h("p", "note", "Число — на сколько чаще обычного герой побеждает каждого из этих врагов, в сумме. Считается по твоим играм и играм профи; это не шанс победы."));
+    h("p", "note", t("draft.advnote")));
 
     const picks = h("section", "panel draft-picks");
-    picks.append(h("h2", null, "Твои герои против этого пика"));
+    picks.append(h("h2", null, t("draft.picks")));
     const lo = Math.min(...ranking.map((x) => x.score));
     const hi = Math.max(...ranking.map((x) => x.score));
     const list = h("div", "draft-pick-list");
     list.setAttribute("role", "group");
-    list.setAttribute("aria-label", "Герой для разбора");
+    list.setAttribute("aria-label", t("draft.group.aria"));
     ranking.forEach((x) => {
       const row = h("button", "draft-pick" + (x.id === best.id ? " best" : ""));
       row.type = "button";
@@ -1275,9 +2090,9 @@ function viewDraft(q) {
       });
       add(row, draftHeroCell(x.id));
       if (full) {
-        const t = draftTrust(x.id, enemies);
-        const b = h("span", "badge", t.text);
-        b.title = t.title;
+        const trustOfPick = draftTrust(x.id, enemies);
+        const b = h("span", "badge", trustOfPick.text);
+        b.title = trustOfPick.title;
         const bar = h("span", "draft-rating-bar");
         const fill = h("i");
         fill.style.width = (hi === lo ? 100 : ((x.score - lo) / (hi - lo)) * 100) + "%";
@@ -1287,28 +2102,28 @@ function viewDraft(q) {
       row.append(h("span", "num draft-pick-score" + draftTone(x.score), draftPct(x.score)));
       list.append(row);
     });
-    add(picks, list, ranking.length > 1 ? h("p", "note", "Нажми на героя — ниже будут его матчапы и сборка.") : null);
+    add(picks, list, ranking.length > 1 ? h("p", "note", t("draft.picknote")) : null);
 
     const matchups = h("section", "panel");
-    matchups.append(h("h2", null, draftName(selected) + " против каждого"));
+    matchups.append(h("h2", null, t("draft.vs", { name: draftName(selected) })));
     const order = [...enemies].sort((a, b) => draftDelta(selected, a) - draftDelta(selected, b));
     if (full) {
       const table = h("table", "draft-matchups");
-      table.append(add(h("thead"), add(h("tr"), h("th", null, "Герой"), h("th", "r", "Личные матчи"),
-        h("th", "r", "Профи"), h("th", "r", "Итог"))));
+      table.append(add(h("thead"), add(h("tr"), h("th", null, t("th.hero")), h("th", "r", t("draft.th.me")),
+        h("th", "r", t("draft.th.pro")), h("th", "r", t("draft.th.total")))));
       const tbody = h("tbody");
       order.forEach((eid) => {
         const delta = draftDelta(selected, eid);
         const me = draftStats("me", selected, eid), pro = draftStats("pro", selected, eid);
         const dangerous = delta <= -0.04;
         const enemy = h("div", "draft-enemy");
-        add(enemy, draftHeroCell(eid), dangerous ? h("span", "badge draft-danger-label", "опасен") : null);
+        add(enemy, draftHeroCell(eid), dangerous ? h("span", "badge draft-danger-label", t("draft.danger")) : null);
         tbody.append(add(h("tr", dangerous ? "draft-danger" : null), add(h("td"), enemy),
           h("td", "r", `${me[1]} / ${me[0]}`), h("td", "r", `${pro[1]} / ${pro[0]}`),
           h("td", "r num" + draftTone(delta), draftPct(delta))));
       });
       table.append(tbody);
-      add(matchups, add(h("div", "tbl-wrap"), table), h("p", "note", "Личные матчи и профи: побед / игр."));
+      add(matchups, add(h("div", "tbl-wrap"), table), h("p", "note", t("draft.wg")));
     } else {
       const row = h("div", "draft-versus");
       order.forEach((eid) => {
@@ -1318,34 +2133,34 @@ function viewDraft(q) {
           S.c.heroes[eid] ? img("heroes", eid, "draft-portrait") : h("span", "draft-portrait noimg", draftName(eid).slice(0, 2)),
           h("span", "draft-slot-name", draftName(eid)),
           h("b", "num" + draftTone(delta), draftPct(delta)),
-          dangerous ? h("span", "badge draft-danger-label", "опасен") : null));
+          dangerous ? h("span", "badge draft-danger-label", t("draft.danger")) : null));
       });
       matchups.append(row);
     }
 
     const active = Object.entries(S.draft.counters || {}).map(([cat, cfg]) => ({
-      cfg, enemies: enemies.filter((eid) => ((S.draft.cats || {})[cat] || []).map(String).includes(String(eid))),
+      cat, cfg, enemies: enemies.filter((eid) => ((S.draft.cats || {})[cat] || []).map(String).includes(String(eid))),
     })).filter((x) => x.enemies.length >= x.cfg.min);
     const items = h("section", "panel");
-    items.append(h("h2", null, "Что собрать"));
+    items.append(h("h2", null, t("draft.build")));
     const core = (S.draft.core || {})[selected] || {};
     const base = h("div", "draft-item-group");
     const baseIcons = h("div", "icons");
     [core.boots, core.core].filter(Boolean).forEach((key) => baseIcons.append(iconFig(key)));
-    add(base, baseIcons, h("p", "note words", "Основа"));
+    add(base, baseIcons, h("p", "note words", t("draft.core")));
     items.append(base);
-    active.forEach(({ cfg, enemies: matched }) => {
+    active.forEach(({ cat, cfg, enemies: matched }) => {
       const group = h("div", "draft-item-group");
       const icons = h("div", "icons");
       (cfg.items || []).forEach((key) => icons.append(iconFig(key)));
-      add(group, icons, h("p", "note words", cfg.why + ": " + matched.map(draftName).join(", ")));
+      add(group, icons, h("p", "note words", (LANG === "en" && EN["why." + cat] || cfg.why) + ": " + matched.map(draftName).join(", ")));
       items.append(group);
     });
     const tips = h("section", "panel");
-    tips.append(h("h2", null, "Как играть"));
+    tips.append(h("h2", null, t("draft.how")));
     const advice = [], seen = new Set(), most = full ? 4 : 3;
     active.forEach(({ cfg }) => {
-      const book = (S.draft.playbook || {})[cfg.rule] || {};
+      const book = ((LANG === "en" && S.draft.playbook_en) || S.draft.playbook || {})[cfg.rule] || {};
       [...(book["*"] || []), ...(book[selected] || [])].forEach((text) => {
         if (!seen.has(text) && advice.length < most) {
           seen.add(text);
@@ -1357,11 +2172,11 @@ function viewDraft(q) {
       const ul = h("ul", "draft-tips");
       advice.forEach((text) => ul.append(h("li", "words", text)));
       tips.append(ul);
-    } else tips.append(h("p", "muted", "Для этой комбинации советов нет."));
+    } else tips.append(h("p", "muted", t("draft.notips")));
     const extras = h("div", "grid wide");
     add(extras, items, tips);
     add(out, verdict, picks, matchups, extras,
-      full ? null : detailInvite("победы и игры по каждому матчапу — твои и у профи, надёжность оценок"));
+      full ? null : detailInvite(t("draft.more")));
   }
   drawSlots();
   refresh();
@@ -1369,17 +2184,20 @@ function viewDraft(q) {
 }
 
 /* ---------- Кабинет ---------- */
+// Причину сбоя сервер даёт кодом (error_code); старый сервер присылает только готовый русский текст.
+const importError = (j) => !j.error_code ? j.error
+  : t("imp.err." + j.error_code) + (j.retry ? t("imp.err.retry") : "");
 function matchImportPanel(compact = false) {
   const panel = h("section", compact ? "panel match-import match-import-compact" : "panel match-import");
-  const title = h("h2", null, "Импорт матчей");
-  const updated = Number.isFinite(S.p.updated) ? h("p", "muted", "Данные на странице от " + dt(S.p.updated, true) + ".") : null;
+  const title = h("h2", null, t("imp.title"));
+  const updated = Number.isFinite(S.p.updated) ? h("p", "muted", t("imp.updated", { d: dt(S.p.updated, true) })) : null;
   const latest = S.p.matches[0];
-  const lastMatch = Number.isFinite(latest?.t) ? add(h("p"), "Последний матч начался ",
+  const lastMatch = Number.isFinite(latest?.t) ? add(h("p"), t("imp.lastpre"),
     link("#/match/" + latest.id, dt(latest.t, true)), ".") : null;
-  const state = h("p", "muted", "Проверяем состояние импорта…");
+  const state = h("p", "muted", t("imp.check"));
   state.setAttribute("role", "status");
-  const sync = h("button", "btn", "Обновить матчи");
-  const refresh = h("button", "ghost", "Перезагрузить страницу");
+  const sync = h("button", "btn", t("imp.sync"));
+  const refresh = h("button", "ghost", t("imp.reload"));
   refresh.addEventListener("click", () => location.reload());
   const message = h("p", compact ? "muted match-import-message" : "muted");
   message.setAttribute("role", "status");
@@ -1392,58 +2210,58 @@ function matchImportPanel(compact = false) {
     sync.disabled = true;
     try {
       const r = await post("/api/sync");
-      message.textContent = r.ok ? "Сбор запущен, обновите страницу через минуту."
-        : r.status === 429 ? "Обновлять можно не чаще раза в минуту." : "Не получилось запустить сбор (" + r.status + ").";
-    } catch { message.textContent = "Нет связи с сервером."; }
+      message.textContent = r.ok ? t("imp.started")
+        : r.status === 429 ? t("imp.often") : t("imp.fail", { s: r.status });
+    } catch { message.textContent = t("imp.offline"); }
     sync.disabled = false;
   });
   const accountId = S.me.account_id;
   fetch("/api/u/" + accountId + "/status").then((r) => (r.ok ? r.json() : null)).then((j) => {
-    if (!j) state.textContent = "Состояние импорта неизвестно.";
-    else if (j.error) state.textContent = j.error;
-    else if (j.queued) state.textContent = "Идёт сбор матчей из OpenDota.";
-    else if (j.followup) state.textContent = "Ждём свежий матч или его реплей из OpenDota.";
-    else if (!j.synced) state.textContent = "Первый импорт ещё не завершён.";
-    else if (!S.p.matches.length) state.textContent = "OpenDota пока не вернул матчи.";
-    else state.textContent = "Последний импорт завершён.";
-  }).catch(() => { state.textContent = "Состояние импорта неизвестно."; });
+    if (!j) state.textContent = t("imp.unknown");
+    else if (j.error) state.textContent = importError(j);
+    else if (j.queued) state.textContent = t("imp.queued");
+    else if (j.followup) state.textContent = t("imp.followup");
+    else if (!j.synced) state.textContent = t("imp.first");
+    else if (!S.p.matches.length) state.textContent = t("imp.empty");
+    else state.textContent = t("imp.done");
+  }).catch(() => { state.textContent = t("imp.unknown"); });
   return panel;
 }
 
 function viewAccount() {
   const root = h("div");
-  root.append(h("h1", null, "Кабинет"));
+  root.append(h("h1", null, t("acct.title")));
   if (!S.me || !own()) {
     const p = h("p", "state");
-    if (!S.me) add(p, S.server ? "Чтобы открыть кабинет, " : "Кабинет есть только на сервере DotaImprove.",
-      S.server ? link("/auth/steam", "войдите через Steam") : null);
-    else add(p, "Это чужая страница. ", link("/u/" + S.me.account_id + "/#/account", "Перейти в свой кабинет"));
+    if (!S.me) add(p, t(S.server ? "acct.login.pre" : "acct.static"),
+      S.server ? link("/auth/steam", t("acct.login")) : null);
+    else add(p, t("acct.foreign"), link("/u/" + S.me.account_id + "/#/account", t("acct.mine")));
     return add(root, p);
   }
   const me = S.me, aid = me.account_id, m = S.p.overview.mmr;
   const panel = (title) => { const s = h("section", "panel"); s.style.marginTop = "16px"; s.append(h("h2", null, title)); root.append(s); return s; };
-  const say = (parent) => { const p = h("p", "muted"); parent.append(p); return (t) => { p.textContent = t; }; };
-  const pf = panel("Профиль");
-  add(pf, add(h("div", "who-name"), avatar(me.avatar, 48), h("b", null, me.name || S.p.profile?.name || "Игрок")),
-    h("p", "muted num", [m.medal, m.est != null ? "MMR ≈ " + fmt(m.est, 0) : null].filter(Boolean).join(" · ") || "Медаль неизвестна"),
+  const say = (parent) => { const p = h("p", "muted"); parent.append(p); return (text) => { p.textContent = text; }; };
+  const pf = panel(t("acct.profile"));
+  add(pf, add(h("div", "who-name"), avatar(me.avatar, 48), h("b", null, me.name || S.p.profile?.name || t("acct.player"))),
+    h("p", "muted num", [m.medal, m.est != null ? "MMR ≈ " + fmt(m.est, 0) : null].filter(Boolean).join(" · ") || t("acct.nomedal")),
     h("p", "muted num", "Steam ID: " + me.steam_id),
-    add(h("div", "links"), link("https://steamcommunity.com/profiles/" + me.steam_id, "Профиль Steam", null, true),
+    add(h("div", "links"), link("https://steamcommunity.com/profiles/" + me.steam_id, t("acct.steam"), null, true),
       link("https://www.opendota.com/players/" + aid, "OpenDota", null, true),
       link("https://www.dotabuff.com/players/" + aid, "Dotabuff", null, true)));
   root.append(matchImportPanel());
-  const ap = panel("Приложение для Windows");
-  add(ap, add(h("div", "links"), link(DL + "DotaImprove-Setup.cmd", "Скачать установщик", "btn", true),
-    link("/link", "Привязать по коду")),
-    h("p", "muted", "Запустите установщик, привяжите Steam и нажмите «Настроить Dota». Затем перезапустите игру."));
-  ap.append(h("h3", null, "Привязанные устройства"));
+  const ap = panel(t("acct.app"));
+  add(ap, add(h("div", "links"), link(DL + "DotaImprove-Setup.cmd", t("acct.dl"), "btn", true),
+    link("/link", t("acct.linkcode"))),
+    h("p", "muted", t("acct.appnote")));
+  ap.append(h("h3", null, t("acct.devices")));
   const list = h("div");
   ap.append(list);
   const devMsg = say(ap);
   let left = 0;
-  const none = () => { if (!left) list.append(h("p", "muted", "Устройств нет.")); };
+  const none = () => { if (!left) list.append(h("p", "muted", t("acct.nodev"))); };
   for (const d of me.devices || []) {
     left++;
-    const row = h("div", "row"), b = h("button", null, "Отвязать");
+    const row = h("div", "row"), b = h("button", null, t("acct.unlink"));
     b.addEventListener("click", async () => {
       try {
         const r = await post("/api/device/revoke", { id: d.id });
@@ -1451,25 +2269,25 @@ function viewAccount() {
         row.remove();
         left--;
         none();
-      } catch { devMsg("Не получилось отвязать устройство."); }
+      } catch { devMsg(t("acct.unlinkfail")); }
     });
-    add(row, h("span", null, d.name), h("span", "muted num", "привязано " + dt(d.created, true)), b);
+    add(row, h("span", null, d.name), h("span", "muted num", t("acct.linked", { d: dt(d.created, true) })), b);
     list.append(row);
   }
   none();
-  add(panel("Ключ для разбора"), keyForm(null));
-  visibilityPanel(panel(t("vis.title", "Кто видит мой профиль")));
-  poolPanel(panel(t("pool.title", "Мои герои")));
-  dataPanel(panel(t("data.title", "Мои данные")));
-  const out = h("button", "btn", "Выйти"), outMsg = h("p", "muted");
+  add(panel(t("acct.keytitle")), keyForm(null));
+  visibilityPanel(panel(t("vis.title")));
+  poolPanel(panel(t("pool.title")));
+  dataPanel(panel(t("data.title")));
+  const out = h("button", "btn", t("acct.logout")), outMsg = h("p", "muted");
   out.addEventListener("click", async () => {
     try {
       const r = await post("/api/logout");
       if (!r.ok) throw new Error(r.status);
       location.assign("/");
-    } catch { outMsg.textContent = "Не удалось выйти, попробуйте ещё раз."; }
+    } catch { outMsg.textContent = t("acct.logoutfail"); }
   });
-  add(panel("Аккаунт"), out, outMsg);
+  add(panel(t("acct.account")), out, outMsg);
   return root;
 }
 
@@ -1488,30 +2306,28 @@ async function saveMe(path, body) {
   return S.me;
 }
 
-const VIS = [["public", "vis.public", "Все"], ["link", "vis.link", "По ссылке"], ["private", "vis.private", "Только я"]];
+const VIS = [["public", "vis.public"], ["link", "vis.link"], ["private", "vis.private"]];
 function visibilityPanel(box) {
   const hint = h("p", "muted"), share = h("p");
   const row = h("div", "choice"), [line, msg] = note();
   const paint = () => {
     const v = S.me.visibility || "public";
     row.childNodes.forEach((b) => b.setAttribute("aria-pressed", String(b.value === v)));
-    hint.textContent = v === "public" ? t("vis.public.hint", "Страницу с вашими матчами может открыть любой.")
-      : v === "link" ? t("vis.link.hint", "Страницу видите вы и те, кому вы дали ссылку.")
-        : t("vis.private.hint", "Страницу видите только вы и ваше приложение.");
+    hint.textContent = t("vis." + v + ".hint");
     share.textContent = "";
     if (v === "link" && S.me.share) {
       const url = (location.origin || "") + S.me.share;
-      add(share, t("vis.share", "Ссылка: "), link(url, url));
+      add(share, t("vis.share"), link(url, url));
     }
   };
-  for (const [value, key, text] of VIS) {
-    const b = h("button", null, t(key, text));
+  for (const [value, key] of VIS) {
+    const b = h("button", null, t(key));
     b.type = "button";
     b.value = value;
     b.addEventListener("click", async () => {
       msg("");
       try { await saveMe("/api/me/settings", { visibility: value }); } catch {
-        msg(t("vis.fail", "Не получилось сохранить, попробуйте ещё раз."));
+        msg(t("vis.fail"));
       }
       paint();
     });
@@ -1529,15 +2345,14 @@ function poolPanel(box) {
   const paint = () => {
     const pool = Array.isArray(S.me.pool) ? S.me.pool : [];
     const manual = pool.some((p) => p.source === "manual");
-    now.textContent = (manual ? t("pool.manual", "Свой список: ")
-      : t("pool.auto", "Подбираем сами — до 5 героев, на которых вы чаще играли за 60 дней: "))
-      + (pool.length ? pool.map((p) => heroLabel(p.hero_id, names)).join(", ") : t("pool.empty", "появятся после импорта матчей."));
+    now.textContent = t(manual ? "pool.manual" : "pool.auto")
+      + (pool.length ? pool.map((p) => heroLabel(p.hero_id, names)).join(", ") : t("pool.empty"));
     actions.textContent = "";
-    const edit = h("button", null, t("pool.edit", "Выбрать своих"));
+    const edit = h("button", null, t("pool.edit"));
     edit.addEventListener("click", open);
     actions.append(edit);
     if (manual) {
-      const auto = h("button", "ghost", t("pool.reset", "Вернуть автоподбор"));
+      const auto = h("button", "ghost", t("pool.reset"));
       auto.addEventListener("click", () => save([]));
       actions.append(auto);
     }
@@ -1547,8 +2362,8 @@ function poolPanel(box) {
     try {
       await saveMe("/api/me/heroes", { heroes });
       pick.textContent = "";
-      msg(t("pool.saved", "Сохранено. Цели по новым героям появятся после следующего импорта."));
-    } catch { msg(t("pool.fail", "Не получилось сохранить список героев.")); }
+      msg(t("pool.saved"));
+    } catch { msg(t("pool.fail")); }
     paint();
   }
   async function open() {
@@ -1559,12 +2374,12 @@ function poolPanel(box) {
       cat = r.ok ? await r.json() : null;
     } catch { cat = null; }
     if (!record(cat?.heroes) || !Object.keys(cat.heroes).length) {
-      return msg(t("pool.nocat", "Список героев сейчас недоступен, попробуйте позже."));
+      return msg(t("pool.nocat"));
     }
     names = cat.heroes;
     const chosen = new Set((S.me.pool || []).filter((p) => p.source === "manual").map((p) => String(p.hero_id)));
     pick.textContent = "";
-    const ids = Object.keys(names).sort((a, b) => heroLabel(a, names).localeCompare(heroLabel(b, names)));
+    const ids = Object.keys(names).sort((a, b) => heroLabel(a, names).localeCompare(heroLabel(b, names), LANG));
     for (const id of ids) {
       const label = h("label"), box2 = h("input");
       box2.type = "checkbox";
@@ -1572,7 +2387,7 @@ function poolPanel(box) {
       box2.addEventListener("change", () => {
         if (box2.checked && chosen.size >= size) {
           box2.checked = false;
-          return msg(t("pool.max", "Можно выбрать не больше {n} героев.").replace("{n}", size));
+          return msg(t("pool.max", { n: size }));
         }
         if (box2.checked) chosen.add(id); else chosen.delete(id);
         msg("");
@@ -1580,7 +2395,7 @@ function poolPanel(box) {
       add(label, box2, " " + heroLabel(id, names));
       pick.append(label);
     }
-    const ok = h("button", "btn", t("pool.save", "Сохранить"));
+    const ok = h("button", "btn", t("pool.save"));
     ok.addEventListener("click", () => save([...chosen].map((id) => ({ hero_id: Number(id) }))));
     pick.append(ok);
   }
@@ -1593,30 +2408,29 @@ function dataPanel(box) {
   const paintExport = () => {
     exp.textContent = "";
     const e = S.me.export;
-    const b = h("button", null, t("data.export", "Скачать мои данные"));
+    const b = h("button", null, t("data.export"));
     b.addEventListener("click", async () => {
       msg("");
       try {
         const r = await post("/api/me/export");
         if (!r.ok) throw new Error(r.status);
         S.me.export = (await r.json()).export || { ...S.me.export, queued: true };
-        msg(t("data.queued", "Готовим архив. Обновите страницу через минуту — здесь появится ссылка."));
+        msg(t("data.queued"));
         paintExport();
       } catch (err) {
-        msg(String(err.message) === "429" ? t("data.often", "Архив можно запросить не чаще трёх раз в час.")
-          : t("data.fail", "Не получилось запросить архив."));
+        msg(String(err.message) === "429" ? t("data.often") : t("data.fail"));
       }
     });
     exp.append(b);
-    if (e?.ready) exp.append(link("/api/me/export.zip", t("data.zip", "Архив готов — скачать (до {date})").replace("{date}", dt(e.until, true))));
-    if (e?.queued) exp.append(h("span", "muted", e.ready ? t("data.wait2", "Новый архив готовится…") : t("data.wait", "Архив готовится…")));
+    if (e?.ready) exp.append(link("/api/me/export.zip", t("data.zip", { date: dt(e.until, true) })));
+    if (e?.queued) exp.append(h("span", "muted", e.ready ? t("data.wait2") : t("data.wait")));
   };
   const paintDelete = () => {
     del.textContent = "";
-    const b = h("button", "ghost", t("del.button", "Удалить аккаунт"));
+    const b = h("button", "ghost", t("del.button"));
     b.addEventListener("click", () => {
       del.textContent = "";
-      const yes = h("button", "btn", t("del.yes", "Да, удалить")), no = h("button", "ghost", t("del.no", "Отмена"));
+      const yes = h("button", "btn", t("del.yes")), no = h("button", "ghost", t("del.no"));
       no.addEventListener("click", paintDelete);
       yes.addEventListener("click", async () => {
         msg("");
@@ -1625,26 +2439,24 @@ function dataPanel(box) {
           if (!r.ok) throw new Error(r.status);
           const j = await r.json();
           del.textContent = "";
-          add(del, h("p", null, t("del.done", "Аккаунт и все данные будут стёрты {date}. "
-            + "Передумали — просто войдите через Steam до этого срока.").replace("{date}", dt(j.purge, true))), link("/auth/steam", t("del.login", "Войти и отменить")));
-        } catch { msg(t("del.fail", "Не получилось удалить аккаунт, попробуйте ещё раз.")); }
+          add(del, h("p", null, t("del.done", { date: dt(j.purge, true) })), link("/auth/steam", t("del.login")));
+        } catch { msg(t("del.fail")); }
       });
-      add(del, h("p", null, t("del.ask", "Удалить аккаунт? Матчи, цели, разборы и привязки приложений сотрутся через 7 дней. "
-        + "Вы сразу выйдете на всех устройствах.")), yes, no);
+      add(del, h("p", null, t("del.ask")), yes, no);
     });
     del.append(b);
   };
-  add(box, h("p", "muted", t("data.hint", "Архив со всем, что сервис хранит о вас: матчи, цели, разборы, голоса. Ссылка живёт сутки.")), exp);
+  add(box, h("p", "muted", t("data.hint")), exp);
   if (S.me.deleted) {
-    const undo = h("button", "btn", t("del.undo", "Отменить удаление"));
+    const undo = h("button", "btn", t("del.undo"));
     undo.addEventListener("click", async () => {
       try {
         const r = await post("/api/me/undelete");
         if (!r.ok) throw new Error(r.status);
         S.me.deleted = null;
         undo.remove();
-        msg(t("del.undone", "Удаление отменено."));
-      } catch { msg(t("del.fail2", "Не получилось отменить удаление.")); }
+        msg(t("del.undone"));
+      } catch { msg(t("del.fail2")); }
     });
     box.append(undo);
   }
@@ -1666,32 +2478,32 @@ function voteFor(id, rec) {
 // A/B в режиме сервера: опубликованного эксперимента нет, сравниваются разборы игрока своим ключом.
 function serverAb(root) {
   const exp = S.aiIn?.exp, sv = S.sv;
-  root.append(h("p", "muted num", "Эксперимент " + (exp || "—") + ": два варианта разбора катки, оба строятся вашим ключом в браузере."));
+  root.append(h("p", "muted num", t("ab.exp", { id: exp || "—" })));
   const arms = h("div", "grid wide");
   ["A", "B"].forEach((k) => {
     const a = S.aiIn?.arms?.[k] || {};
-    arms.append(add(h("section", "panel"), h("h2", null, "Вариант " + k),
-      h("p", "muted words", "Промпт: " + (a.prompt || "—")), h("p", "muted words", "Модель: " + (a.model || "—"))));
+    arms.append(add(h("section", "panel"), h("h2", null, t("ai.variant", { k })),
+      h("p", "muted words", t("ab.prompt", { v: a.prompt || "—" })), h("p", "muted words", t("ab.model", { v: a.model || "—" }))));
   });
   root.append(arms);
-  if (!sv) return add(root, add(h("p", "state"), link("/auth/steam", "Войдите через Steam, чтобы голосовать и видеть счёт")));
+  if (!sv) return add(root, add(h("p", "state"), link("/auth/steam", t("ab.login"))));
   const mine = Object.entries(sv.votes).filter(([, v]) => !exp || v.exp === exp);
   const score = (title, c) => add(h("section", "panel"), h("h2", null, title),
-    add(h("div", "facts"), fact(c.A || 0, "вариант A"), fact(c.B || 0, "вариант B"), fact(c["="] || 0, "равны")));
+    add(h("div", "facts"), fact(c.A || 0, t("ab.fa")), fact(c.B || 0, t("ab.fb")), fact(c["="] || 0, t("vote.equal"))));
   const my = { A: 0, B: 0, "=": 0 };
   mine.forEach(([, v]) => { if (v.value in my) my[v.value]++; });
   const sc = h("div", "grid wide");
   sc.style.marginTop = "16px";
-  add(sc, score("Ваши голоса", my), score("Все игроки", sv.totals[exp] || {}));
+  add(sc, score(t("ab.mine"), my), score(t("ab.all"), sv.totals[exp] || {}));
   root.append(sc);
   const sec = h("section", "panel");
   sec.style.marginTop = "16px";
-  sec.append(h("h2", null, "Ваши голоса по матчам"));
-  if (!mine.length) sec.append(h("p", "muted", "Вы ещё не голосовали. Откройте катку с предупреждениями, нажмите «Разобрать» и выберите лучший вариант."));
+  sec.append(h("h2", null, t("ab.minemat")));
+  if (!mine.length) sec.append(h("p", "muted", t("ab.novotes")));
   else {
     const byId = new Map(S.p.matches.map((x) => [String(x.id), x]));
     const tb = h("table");
-    tb.append(add(h("thead"), add(h("tr"), h("th", null, "Матч"), h("th", null, "Герой"), h("th", null, "Голос"))));
+    tb.append(add(h("thead"), add(h("tr"), h("th", null, t("ab.th.match")), h("th", null, t("th.hero")), h("th", null, t("ab.th.vote")))));
     const b = h("tbody");
     mine.sort((x, y) => (byId.get(y[0])?.t || 0) - (byId.get(x[0])?.t || 0)).forEach(([id, v]) => {
       const m = byId.get(id);
@@ -1707,15 +2519,15 @@ function serverAb(root) {
 
 function viewAb() {
   const root = h("div");
-  root.append(h("h1", null, "A/B-эксперимент разборов"));
+  root.append(h("h1", null, t("ab.title")));
   const old = Object.values(S.votes?.votes || {}).filter((v) => ["A", "B", "="].includes(v)).length;
-  if (old) root.append(h("p", "muted", "старые голоса без привязки к паре: " + old));
+  if (old) root.append(h("p", "muted", t("ab.old", { n: old })));
   const ai = S.ai;
   if (S.server && !ai?.experiment) return serverAb(root);
-  if (!ai || !ai.experiment) return add(root, state("Данных эксперимента пока нет: разборы ещё не публиковались."));
+  if (!ai || !ai.experiment) return add(root, state(t("ab.nodata")));
   const ex = ai.experiment;
   const cohort = ai.cohorts?.[0];
-  if (!cohort) return add(root, state("Сопоставимых опубликованных пар пока нет."));
+  if (!cohort) return add(root, state(t("ab.nopairs")));
   const byId = new Map(S.p.matches.map((x) => [String(x.id), x]));
   const ids = cohort.matches.filter((id) => byId.has(id) && pairId(ai.matches?.[id]))
     .sort((a, b) => byId.get(b).t - byId.get(a).t);
@@ -1727,31 +2539,30 @@ function viewAb() {
   const arms = h("div", "grid wide");
   arms.style.marginTop = "16px";
   ["A", "B"].forEach((k) => {
-    const a = (ex.arms || {})[k] || {}, t = (cohort.totals || {})[k] || {};
+    const a = (ex.arms || {})[k] || {}, tot = (cohort.totals || {})[k] || {};
     const p = h("section", "panel");
-    add(p, h("h2", null, "Вариант " + k), h("div", "facts",),);
+    add(p, h("h2", null, t("ai.variant", { k })), h("div", "facts",),);
     const f = p.lastChild;
-    add(f, fact(fmt(t.score, 2), "средняя оценка"), fact(t.n == null ? "—" : t.n, "матчей с разбором"), fact(t.abstain == null ? "—" : t.abstain, "воздержался"),
-      fact(votes[k], "голосов"));
-    add(p, h("p", "muted words", "Промпт: " + (a.prompt || "—")), h("p", "muted words", "Модель: " + cohort.model));
+    add(f, fact(fmt(tot.score, 2), t("ab.avg")), fact(tot.n == null ? "—" : tot.n, t("ab.withreview")), fact(tot.abstain == null ? "—" : tot.abstain, t("ab.abst")),
+      fact(votes[k], t("ab.votes")));
+    add(p, h("p", "muted words", t("ab.prompt", { v: a.prompt || "—" })), h("p", "muted words", t("ab.model", { v: cohort.model })));
     arms.append(p);
   });
-  const group = cohort.parsed ? "разобранные реплеи" : "матчи без полного разбора реплея";
-  root.append(h("p", "muted num", "Эксперимент " + ex.id + " · " + cohort.rv + " · " + group
-    + " · Голосов «равны»: " + votes["="]), arms);
+  const group = t(cohort.parsed ? "ab.parsed" : "ab.unparsed");
+  root.append(h("p", "muted num", t("ab.header", { id: ex.id, rv: cohort.rv, group, n: votes["="] })), arms);
   const sec = h("section", "panel");
   sec.style.marginTop = "16px";
-  sec.append(h("h2", null, "Матчи"));
-  if (!ids.length) sec.append(h("p", "muted", "Пока нет разобранных матчей."));
+  sec.append(h("h2", null, t("ab.matches")));
+  if (!ids.length) sec.append(h("p", "muted", t("ab.nomatches")));
   else {
     const tb = h("table");
-    tb.append(add(h("thead"), add(h("tr"), h("th", null, "Матч"), h("th", null, "Герой"), h("th", "r", "A"), h("th", "r", "B"), h("th", null, "Голос"))));
+    tb.append(add(h("thead"), add(h("tr"), h("th", null, t("ab.th.match")), h("th", null, t("th.hero")), h("th", "r", "A"), h("th", "r", "B"), h("th", null, t("ab.th.vote")))));
     const b = h("tbody");
-    const sc = (a) => (a ? (!a.ok ? "ошибка" : a.out && a.out.abstain ? "воздерж." : fmt(a.score, 2)) : "—");
+    const sc = (a) => (a ? (!a.ok ? t("ab.error") : a.out && a.out.abstain ? t("ab.abstshort") : fmt(a.score, 2)) : "—");
     ids.forEach((id) => {
       const mm = byId.get(id), r = ai.matches[id], v = voteFor(id, r);
       b.append(add(h("tr"), add(h("td"), link("#/match/" + id, mm ? dt(mm.t) : id)), add(h("td"), mm ? heroCell(mm.hero) : "—"),
-        h("td", "r", sc(r.A)), h("td", "r", sc(r.B)), h("td", null, v ? (v === "=" ? "равны" : v) : "—")));
+        h("td", "r", sc(r.A)), h("td", "r", sc(r.B)), h("td", null, v ? (v === "=" ? t("vote.equal") : v) : "—")));
     });
     tb.append(b);
     sec.append(add(h("div", "tbl-wrap tall"), tb));
@@ -1761,13 +2572,39 @@ function viewAb() {
 }
 
 /* ---------- каркас ---------- */
+// Переключатель языка RU / EN: выбор помнит браузер (localStorage и cookie для страниц сервера), а у вошедшего — и аккаунт.
+function langSwitch() {
+  const box = h("span", "lang-switch");
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-label", t("lang.label"));
+  LANGS.forEach((code) => {
+    const b = h("button", "lang-btn", code.toUpperCase());
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(code === LANG));
+    b.addEventListener("click", () => setLang(code));
+    box.append(b);
+  });
+  return box;
+}
+function setLang(code) {
+  if (code === LANG || !LANGS.includes(code)) return;
+  useLang(code);
+  lsSet(LANG_KEY, code);
+  try { document.cookie = "lang=" + code + "; path=/; max-age=31536000; samesite=lax"; } catch { /* без cookie */ }
+  if (S.me) {
+    S.me.lang = code;
+    try { put("/api/me/settings", { lang: code }).catch(() => {}); } catch { /* страница сервера обновит язык при следующем входе */ }
+  }
+  footer();
+  render(false, true);
+}
 function setNav(route) {
   const nav = document.getElementById("nav");
   nav.textContent = "";
   const first = trackedHeroes()[0];
   if (S.idx.players.length > 1) {
     const select = h("select", "player-picker");
-    select.setAttribute("aria-label", "Игрок");
+    select.setAttribute("aria-label", t("nav.player"));
     S.idx.players.forEach((player) => {
       const option = h("option", null, player.name);
       option.value = String(player.account_id);
@@ -1782,22 +2619,23 @@ function setNav(route) {
     nav.append(select);
   }
   const full = detailed();
-  [["home", "#/", "Обзор"], ["hero", first ? "#/hero/" + first : "#/hero", "Герои"], ["matches", "#/matches", "Матчи"],
-    ["draft", "#/draft", "Драфт"], full || route === "ab" ? ["ab", "#/ab", "A/B"] : null].filter(Boolean).forEach(([k, href, t]) => {
-    const a = link(href, t);
+  [["home", "#/", t("nav.home")], ["hero", first ? "#/hero/" + first : "#/hero", t("nav.heroes")], ["matches", "#/matches", t("matches.title")],
+    ["draft", "#/draft", t("draft.title")], full || route === "ab" ? ["ab", "#/ab", "A/B"] : null].filter(Boolean).forEach(([k, href, label]) => {
+    const a = link(href, label);
     if (k === route || (k === "matches" && route === "match")) a.setAttribute("aria-current", "page");
     nav.append(a);
   });
-  const toggle = detailButton("Подробно", "detail-toggle");
-  toggle.title = full ? "Сейчас показано всё. Нажмите, чтобы оставить только итог и цель."
-    : "Сейчас только итог и цель. Нажмите, чтобы показать числа, графики и разбор ИИ.";
+  const toggle = detailButton(t("nav.detail"), "detail-toggle");
+  toggle.title = t(full ? "nav.detail.on" : "nav.detail.off");
   nav.append(toggle);
+  nav.setAttribute("aria-label", t("nav.sections"));
   const acct = document.getElementById("acct");
   acct.textContent = "";
+  acct.append(langSwitch());
   if (!S.server) return;
-  if (!S.me) return acct.append(link("/auth/steam", "Войти через Steam"));
+  if (!S.me) return acct.append(link("/auth/steam", t("nav.login")));
   const a = link(own() ? "#/account" : "/u/" + S.me.account_id + "/#/account", "");
-  add(a, avatar(S.me.avatar, 24), h("span", null, S.me.name || "Кабинет"));
+  add(a, avatar(S.me.avatar, 24), h("span", null, S.me.name || t("nav.account")));
   acct.append(a);
 }
 function render(moveFocus = false, keepScroll = false) {
@@ -1821,15 +2659,15 @@ function render(moveFocus = false, keepScroll = false) {
     else view = viewHome();
   } catch (e) {
     console.error(e);
-    view = state("Не удалось построить страницу: " + e.message + ". Обновите страницу.", true);
+    view = state(t("page.fail", { e: e.message }), true);
   }
   app.textContent = "";
   app.append(view);
   visit(route);
   if (!keepScroll) window.scrollTo(0, 0);
   const name = S.p.profile?.name;
-  document.title = "DotaImprove — " + (name ? name + " — " : "") + ({ hero: "герой", matches: "матчи", match: "матч",
-    draft: "драфт", ab: "A/B", account: "кабинет" }[route] || "обзор");
+  document.title = "DotaImprove — " + (name ? name + " — " : "") + t("title." + (["hero", "matches", "match", "draft", "ab", "account"]
+    .includes(route) ? route : "home"));
   if (moveFocus) {
     const target = (filterId && document.getElementById(filterId)) || app;
     target.focus({ preventScroll: true });
@@ -1839,24 +2677,28 @@ function footer() {
   const f = document.getElementById("foot");
   f.textContent = "";
   const p = S.p;
-  f.append(h("p", null, "Обновлено " + dt(p.updated || S.idx.updated, true)));
+  f.append(h("p", null, t("foot.updated", { d: dt(p.updated || S.idx.updated, true) })));
   if (!detailed()) return;
-  add(f, h("p", null, "Источник: OpenDota" + (S.bench ? "; эталоны профи: " + S.bench.source : "")),
-    h("p", null, "Версия правил: " + (p.rules_version || "—")));
-  const toggle = h("button", "ghost", "Ключ для разбора");
+  add(f, h("p", null, t("foot.source") + (S.bench ? t("foot.bench", { s: S.bench.source }) : "")),
+    h("p", null, t("foot.rules", { v: p.rules_version || "—" })));
+  const toggle = h("button", "ghost", t("key.footer"));
   let form = null;
   toggle.addEventListener("click", () => { if (form) { form.remove(); form = null; } else { form = keyForm(null); f.append(form); } });
   add(f, add(h("p"), toggle));
 }
 async function init() {
   const app = document.getElementById("app");
+  useLang(pickLang());
+  app.textContent = "";
+  app.append(state(t("loading")));
   await loadMe();
+  useLang(pickLang());  // вошедший игрок: язык из аккаунта
   try {
     S.idx = await getJson("index.json");
     const players = S.idx?.players;
     if (!Array.isArray(players) || !players.length || !players.every(
       (player) => Number.isSafeInteger(player?.account_id) && player.account_id > 0)) {
-      throw new Error("в index.json нет корректного списка игроков");
+      throw new Error("index.json has no valid player list");
     }
     const selected = new URLSearchParams(location.search).get("player");
     S.player = players.find((player) => String(player.account_id) === selected) || players[0];
@@ -1868,9 +2710,9 @@ async function init() {
     ]);
     if (!Array.isArray(S.p?.matches) || !S.p.matches.every(record)
       || !record(S.p.heroes) || !record(S.p.overview?.mmr)) {
-      throw new Error("неполные данные выбранного игрока");
+      throw new Error("incomplete data for the selected player");
     }
-    if (!record(S.c?.heroes) || !record(S.c.items)) throw new Error("неполный справочник героев и предметов");
+    if (!record(S.c?.heroes) || !record(S.c.items)) throw new Error("incomplete hero and item constants");
     if (!record(S.bench?.heroes)) S.bench = null;
     if (!record(S.ai?.matches)) S.ai = null;
     if (!record(S.votes?.votes)) S.votes = null;
@@ -1883,9 +2725,9 @@ async function init() {
   } catch (e) {
     console.error(e);
     app.textContent = "";
-    const s = state("Не удалось загрузить статистику матчей. Проверьте соединение и ", true);
+    const s = state(t("init.fail.pre"), true);
     s.setAttribute("role", "alert");
-    s.append(link(location.pathname + location.search + location.hash, "обновите страницу"), ".");
+    s.append(link(location.pathname + location.search + location.hash, t("init.fail.link")), ".");
     app.append(s);
     return;
   }

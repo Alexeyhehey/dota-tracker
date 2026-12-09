@@ -22,6 +22,8 @@ SPEC = {
     "capture_debug": (False, lambda v: type(v) is bool),
     # снимок полосы пиков из самого окна Dota (без оверлеев поверх); false — снимать экран, как до 0.1.10
     "capture_window": (True, lambda v: type(v) is bool),
+    # язык окна и оверлея: auto — язык аккаунта (client/me), иначе язык Windows (ru/uk/be/kk → ru, остальные → en)
+    "lang": ("auto", lambda v: v in ("auto", "ru", "en")),
 }
 DEFAULTS = {k: default for k, (default, _) in SPEC.items()}
 
