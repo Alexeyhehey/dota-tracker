@@ -155,7 +155,9 @@ def item_names(items):
 
 
 class Coach:
-    def __init__(self, say=None, log_path=LOG_PATH, config=None, bench=None, levels=None):
+    def __init__(self, say=None, log_path=LOG_PATH, config=None, bench=None, levels=None, hero_id=None):
+        # hero_id(ключ героя) -> id: оверлей даёт свой каталог героев; без него — только HERO_IDS (голосовой режим)
+        self.hero_id_for = hero_id
         self.config = config or load_json(paths.CONFIG_PATH)
         self.bench = bench or load_json(os.path.join(paths.DATA_DIR, "bench.json"))
         # ступень цели по крипам: {hero_id: {"10": 0|1, "20": …, "30": …}}, 0 — медиана профи, 1 — лучшая четверть
@@ -191,6 +193,8 @@ class Coach:
 
             hero_name = (state.get("hero") or {}).get("name", "").removeprefix("npc_dota_hero_")
             hero_id = HERO_IDS.get(hero_name)
+            if hero_id is None and self.hero_id_for is not None and hero_name:
+                hero_id = self.hero_id_for(hero_name)
             if hero_id is None:
                 return
             self.hero_id = hero_id

@@ -58,6 +58,36 @@ class TraceFileTest(TraceCase):
         self.assertLess(os.path.getsize(self.path), 1000)
         self.assertEqual([e["lines"] for e in self.events("frame")], [["первый"], ["второй"]])
 
+    def test_file_stays_open_and_rotates_by_its_own_writes(self):
+        with unittest.mock.patch.object(self.trace, "MAX_BYTES", 2000):
+            for n in range(60):
+                self.trace.emit("frame", visible=True, lines=["строка %d" % n])
+                if n == 5:
+                    handle = self.trace._fh
+                    self.assertIsNotNone(handle)  # файл не открывается заново на каждую строку
+                    self.assertEqual([e["lines"] for e in self.events("frame")][-1], ["строка 5"])  # читается открытым
+            self.assertTrue(os.path.exists(self.path + ".1"))
+            self.assertLessEqual(os.path.getsize(self.path), 2000 + 200)
+            self.assertLessEqual(os.path.getsize(self.path + ".1"), 2000 + 200)
+        frames = [e["lines"][0] for e in self.events("frame")]
+        self.assertEqual(frames[-1], "строка 59")
+        self.assertEqual(frames, ["строка %d" % n for n in range(60 - len(frames), 60)])  # без пропусков в хвосте
+        self.assertIn("строка 59", self.text("--all"))
+
+    def test_write_error_reopens_the_file_on_the_next_event(self):
+        self.trace.emit("frame", visible=True, lines=["до"])
+        self.trace._fh.close()  # файл закрылся под журналом (сбой диска и т. п.)
+        self.trace.emit("frame", visible=True, lines=["потеряна"])  # не падает
+        self.trace.emit("frame", visible=True, lines=["после"])
+        self.assertEqual([e["lines"] for e in self.events("frame")], [["до"], ["после"]])
+
+    def test_reconfigure_closes_the_file(self):
+        self.trace.emit("frame", visible=True, lines=["раз"])
+        self.trace.configure(None)
+        self.assertIsNone(self.trace._fh)
+        os.replace(self.path, self.path + ".moved")  # в Windows открытый файл не переименовать
+        self.trace.configure(self.path)
+
     def test_disabled_trace_writes_nothing(self):
         for module in TRACES:
             module.configure(None)

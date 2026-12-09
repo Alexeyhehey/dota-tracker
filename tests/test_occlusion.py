@@ -307,3 +307,61 @@ class FakeStore:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def resize_reference(image, width=sd.SAMPLE_W, height=sd.SAMPLE_H):
+    """resize_rgb до 09.12 (срезы байтов) — эталон для сравнения бит в бит."""
+    out = bytearray(width * height * 3)
+    src, sw, sh = image.rgb, image.width, image.height
+    columns = []
+    for ox in range(width):
+        x0 = ox * sw // width
+        x1 = min(sw, max(x0 + 1, (ox + 1) * sw // width))
+        columns.append((x0 * 3, (x1 - x0) * 3, x1 - x0))
+    for oy in range(height):
+        y0 = oy * sh // height
+        y1 = max(y0 + 1, (oy + 1) * sh // height)
+        y1 = min(sh, y1)
+        starts = [y * sw * 3 for y in range(y0, y1)]
+        dst = oy * width * 3
+        for start, length, count in columns:
+            r = g = b = 0
+            for base in starts:
+                segment = src[base + start:base + start + length]
+                r += sum(segment[0::3])
+                g += sum(segment[1::3])
+                b += sum(segment[2::3])
+            count *= y1 - y0
+            out[dst] = round(r / count)
+            out[dst + 1] = round(g / count)
+            out[dst + 2] = round(b / count)
+            dst += 3
+    return sd.Image(width, height, bytes(out))
+
+
+class ResizeTest(unittest.TestCase):
+    def test_resize_matches_the_previous_implementation_bit_for_bit(self):
+        images = []
+        for name in ("clean_9129593361.strip.xz", "osd_9129596070.strip.xz", "osd_empty_9129596070.strip.xz",
+                     "steam_9129668942.strip.xz"):
+            strip = load_strip(name)
+            images += [sd.crop(strip, slot) for layout in sd.LAYOUTS.values() for slot in layout
+                       if sd._box(strip, slot)]
+        self.assertEqual(len(images), 80)
+        rng = random.Random(11)
+        for _ in range(150):  # случайные размеры, в том числе меньше образца (растяжение) и 256×144 эталона
+            w, h = rng.choice((rng.randrange(1, 40), rng.randrange(20, 260))), rng.randrange(1, 150)
+            images.append(sd.Image(w, h, bytes(rng.randrange(256) for _ in range(w * h * 3))))
+        images.append(sd.Image(256, 144, bytes((255,)) * (256 * 144 * 3)))  # предел полосы: всё белое
+        for image in images:
+            for size in ((sd.SAMPLE_W, sd.SAMPLE_H), (7, 3), (64, 36)):
+                self.assertEqual(sd.resize_rgb(image, *size).rgb, resize_reference(image, *size).rgb,
+                                 (image.width, image.height, size))
+
+    def test_large_blocks_take_the_slice_path_and_match(self):
+        rng = random.Random(12)
+        image = sd.Image(1024, 600, bytes(rng.randrange(256) for _ in range(1024 * 600 * 3)))  # блок 51×54 > полосы
+        self.assertGreaterEqual(255 * 54 * 51, sd._LANE_LIMIT)
+        self.assertEqual(sd.resize_rgb(image).rgb, resize_reference(image).rgb)
+        white = sd.Image(600, 300, bytes((255,)) * (600 * 300 * 3))
+        self.assertEqual(sd.resize_rgb(white).rgb, bytes((255,)) * (sd.CELLS * 3))
