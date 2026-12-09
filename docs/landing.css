@@ -85,7 +85,7 @@
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 32px;
   margin: 32px 0 0; padding: 0; list-style: none; counter-reset: step;
 }
-.landing-start li { padding-top: 16px; border-top: 1px solid var(--line); counter-increment: step; font-size: 18px; font-weight: 500; }
+.landing-start li { padding-top: 16px; border-top: 1px solid var(--line); counter-increment: step; font-size: 18px; font-weight: 500; text-wrap: balance; }
 .landing-start li::before {
   content: counter(step); display: block; margin-bottom: 8px;
   color: var(--muted); font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums;

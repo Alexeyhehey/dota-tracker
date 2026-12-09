@@ -30,7 +30,7 @@ def _style_href():
 
 
 STYLE = _style_href()
-CSS = STYLE, "/landing.css?v=6"
+CSS = STYLE, "/landing.css?v=7"
 OG_LOCALE = {"ru": "ru_RU", "en": "en_US"}
 
 # Матч владельца 149662075 на снимках главной: Spectre, победа 10/1/17, цель «закрепи 152+ крипов к 20-й».
