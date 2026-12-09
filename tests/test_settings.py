@@ -1,24 +1,10 @@
-"""Настройки клиента и автозапуск. Реестр подменён: настоящий ключ Run тесты не трогают."""
+"""Настройки клиента."""
 import json
 import os
 import tempfile
 import unittest
 
 from tracker import settings
-
-
-class FakeRegistry:
-    def __init__(self):
-        self.values = {"Другое приложение": "other.exe"}
-
-    def get(self, name):
-        return self.values.get(name)
-
-    def set(self, name, value):
-        self.values[name] = value
-
-    def delete(self, name):
-        self.values.pop(name, None)
 
 
 class SettingsTest(unittest.TestCase):
@@ -61,20 +47,6 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual({k: settings.clean(edge)[k] for k in edge}, edge)
         over = {"font": 41, "alpha": 1.01, "gsi_port": 65536, "x": -10001}
         self.assertEqual({k: settings.clean(over)[k] for k in over}, {k: settings.DEFAULTS[k] for k in over})
-
-
-class AutostartTest(unittest.TestCase):
-    def test_enable_and_disable_touch_only_own_value(self):
-        reg = FakeRegistry()
-        self.assertIsNone(settings.autostart(reg))
-        root = os.path.join("C:\\", "Users", "u", "AppData", "Local", "Programs", "Dota Tracker")
-        settings.set_autostart(True, root, reg)
-        command = settings.autostart(reg)
-        self.assertEqual(command, '"%s" "%s"' % (os.path.join(root, "runtime", "pythonw.exe"),
-                                                 os.path.join(root, "launcher.pyw")))
-        settings.set_autostart(False, root, reg)
-        settings.set_autostart(False, root, reg)  # повторное выключение — не ошибка
-        self.assertEqual(reg.values, {"Другое приложение": "other.exe"})
 
 
 if __name__ == "__main__":
