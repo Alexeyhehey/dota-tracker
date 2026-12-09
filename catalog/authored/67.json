@@ -47,5 +47,122 @@
         "abyssal_blade"
       ]
     }
-  ]
+  ],
+  "tips": [
+    {
+      "ru": "Haunt как разведка до Рошана: показывает позиции всех пятерых врагов.",
+      "en": "Haunt as scouting before Roshan: it shows the positions of all five enemies.",
+      "src": [
+        "S23"
+      ]
+    },
+    {
+      "ru": "Haunt держи на момент, когда у врагов прожаты перезарядки.",
+      "en": "Save Haunt for the moment the enemies' cooldowns are used.",
+      "src": [
+        "S23"
+      ]
+    },
+    {
+      "ru": "Desolate бей, когда рядом с целью нет союзников: рядом с ними он не срабатывает.",
+      "en": "Hit with Desolate when no allies are near the target: it doesn't trigger next to them.",
+      "src": [
+        "S24"
+      ]
+    },
+    {
+      "ru": "Рано Spectre слабая: береги фарм до Radiance и не меняйся уроном с сильным героем при малом уровне Dispersion.",
+      "en": "Spectre is weak early: protect your farm until Radiance and don't trade damage with a strong hero at a low Dispersion level.",
+      "src": [
+        "S21",
+        "S23"
+      ]
+    },
+    {
+      "ru": "Manta снимает снарядные станы, если нажать её сразу после выпуска снаряда.",
+      "en": "Manta removes projectile stuns if you press it right after the projectile is released.",
+      "src": [
+        "S23"
+      ]
+    },
+    {
+      "ru": "След Spectral Dagger — путь для побега по скалам.",
+      "en": "The Spectral Dagger trail is a path to escape over cliffs.",
+      "src": [
+        "S23"
+      ]
+    },
+    {
+      "ru": "Radiance лучше всего работает, если она собрана до двадцатой минуты; позже процент побед заметно падает.",
+      "en": "Radiance works best when built before the twentieth minute; the win rate drops sharply later.",
+      "src": [
+        "S7"
+      ]
+    }
+  ],
+  "sources": {
+    "S7": {
+      "url": "https://teamsmurf.com/radiance-dota-2/",
+      "note": "данные OpenDota по Radiance, 28.11.2026 (бустерский сайт)"
+    },
+    "S19": {
+      "url": "https://www.dota4newbie.com/en/heroes/spectre",
+      "note": "про-данные Spectre, 18.11.2026"
+    },
+    "S21": {
+      "url": "https://www.dota2protips.com/heroes/spectre",
+      "note": "Spectre, 7.42a"
+    },
+    "S22": {
+      "url": "https://dotacoach.gg/en/heroes/spectre/builds/carry",
+      "note": "билд Spectre, 7.42a"
+    },
+    "S23": {
+      "url": "https://teamsmurf.com/spectre-guide/",
+      "note": "[!] 09.04.2026, патч 7.40, слабый источник"
+    },
+    "S24": {
+      "url": "https://teamsmurf.com/spectre-guide-7-41f/",
+      "note": "Spectre 7.41f, лайнинг"
+    }
+  },
+  "review": {
+    "status": "waits_for_human",
+    "written": "2026-12-09",
+    "patch": "7.42",
+    "research": "design/research/pro-guides-2026-12.md",
+    "note": "Авторская часть написана по исследованию гайдов (только веб, без данных 7.42 из explorer); уровень reviewed ставит человек. Числа в текстах не пишем: цели по минутам и крипам считает генерируемая часть пакета.",
+    "note_en": "Authored part written from the guides research (web only); a human sets the reviewed level. No numbers in texts: minute and last-hit targets come from the generated part of the pack.",
+    "checked_against_742": [
+      {
+        "ru": "Ядро Radiance, сапоги Power Treads и порядок Radiance, Manta, Skadi совпадают с про-данными 7.41 и гайдами 7.42a (S19, S22); этапы не менялись.",
+        "en": "Radiance core, Power Treads and the Radiance, Manta, Skadi order match the 7.41 pro data and the 7.42a guides (S19, S22); the stages are unchanged.",
+        "src": [
+          "S19",
+          "S22"
+        ]
+      },
+      {
+        "ru": "Для Haunt нужен Scepter (S21), в этапах его нет: решить человеку, добавлять ли ultimate_scepter в третий этап.",
+        "en": "Haunt needs Scepter (S21) but the stages don't list it: a human decides whether to add ultimate_scepter to the third stage.",
+        "src": [
+          "S21"
+        ]
+      },
+      {
+        "ru": "В 7.42 Butterfly делается из Quarterstaff и Abyssal Blade из Dragon Lance; предметы третьего этапа остались.",
+        "en": "In 7.42 Butterfly is built from Quarterstaff and Abyssal Blade from Dragon Lance; the third-stage items are still valid.",
+        "src": [
+          "S22"
+        ]
+      },
+      {
+        "ru": "Про-выборка Spectre мала (пик около двух процентов, про-победы ниже половины): ориентиры профи по ней шумные.",
+        "en": "The Spectre pro sample is small (about two percent pick rate, pro win rate below half): pro benchmarks are noisy.",
+        "src": [
+          "S19"
+        ]
+      }
+    ]
+  }
 }

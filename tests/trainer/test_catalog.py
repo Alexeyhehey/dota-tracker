@@ -348,6 +348,15 @@ class PatchesAndBuildsCase(BuildBase):
         self.build(fake)
         self.assertEqual(list(read(os.path.join(self.root, self.current(), "index.json"))["heroes"]), ["2"])
 
+    def test_authored_builds_and_generated_builds_live_together(self):
+        self.author(1, builds={"manta": {"stages": [{"until": None, "mode": "x", "mode_en": "x", "goal": "g", "goal_en": "g",
+                                                     "items": ["manta"]}]}})
+        timing = [trow(1, 1, "radiance", 200, 18.0), trow(1, 1, "manta", 100, 25.0)]
+        self.build(FakeOD([brow(1, 1, 300)], timing, builds=[brow2(1, 1, "manta", "manta", 100, 25.0)]))
+        pack = self.pack()
+        self.assertEqual(list(pack["authored"]["builds"]), ["manta"])
+        self.assertEqual([v["core"] for v in pack["roles"]["1"]["builds"]], ["manta"])
+
     def test_core_not_among_variants_gives_no_default(self):
         timing = [trow(1, 1, "radiance", 200, 18.0), trow(1, 1, "manta", 100, 25.0)]
         self.build(FakeOD([brow(1, 1, 300)], timing, builds=[brow2(1, 1, "manta", "manta", 100, 25.0)]))

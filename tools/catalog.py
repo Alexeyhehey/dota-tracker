@@ -320,7 +320,7 @@ def check(version_dir, items=None, authored=None):
             for k in names:
                 if k is not None and k not in items:
                     raise ValueError("герой %s, %s: неизвестный предмет %s" % (hid, where, k))
-            builds = block.get("builds") or []
+            builds = [] if where == "авторская часть" else block.get("builds") or []  # у авторской builds — словарь
             if sum(bool(v.get("default")) for v in builds) > 1:
                 raise ValueError("герой %s, %s: больше одного варианта по умолчанию" % (hid, where))
             for v in builds:
