@@ -2122,3 +2122,20 @@ test("init: свой /u/<id>/ без снимка матчей — каркас 
   assert.match((await run("/u/7/", { ...mine, beta: { seat: false, queue: 3 } })).text, /№ 3/);
   assert.match((await run("/u/8/", mine)).text, /обнови страницу/);          // не его профиль
 });
+
+test("Импорт: на каждый error_code сервера (source, failed, budget и всё, что есть в server/texts.py) есть текст ru/en", () => {
+  const t = setup();
+  const server = readFileSync(__dirname + "/../../server/texts.py", "utf8");
+  const codes = new Set(["source", "failed", "budget",
+    ...[...server.matchAll(/"err\.(\w+)"/g)].map((m) => m[1]).filter((c) => c !== "retry")]);
+  for (const lang of ["ru", "en"]) {
+    t.useLang(lang);
+    for (const code of codes) {
+      const key = "imp.err." + code;
+      assert.ok((lang === "ru" ? t.RU : t.EN)[key], lang + ": нет " + key);
+      assert.equal(t.t(key) === key, false, key);
+    }
+  }
+  t.useLang("ru");
+  assert.match(t.t("imp.err.budget"), /обновим завтра/);
+});
