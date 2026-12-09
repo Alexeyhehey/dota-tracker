@@ -67,13 +67,15 @@ function setup(responses = [], api = {}) {
   const document = { createElement: (tag) => new Element(tag), createElementNS: (_, tag) => new Element(tag),
     title: "", handlers: {}, addEventListener(type, fn) { this.handlers[type] = fn; }, getElementById: (id) => id.startsWith("match-filter-")
       ? find(byId.app, (node) => node.id === id) : (byId[id] ??= new Element(id)) };
-  const location = { hash: "", assigned: [], assign(url) { this.assigned.push(url); } };
+  const location = { hash: "", pathname: "/", assigned: [], reloads: 0, assign(url) { this.assigned.push(url); },
+    reload() { this.reloads++; } };
   const requests = [], calls = [];
   const fetch = async (url, req) => {
-    if (url.startsWith("/api/")) {
+    if (url.startsWith("/api/") || url.startsWith("/catalog/") || url.startsWith("/u/")) {
       const method = req?.method || "GET";
       calls.push({ url, method, body: req?.body ? JSON.parse(req.body) : null });
-      const r = api[method + " " + url] || { status: 404 };
+      let r = api[method + " " + url] || { status: 404 };
+      if (Array.isArray(r)) r = r.length > 1 ? r.shift() : r[0];   // список ответов: по одному на запрос, последний повторяется
       return { ok: (r.status || 200) < 400, status: r.status || 200, json: async () => r.json };
     }
     requests.push(req);
@@ -86,7 +88,8 @@ function setup(responses = [], api = {}) {
   const history = { urls: [], replaceState(_state, _title, url) { this.urls.push(url); } };
   const load = new Function("document", "localStorage", "fetch", "location", "history",
     app + "\nreturn { S, viewMatch, viewMatches, viewAb, viewHome, viewHero, viewAccount, viewDraft, setNav, render, loadMe, " +
-    "checkReply, footer, closeness, RU, EN, t, tn, pickLang, useLang, setLang, langSwitch, getLang: () => LANG, fmt, dt, dshort, gfmt, pct, " +
+    "checkReply, footer, closeness, RU, EN, t, tn, viewLegal, viewImport, viewJoin, startPanel, heroBuild, poolWithPos, " +
+    "setNavLight, routeParts, TERMS_VERSION, pickLang, useLang, setLang, langSwitch, getLang: () => LANG, fmt, dt, dshort, gfmt, pct, " +
     "setSleep: (f) => { sleep = f; } };");
   const ui = load(document, localStorage, fetch, location, history);
   const delays = [];
@@ -1738,3 +1741,384 @@ test("Словарь: каждый ключ ru/en где-то используе
   assert.deepEqual(unused, [], "ключ словаря нигде не вызывается: удали из RU и EN вместе");
 });
 function RU_KEYS() { return setup().RU; }
+
+/* ---------- открытая бета: условия, согласие, очередь, импорт, «Начало», сборка героя ---------- */
+const me7 = (extra = {}) => ({ account_id: 7, name: "Реми", lang: "ru", steam_id: "1", devices: [], pool: [],
+  limits: { pool_size: 8 }, ...extra });
+function beta(extra = {}, api = {}, responses = []) {
+  globalThis.window = { scrollTo() {}, addEventListener() {} };
+  const t = setup(responses, api);
+  t.byId.app = new Element("main");
+  t.S.server = true;
+  t.S.me = me7(extra);
+  t.S.c.items.radiance = ["Radiance"];
+  t.S.c.items.echo_sabre = ["Echo Sabre"];
+  t.S.c.items.manta = ["Manta Style"];
+  return t;
+}
+const hrefs = (root) => [...root.walk()].filter((n) => n.tag === "a").map((n) => [n.textContent, n.href]);
+const answer = (json, status = 200) => ({ status, json });
+
+test("Условия и конфиденциальность: ru и en, версия, GitHub для связи, переход между документами", () => {
+  const t = beta();
+  for (const [kind, title, must] of [["terms", "Условия использования", /Алекс \(Лёша\)[^]*не связаны с Valve[^]*товарный знак Valve[^]*OpenDota/],
+    ["privacy", "Конфиденциальность", /Рекламы, сторонней аналитики[^]*через 7 дней[^]*90 дней[^]*открыта всем/]]) {
+    const root = t.viewLegal(kind);
+    assert.equal(root.childNodes[0].textContent, title);
+    assert.match(root.textContent, /Версия 2026-12-09/);
+    assert.match(root.textContent, must);
+    assert.ok(hrefs(root).some(([, href]) => href === "https://github.com/Alexeyhehey/dota-tracker/issues"), kind);
+    assert.deepEqual(hrefs(root).filter(([, href]) => href.startsWith("#/")).map(([, href]) => href), ["#/terms", "#/privacy"]);
+  }
+  t.useLang("en");
+  assert.match(t.viewLegal("terms").textContent, /Terms of use[^]*not affiliated with Valve[^]*trademark of Valve Corporation/);
+  assert.match(t.viewLegal("privacy").textContent, /Public profile[^]*open to everyone/);
+});
+
+test("Страницы /terms, /privacy и #/terms: маршрут по адресу, а хэш главнее", () => {
+  const t = beta();
+  t.location.pathname = "/terms";
+  assert.deepEqual(t.routeParts().seg, ["terms", ""]);
+  t.location.hash = "#/privacy";
+  assert.deepEqual(t.routeParts().seg, ["privacy"]);
+  t.location.pathname = "/join/ab12-cd";
+  t.location.hash = "";
+  assert.deepEqual(t.routeParts().seg, ["join", "ab12-cd"]);
+  t.location.pathname = "/u/7/";
+  assert.deepEqual(t.routeParts().seg, []);
+});
+
+test("Согласие: без него вместо страницы условия и «Принимаю»; принял — POST с версией и обычная страница", async () => {
+  const t = beta({ consent: null }, { "POST /api/me/consent": answer({ ok: true }), "POST /api/sync": answer({}) });
+  t.render();
+  const page = t.byId.app.textContent;
+  assert.match(page, /Прежде чем начать/);
+  assert.match(page, /не связаны с Valve/);
+  assert.deepEqual(hrefs(t.byId.app).filter(([, href]) => href.startsWith("#/")).map(([, href]) => href), ["#/terms", "#/privacy"]);
+  assert.ok(button(t.byId.app, "Выйти"), "отказаться — выйти");
+  await click(t.byId.app, "Принимаю");
+  assert.deepEqual(t.calls.find((c) => c.url === "/api/me/consent").body, { version: "2026-12-09" });
+  assert.equal(t.S.me.consent, "2026-12-09");
+  assert.ok(t.calls.some((c) => c.url === "/api/sync"), "первый сбор матчей ждал согласия");
+  assert.doesNotMatch(t.byId.app.textContent, /Прежде чем начать/);
+  assert.match(t.byId.app.textContent, /Spectre|Обзор|Последняя/i);
+});
+
+test("Согласие: ошибка сохранения не пускает дальше; принятая версия, старый сервер и чужая страница — без экрана", async () => {
+  const t = beta({ consent: null }, { "POST /api/me/consent": answer({}, 500) });
+  t.render();
+  await click(t.byId.app, "Принимаю");
+  assert.match(t.byId.app.textContent, /Не получилось сохранить согласие/);
+  assert.equal(t.S.me.consent, null);
+  assert.equal(button(t.byId.app, "Принимаю").disabled, false);
+  for (const extra of [{ consent: "2026-12-09" }, {}]) {   // принято; поля нет вовсе (старый сервер)
+    const ok = beta(extra);
+    ok.render();
+    assert.doesNotMatch(ok.byId.app.textContent, /Прежде чем начать/);
+  }
+  const other = beta({ consent: null, account_id: 99 });     // зашёл на чужой профиль — не его согласие
+  other.render();
+  assert.doesNotMatch(other.byId.app.textContent, /Прежде чем начать/);
+  other.location.hash = "#/terms";
+  const own = beta({ consent: null });                       // сами документы закрывать согласием нельзя
+  own.location.hash = "#/terms";
+  own.render();
+  assert.match(own.byId.app.textContent, /Условия использования/);
+});
+
+test("Лист ожидания: «ты в очереди №N», проверка снова — место появилось, и страница открывается", async () => {
+  const t = beta({ consent: "2026-12-09", beta: { seat: false, queue: 7 } },
+    { "GET /api/me": [answer({ user: me7({ consent: "2026-12-09", beta: { seat: false, queue: 5 } }) }),
+      answer({ user: me7({ consent: "2026-12-09", beta: { seat: true, queue: null } }) })] });
+  t.render();
+  assert.match(t.byId.app.textContent, /Бета по приглашениям/);
+  assert.match(t.byId.app.textContent, /Ты в очереди: № 7\./);
+  assert.match(t.byId.app.textContent, /ссылка-приглашение/);
+  await click(t.byId.app, "Проверить снова");
+  assert.match(t.byId.app.textContent, /№ 5/);                // очередь продвинулась
+  await click(t.byId.app, "Проверить снова");
+  assert.doesNotMatch(t.byId.app.textContent, /Бета по приглашениям/);
+  assert.equal(t.S.me.beta.seat, true);
+  t.useLang("en");
+  const en = beta({ beta: { seat: false, queue: null } });
+  en.useLang("en");
+  en.render();
+  assert.match(en.byId.app.textContent, /Invitation-only beta[^]*waiting list/);
+});
+
+test("Лист ожидания: место есть (seat: true) и поле beta не пришло — обычная страница", () => {
+  for (const extra of [{ beta: { seat: true, queue: null } }, {}]) {
+    const t = beta(extra);
+    t.render();
+    assert.doesNotMatch(t.byId.app.textContent, /Бета по приглашениям/);
+  }
+});
+
+test("Приглашение /join/<код>: гостю — вход через Steam с языком, вошедшему — переход к своему сайту", () => {
+  const guest = beta();
+  guest.S.me = null;
+  assert.deepEqual(hrefs(guest.viewJoin()), [["Войти через Steam", "/auth/steam?lang=ru"]]);
+  assert.match(guest.viewJoin().textContent, /место в бете за тобой/);
+  assert.deepEqual(hrefs(beta().viewJoin()), [["Открыть DotaImprove", "/u/7/"]]);
+  guest.useLang("en");
+  assert.deepEqual(hrefs(guest.viewJoin()), [["Sign in with Steam", "/auth/steam?lang=en"]]);
+});
+
+test("Нет матчей: ищем, потом «Expose Public Match Data» с шагами; «Проверить снова» запускает сбор и ждёт его", async () => {
+  const status = [answer({ synced: true, queued: false }), answer({ synced: true, queued: true }), answer({ synced: true, queued: false })];
+  const t = beta({}, { "GET /api/u/7/status": status, "POST /api/sync": answer({ ok: true }),
+    "GET /u/7/data/p7.json": answer({ matches: [] }) });
+  t.S.p.matches = [];
+  t.byId.app.append(t.viewImport());
+  const root = t.byId.app;
+  await tick();
+  assert.match(root.textContent, /Включи «Expose Public Match Data»/);
+  assert.match(root.textContent, /шестерёнки[^]*вкладку Social[^]*Options[^]*Expose Public Match Data[^]*Проверить снова/);
+  await click(root, "Проверить снова");
+  await tick(); await tick();
+  assert.deepEqual(t.calls.filter((c) => c.method === "POST").map((c) => c.url), ["/api/sync"]);
+  assert.match(root.textContent, /Матчей пока нет/);           // сбор кончился, а матчей у OpenDota нет
+  assert.equal(t.location.reloads, 0);
+  assert.match(root.textContent, /Включи «Expose Public Match Data»/);
+});
+
+test("Нет матчей: идёт сбор — страница ждёт и обновляется, когда матчи появились; ошибка и 429 понятны", async () => {
+  const t = beta({}, { "GET /api/u/7/status": [answer({ synced: true, queued: true }), answer({ synced: true, queued: true }),
+    answer({ synced: true, queued: false })], "GET /u/7/data/p7.json": answer({ matches: [{ id: 1 }] }) });
+  t.S.p.matches = [];
+  t.byId.app.append(t.viewImport());
+  await tick();
+  assert.match(t.byId.app.textContent, /Ищем твои матчи/);
+  for (let i = 0; i < 6; i++) await tick();
+  assert.deepEqual(t.delays, [8, 8]);
+  assert.equal(t.location.reloads, 1);
+  const err = beta({}, { "GET /api/u/7/status": answer({ synced: false, queued: false, error: "x", error_code: "source", retry: true }),
+    "POST /api/sync": answer({}, 429) });
+  err.byId.app.append(err.viewImport());
+  await tick();
+  assert.match(err.byId.app.textContent, /Не получилось получить матчи[^]*OpenDota/);
+  await click(err.byId.app, "Попробовать снова");
+  assert.match(err.byId.app.textContent, /не чаще раза в минуту/);
+  const first = beta({}, { "GET /api/u/7/status": answer({ synced: false, queued: false }) });
+  first.byId.app.append(first.viewImport());
+  await tick();
+  assert.ok(button(first.byId.app, "Собрать матчи"));
+});
+
+test("Нет матчей в своём профиле: вместо обзора, матчей, героя и матча — поиск; кабинет открыт", async () => {
+  const t = beta({}, { "GET /api/u/7/status": answer({ synced: true, queued: false }) });
+  t.S.p.matches = [];
+  for (const hash of ["#/", "#/matches", "#/hero/67", "#/match/1"]) {
+    t.location.hash = hash;
+    t.render();
+    await tick();
+    assert.match(t.byId.app.textContent, /Expose Public Match Data/, hash);
+  }
+  t.location.hash = "#/account";
+  t.render();
+  assert.match(t.byId.app.textContent, /Профиль/);
+  assert.doesNotMatch(t.byId.app.textContent, /шестерёнки/);
+});
+
+test("«Начало»: четыре шага, незакрытые ведут к действию; закрываются по привязке, GSI и игре после неё", () => {
+  const fresh = beta();
+  let panel = fresh.startPanel();
+  assert.match(panel.textContent, /Осталось шагов: 3 из 4/);
+  assert.match(panel.textContent, /Скачать установщик/);
+  assert.match(panel.textContent, /нет цифровой подписи[^]*Подробнее[^]*Выполнить в любом случае/);
+  assert.ok(find(panel, (n) => n.tag === "code" && n.textContent === "-gamestateintegration"));
+  assert.ok(hrefs(panel).some(([text, href]) => text === "Скачать установщик" && href.endsWith("/DotaImprove-Setup.cmd")));
+  assert.ok(hrefs(panel).some(([, href]) => href === "/link"));
+  const main = [...panel.walk()].filter((n) => /\bmain\b/.test(n.className || ""));
+  assert.equal(main.length, 1, "золотая кнопка одна — у ближайшего шага");
+  const linked = beta({ devices: [{ id: 1, name: "ПК", created: 100 }] });
+  linked.S.p.matches[0].t = 50;                                 // матч был до привязки клиента — не считается
+  panel = linked.startPanel();
+  assert.match(panel.textContent, /Осталось шагов: 2 из 4/);
+  linked.S.p.matches[0].t = 150;                                // игра после привязки: нет поля GSI — шаг Dota считается сделанным
+  assert.equal(linked.startPanel(), null, "все четыре шага — панель исчезает");
+  const known = beta({ devices: [{ id: 1, name: "ПК", created: 100 }], gsi_ok: null });
+  known.S.p.matches[0].t = 150;                                 // сервер говорит, что данных игры ещё не было
+  assert.match(known.startPanel().textContent, /Осталось шагов: 1 из 4/);
+  known.S.me.gsi_ok = 1234;
+  assert.equal(known.startPanel(), null);
+  const guest = beta();
+  guest.S.me = null;
+  assert.equal(guest.startPanel(), null);
+  delete fresh.S.me.devices;                                    // старый сервер без списка устройств
+  assert.equal(fresh.startPanel(), null);
+});
+
+test("«Начало» стоит на обзоре и в кабинете, пока не закрыто, и не мешает чужому профилю", () => {
+  const t = beta();
+  t.location.hash = "#/";
+  t.render();
+  assert.match(t.byId.app.textContent, /НачалоОсталось шагов|Начало.*Осталось шагов/);
+  assert.equal([...t.byId.app.walk()].filter((n) => /(^| )main( |$)/.test(n.className || "")).length, 0, "на обзоре золото — только у цели");
+  t.location.hash = "#/account";
+  t.render();
+  assert.match(t.byId.app.textContent, /Осталось шагов/);
+  assert.equal([...t.byId.app.walk()].filter((n) => /(^| )main( |$)/.test(n.className || "")).length, 1, "в кабинете — одна главная кнопка");
+  const other = beta({ account_id: 99 });
+  other.render();
+  assert.doesNotMatch(other.byId.app.textContent, /Осталось шагов/);
+});
+
+test("Сборка героя: «Твоя сборка» из снимка и от игрока, пометка про мало игр профи, чужому — без кнопки", () => {
+  const t = beta({ pool: [{ hero_id: 67, role: 1, pos: 1, source: "manual", build: null, build_auto: "radiance" }] });
+  t.S.p.heroes[67] = { build: { core: "radiance", source: "auto", n: 6, catalog: false } };
+  let box = t.heroBuild(67);
+  assert.match(box.textContent, /Твоя сборка: Radiance/);
+  assert.match(box.textContent, /по твоим последним играм: 6 из 20/);
+  assert.match(box.textContent, /Мало игр профи с этой сборкой/);
+  assert.ok(button(box, "Сменить сборку"));
+  t.S.p.heroes[67].build = { core: "echo_sabre", source: "default", catalog: true };
+  assert.match(t.heroBuild(67).textContent, /Твоя сборка: Echo Sabre[^]*вариант по умолчанию/);
+  assert.doesNotMatch(t.heroBuild(67).textContent, /Мало игр профи/);
+  t.S.me.pool[0].build = "manta";                               // выбрала сама — это главнее снимка
+  assert.match(t.heroBuild(67).textContent, /Твоя сборка: Manta Style · выбрана тобой/);
+  t.S.me.account_id = 99;                                       // чужой профиль: сборка из снимка, правки нет
+  t.S.p.heroes[67].build = { core: "radiance", source: "auto", n: 6, catalog: true };
+  box = t.heroBuild(67);
+  assert.match(box.textContent, /Radiance/);
+  assert.equal(button(box, "Сменить сборку"), undefined);
+  delete t.S.p.heroes[67].build;                                // нет сборки в снимке — нет и строки
+  assert.equal(t.heroBuild(67), null);
+});
+
+test("Сборка героя: «Сменить сборку» читает пакет героя, сохраняет PUT с build, позиция и пул не теряют сборку", async () => {
+  const pack = { roles: { 1: { builds: [{ core: "echo_sabre", default: true, n: 300, share: 0.4 }, { core: "radiance", n: 98, share: 0.13 }] } },
+    main_role: 1 };
+  const saved = me7({ pool: [{ hero_id: 67, role: 1, pos: 1, source: "manual", build: "radiance", build_auto: "echo_sabre" },
+    { hero_id: 8, role: 2, pos: 2, source: "manual", build: "manta" }] });
+  const t = beta({ pool: [{ hero_id: 67, role: 1, pos: 1, source: "manual", build: null, build_auto: "echo_sabre" },
+    { hero_id: 8, role: 2, pos: 2, source: "manual", build: "manta" }] },
+  { "GET /api/catalog": answer({ version: "v2", heroes: { 67: { name: "Spectre", patches: ["7.40"] } } }),
+    "GET /catalog/v2/heroes/67.json": answer(pack), "PUT /api/me/heroes": answer({ user: saved }) });
+  t.S.p.heroes[67] = { build: { core: "echo_sabre", source: "auto", n: 8, catalog: true } };
+  const box = t.heroBuild(67);
+  await click(box, "Сменить сборку");
+  const sel = find(box, (n) => n.tag === "select");
+  assert.deepEqual(sel.childNodes.map((o) => o.textContent), ["Авто: Echo Sabre", "Echo Sabre · 40 % игр профи", "Radiance · 13 % игр профи"]);
+  assert.equal(sel.value, "");
+  sel.value = "radiance";
+  await click(box, "Сохранить сборку");
+  assert.deepEqual(t.calls.find((c) => c.method === "PUT").body,
+    { heroes: [{ hero_id: 67, pos: 1, build: "radiance" }, { hero_id: 8, pos: 2, build: "manta" }] });
+  assert.match(box.textContent, /Сборка сохранена/);
+  assert.match(box.textContent, /Radiance/);
+  assert.deepEqual(t.poolWithPos(8, 3), [{ hero_id: 67, pos: 1, build: "radiance" }, { hero_id: 8, pos: 3, build: "manta" }]);
+});
+
+test("Сборка героя: автовыбор в PUT — без ключа build; нет пакета — понятное сообщение; пул полон — отказ", async () => {
+  const t = beta({ pool: [{ hero_id: 67, role: 1, pos: 1, source: "manual", build: "radiance" }] },
+    { "GET /api/catalog": answer({ version: "v1", heroes: {} }), "GET /catalog/v1/heroes/67.json": answer({}, 404),
+      "PUT /api/me/heroes": answer({ user: me7({ pool: [{ hero_id: 67, role: 1, pos: 1, source: "manual", build: null }] }) }) });
+  t.S.p.heroes[67] = {};
+  const box = t.heroBuild(67);
+  await click(box, "Сменить сборку");
+  const sel = find(box, (n) => n.tag === "select");
+  assert.deepEqual(sel.childNodes.map((o) => o.textContent), ["Авто (по твоим играм)", "Radiance"]);   // выбранной вне каталога сборке место есть
+  sel.value = "";
+  await click(box, "Сохранить сборку");
+  assert.deepEqual(t.calls.find((c) => c.method === "PUT").body, { heroes: [{ hero_id: 67, pos: 1 }] });
+  const none = beta({}, { "GET /api/catalog": answer({ version: "v1", heroes: {} }), "GET /catalog/v1/heroes/67.json": answer({}, 404) });
+  const b2 = none.heroBuild(67);
+  await click(b2, "Сменить сборку");
+  assert.match(b2.textContent, /Вариантов сборки для этого героя пока нет/);
+  const full = beta({ limits: { pool_size: 1 }, pool: [{ hero_id: 8, role: 1, source: "manual" }] });
+  const b3 = full.heroBuild(67);
+  await click(b3, "Сменить сборку");
+  assert.match(b3.textContent, /уже 1 героев/);
+});
+
+test("Страница героя: «Ориентиры профи: патч …» из каталога и «Твоя сборка» стоят до целей; на 4–5 их нет", async () => {
+  const t = beta({}, { "GET /api/catalog": answer({ version: "v2", heroes: { 67: { patches: ["7.40", "7.39e"] }, 8: {} } }) });
+  t.S.p.heroes[67] = { games: 5, wins: 3, decided: 5, last10: [3, 5], goals: [], series: [], items: [], matchups: [],
+    build: { core: "radiance", source: "auto", n: 5, catalog: true } };
+  const root = t.viewHero("67");
+  await tick();
+  assert.match(root.textContent, /Твоя сборка: Radiance/);
+  assert.match(root.textContent, /Ориентиры профи: патчи 7\.40, 7\.39e/);
+  t.S.p.heroes[8] = { games: 5, wins: 3, decided: 5, last10: [3, 5], goals: [], series: [], items: [], matchups: [] };
+  await tick();
+  assert.doesNotMatch(t.viewHero("8").textContent, /Ориентиры профи/);
+  t.S.p.heroes[8].support = true;
+  assert.doesNotMatch(t.viewHero("8").textContent, /сборк/i);
+});
+
+test("Кабинет: у героев пула строка сборки с «Сменить сборку»; выбранная вручную видна", () => {
+  const t = beta({ pool: [{ hero_id: 67, role: 1, pos: 1, source: "manual", build: "radiance", build_auto: "echo_sabre" }] });
+  t.S.p.heroes[67] = { build: { core: "echo_sabre", source: "auto", n: 7, catalog: true } };
+  t.S.p.overview.mmr = {};
+  const root = t.viewAccount();
+  assert.match(root.textContent, /Сборка: Radiance · выбрана тобой/);
+  assert.ok(button(root, "Сменить сборку"));
+});
+
+test("Шапка и подвал страниц без данных: вход, язык, документы; логотип ведёт на главную", () => {
+  const t = beta();
+  const top = new Element("header"), brand = new Element("a");
+  top.querySelector = () => brand;
+  t.byId.top = top;
+  t.S.light = true;
+  t.setNavLight();
+  assert.equal(brand.href, "/");
+  assert.deepEqual(hrefs(t.byId.acct), [["Реми", "/u/7/#/account"]]);
+  assert.ok(button(t.byId.tools, "Меню"));
+  t.footer();
+  assert.deepEqual(hrefs(t.foot), [["Условия использования", "#/terms"], ["Конфиденциальность", "#/privacy"]]);
+  t.S.me = null;
+  t.setNavLight();
+  assert.deepEqual(hrefs(t.byId.acct), [["Войти через Steam", "/auth/steam?lang=ru"]]);
+});
+
+test("Подвал полного сайта на сервере: ссылки на условия и конфиденциальность; без сервера — нет", () => {
+  const t = beta();
+  t.S.idx = { updated: 1 };
+  t.footer();
+  assert.deepEqual(hrefs(t.foot).slice(0, 2), [["Условия использования", "#/terms"], ["Конфиденциальность", "#/privacy"]]);
+  t.S.server = false;
+  t.footer();
+  assert.deepEqual(hrefs(t.foot), []);
+});
+
+test("init: /terms и /privacy грузят только /api/me — без данных игрока; приглашение и условия гостю открыты", async () => {
+  for (const [pathname, text] of [["/terms", /Условия использования/], ["/privacy", /Что мы храним/], ["/join/ab12", /Тебя пригласили/]]) {
+    const load = new Function("document", "localStorage", "fetch", "location", "history", "window", app + "\nreturn { S, init };");
+    const asked = [], main = new Element("main"), byId = { app: main };
+    const document = { createElement: (tag) => new Element(tag), createElementNS: (_, tag) => new Element(tag), title: "",
+      documentElement: {}, addEventListener() {}, getElementById: (id) => (byId[id] ??= new Element(id)) };
+    const location = { hash: "", search: "", pathname, assign() {} };
+    const fetch = async (url) => { asked.push(url); return { ok: url === "/api/me", status: url === "/api/me" ? 200 : 404, json: async () => ({ user: null }) }; };
+    const ui = load(document, { getItem: () => null, setItem() {}, removeItem() {} }, fetch, location, { replaceState() {} },
+      { scrollTo() {}, addEventListener() {} });
+    await ui.init();
+    assert.deepEqual(asked, ["/api/me"], pathname);
+    assert.match(main.textContent, text, pathname);
+    assert.equal(ui.S.light, true);
+  }
+});
+
+test("init: свой /u/<id>/ без снимка матчей — каркас без данных (согласие, очередь, поиск), чужой — «обнови страницу»", async () => {
+  const run = async (pathname, me) => {
+    const main = new Element("main"), byId = { app: main };
+    const document = { createElement: (tag) => new Element(tag), createElementNS: (_, tag) => new Element(tag), title: "",
+      documentElement: {}, addEventListener() {}, getElementById: (id) => (byId[id] ??= new Element(id)) };
+    const location = { hash: "", search: "", pathname, assign() {} };
+    const fetch = async (url) => url === "/api/me" ? { ok: true, status: 200, json: async () => ({ user: me }) }
+      : url === "/api/u/7/status" ? { ok: true, status: 200, json: async () => ({ synced: true, queued: false }) }
+        : { ok: false, status: 404, json: async () => ({}) };
+    const load = new Function("document", "localStorage", "fetch", "location", "history", "window", app + "\nreturn { S, init };");
+    const ui = load(document, { getItem: () => null, setItem() {}, removeItem() {} }, fetch, location, { replaceState() {} },
+      { scrollTo() {}, addEventListener() {} });
+    await ui.init();
+    await tick();
+    return { text: main.textContent, ui };
+  };
+  const mine = { account_id: 7, name: "Реми", lang: "ru", consent: "2026-12-09", beta: { seat: true } };
+  assert.match((await run("/u/7/", mine)).text, /Expose Public Match Data/);
+  assert.match((await run("/u/7/", { ...mine, consent: null })).text, /Прежде чем начать/);
+  assert.match((await run("/u/7/", { ...mine, beta: { seat: false, queue: 3 } })).text, /№ 3/);
+  assert.match((await run("/u/8/", mine)).text, /обнови страницу/);          // не его профиль
+});
