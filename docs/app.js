@@ -14,6 +14,11 @@ function medal(rt) {
 const S = { idx: null, player: null, p: null, c: null, bench: null, ai: null, votes: null, draft: null, aiIn: null,
   server: false, me: null, sv: null };
 
+/* ---------- строки интерфейса ---------- */
+// Строки кабинета идут через t(ключ, русский текст): следующий этап положит английские в STRINGS по ключу.
+const STRINGS = {};
+const t = (key, ru) => STRINGS[key] ?? ru;
+
 /* ---------- утилиты ---------- */
 function h(tag, cls, text) {
   const e = document.createElement(tag);
@@ -134,8 +139,9 @@ function track(now, target, cls) {
 const AVATAR = "https://avatars.steamstatic.com/";
 const DL = "https://github.com/" + REPO + "/releases/download/stable/";
 const own = () => !!S.me && S.me.account_id === S.player.account_id;
-const post = (path, body) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
+const post = (path, body, method = "POST") => fetch(path, { method, headers: { "Content-Type": "application/json" },
   body: body == null ? undefined : JSON.stringify(body) });
+const put = (path, body) => post(path, body, "PUT");
 function avatar(url, size) {
   if (typeof url !== "string" || !url.startsWith(AVATAR)) return null;
   const i = h("img", "avatar");
@@ -1427,6 +1433,9 @@ function viewAccount() {
   }
   none();
   add(panel("Ключ для разбора"), keyForm(null));
+  visibilityPanel(panel(t("vis.title", "Кто видит мой профиль")));
+  poolPanel(panel(t("pool.title", "Мои герои")));
+  dataPanel(panel(t("data.title", "Мои данные")));
   const out = h("button", "btn", "Выйти"), outMsg = h("p", "muted");
   out.addEventListener("click", async () => {
     try {
@@ -1437,6 +1446,186 @@ function viewAccount() {
   });
   add(panel("Аккаунт"), out, outMsg);
   return root;
+}
+
+// Строка сообщения внизу блока: [элемент, функция «показать текст»].
+function note() {
+  const p = h("p", "muted");
+  p.setAttribute("role", "status");
+  return [p, (text) => { p.textContent = text; }];
+}
+// Сохранение настроек кабинета: сервер возвращает обновлённого пользователя, его и запоминаем.
+async function saveMe(path, body) {
+  const r = await put(path, body);
+  if (!r.ok) throw new Error(r.status);
+  const j = await r.json();
+  if (record(j?.user)) S.me = { ...S.me, ...j.user };
+  return S.me;
+}
+
+const VIS = [["public", "vis.public", "Все"], ["link", "vis.link", "По ссылке"], ["private", "vis.private", "Только я"]];
+function visibilityPanel(box) {
+  const hint = h("p", "muted"), share = h("p");
+  const row = h("div", "choice"), [line, msg] = note();
+  const paint = () => {
+    const v = S.me.visibility || "public";
+    row.childNodes.forEach((b) => b.setAttribute("aria-pressed", String(b.value === v)));
+    hint.textContent = v === "public" ? t("vis.public.hint", "Страницу с вашими матчами может открыть любой.")
+      : v === "link" ? t("vis.link.hint", "Страницу видите вы и те, кому вы дали ссылку.")
+        : t("vis.private.hint", "Страницу видите только вы и ваше приложение.");
+    share.textContent = "";
+    if (v === "link" && S.me.share) {
+      const url = (location.origin || "") + S.me.share;
+      add(share, t("vis.share", "Ссылка: "), link(url, url));
+    }
+  };
+  for (const [value, key, text] of VIS) {
+    const b = h("button", null, t(key, text));
+    b.type = "button";
+    b.value = value;
+    b.addEventListener("click", async () => {
+      msg("");
+      try { await saveMe("/api/me/settings", { visibility: value }); } catch {
+        msg(t("vis.fail", "Не получилось сохранить, попробуйте ещё раз."));
+      }
+      paint();
+    });
+    row.append(b);
+  }
+  add(box, row, hint, share, line);
+  paint();
+}
+
+const heroLabel = (id, names) => names?.[id]?.name || S.c.heroes[id]?.[0] || "#" + id;
+function poolPanel(box) {
+  const now = h("p"), actions = h("div", "links"), pick = h("div", "hero-pick"), [line, msg] = note();
+  const size = S.me.limits?.pool_size || 8;
+  let names = null;
+  const paint = () => {
+    const pool = Array.isArray(S.me.pool) ? S.me.pool : [];
+    const manual = pool.some((p) => p.source === "manual");
+    now.textContent = (manual ? t("pool.manual", "Свой список: ")
+      : t("pool.auto", "Подбираем сами — до 5 героев, на которых вы чаще играли за 60 дней: "))
+      + (pool.length ? pool.map((p) => heroLabel(p.hero_id, names)).join(", ") : t("pool.empty", "появятся после импорта матчей."));
+    actions.textContent = "";
+    const edit = h("button", null, t("pool.edit", "Выбрать своих"));
+    edit.addEventListener("click", open);
+    actions.append(edit);
+    if (manual) {
+      const auto = h("button", "ghost", t("pool.reset", "Вернуть автоподбор"));
+      auto.addEventListener("click", () => save([]));
+      actions.append(auto);
+    }
+  };
+  async function save(heroes) {
+    msg("");
+    try {
+      await saveMe("/api/me/heroes", { heroes });
+      pick.textContent = "";
+      msg(t("pool.saved", "Сохранено. Цели по новым героям появятся после следующего импорта."));
+    } catch { msg(t("pool.fail", "Не получилось сохранить список героев.")); }
+    paint();
+  }
+  async function open() {
+    msg("");
+    let cat;
+    try {
+      const r = await fetch("/api/catalog");
+      cat = r.ok ? await r.json() : null;
+    } catch { cat = null; }
+    if (!record(cat?.heroes) || !Object.keys(cat.heroes).length) {
+      return msg(t("pool.nocat", "Список героев сейчас недоступен, попробуйте позже."));
+    }
+    names = cat.heroes;
+    const chosen = new Set((S.me.pool || []).filter((p) => p.source === "manual").map((p) => String(p.hero_id)));
+    pick.textContent = "";
+    const ids = Object.keys(names).sort((a, b) => heroLabel(a, names).localeCompare(heroLabel(b, names)));
+    for (const id of ids) {
+      const label = h("label"), box2 = h("input");
+      box2.type = "checkbox";
+      box2.checked = chosen.has(id);
+      box2.addEventListener("change", () => {
+        if (box2.checked && chosen.size >= size) {
+          box2.checked = false;
+          return msg(t("pool.max", "Можно выбрать не больше {n} героев.").replace("{n}", size));
+        }
+        if (box2.checked) chosen.add(id); else chosen.delete(id);
+        msg("");
+      });
+      add(label, box2, " " + heroLabel(id, names));
+      pick.append(label);
+    }
+    const ok = h("button", "btn", t("pool.save", "Сохранить"));
+    ok.addEventListener("click", () => save([...chosen].map((id) => ({ hero_id: Number(id) }))));
+    pick.append(ok);
+  }
+  add(box, now, actions, pick, line);
+  paint();
+}
+
+function dataPanel(box) {
+  const exp = h("div", "links"), del = h("div", "links"), [line, msg] = note();
+  const paintExport = () => {
+    exp.textContent = "";
+    const e = S.me.export;
+    const b = h("button", null, t("data.export", "Скачать мои данные"));
+    b.addEventListener("click", async () => {
+      msg("");
+      try {
+        const r = await post("/api/me/export");
+        if (!r.ok) throw new Error(r.status);
+        S.me.export = (await r.json()).export || { ...S.me.export, queued: true };
+        msg(t("data.queued", "Готовим архив. Обновите страницу через минуту — здесь появится ссылка."));
+        paintExport();
+      } catch (err) {
+        msg(String(err.message) === "429" ? t("data.often", "Архив можно запросить не чаще трёх раз в час.")
+          : t("data.fail", "Не получилось запросить архив."));
+      }
+    });
+    exp.append(b);
+    if (e?.ready) exp.append(link("/api/me/export.zip", t("data.zip", "Архив готов — скачать (до {date})").replace("{date}", dt(e.until, true))));
+    if (e?.queued) exp.append(h("span", "muted", e.ready ? t("data.wait2", "Новый архив готовится…") : t("data.wait", "Архив готовится…")));
+  };
+  const paintDelete = () => {
+    del.textContent = "";
+    const b = h("button", "ghost", t("del.button", "Удалить аккаунт"));
+    b.addEventListener("click", () => {
+      del.textContent = "";
+      const yes = h("button", "btn", t("del.yes", "Да, удалить")), no = h("button", "ghost", t("del.no", "Отмена"));
+      no.addEventListener("click", paintDelete);
+      yes.addEventListener("click", async () => {
+        msg("");
+        try {
+          const r = await post("/api/me/delete");
+          if (!r.ok) throw new Error(r.status);
+          const j = await r.json();
+          del.textContent = "";
+          add(del, h("p", null, t("del.done", "Аккаунт и все данные будут стёрты {date}. "
+            + "Передумали — просто войдите через Steam до этого срока.").replace("{date}", dt(j.purge, true))), link("/auth/steam", t("del.login", "Войти и отменить")));
+        } catch { msg(t("del.fail", "Не получилось удалить аккаунт, попробуйте ещё раз.")); }
+      });
+      add(del, h("p", null, t("del.ask", "Удалить аккаунт? Матчи, цели, разборы и привязки приложений сотрутся через 7 дней. "
+        + "Вы сразу выйдете на всех устройствах.")), yes, no);
+    });
+    del.append(b);
+  };
+  add(box, h("p", "muted", t("data.hint", "Архив со всем, что сервис хранит о вас: матчи, цели, разборы, голоса. Ссылка живёт сутки.")), exp);
+  if (S.me.deleted) {
+    const undo = h("button", "btn", t("del.undo", "Отменить удаление"));
+    undo.addEventListener("click", async () => {
+      try {
+        const r = await post("/api/me/undelete");
+        if (!r.ok) throw new Error(r.status);
+        S.me.deleted = null;
+        undo.remove();
+        msg(t("del.undone", "Удаление отменено."));
+      } catch { msg(t("del.fail2", "Не получилось отменить удаление.")); }
+    });
+    box.append(undo);
+  }
+  add(box, del, line);
+  paintExport();
+  paintDelete();
 }
 
 /* ---------- A/B ---------- */

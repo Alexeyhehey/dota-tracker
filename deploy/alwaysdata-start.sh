@@ -10,5 +10,6 @@ export DT_PORT="${2:-${DT_PORT:-${PORT:?нет порта: задайте PORT �
 export DT_BASE_URL="${DT_BASE_URL:-$(python -c 'import json; print(json.load(open("tools/beta.json"))["server"])')}"
 export DT_DB="${DT_DB:-$HOME/dota-data/dota.db}"
 export DT_DATA="${DT_DATA:-$HOME/dota-data/players}"
+export DT_TRUST_PROXY="${DT_TRUST_PROXY:-1}"  # площадка всегда за своим HTTPS-прокси: адрес клиента в X-Forwarded-For
 mkdir -p "$(dirname "$DT_DB")" "$DT_DATA"
 exec python -m server

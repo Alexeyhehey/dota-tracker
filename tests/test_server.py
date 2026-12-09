@@ -707,7 +707,7 @@ class TestMigration3(unittest.TestCase):
                 db.execute(f"PRAGMA user_version={n}")
             db.execute("INSERT INTO users(steam_id, account_id, name, created, last_seen) VALUES (1, 2, 'x', 3, 3)")
             dbm.migrate(db)
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], len(dbm.MIGRATIONS))
             self.assertEqual(db.execute("SELECT name FROM users").fetchone()[0], "x")
             db.execute("INSERT INTO votes(user_id, match_id, exp, value, t) VALUES (1, 1, 'e', 'A', 1)")
             db.close()
