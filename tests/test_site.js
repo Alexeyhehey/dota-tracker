@@ -86,7 +86,7 @@ function setup(responses = [], api = {}) {
   const history = { urls: [], replaceState(_state, _title, url) { this.urls.push(url); } };
   const load = new Function("document", "localStorage", "fetch", "location", "history",
     app + "\nreturn { S, viewMatch, viewMatches, viewAb, viewHome, viewHero, viewAccount, viewDraft, setNav, render, loadMe, " +
-    "checkReply, footer, RU, EN, t, tn, pickLang, useLang, setLang, langSwitch, getLang: () => LANG, fmt, dt, pct, " +
+    "checkReply, footer, closeness, RU, EN, t, tn, pickLang, useLang, setLang, langSwitch, getLang: () => LANG, fmt, dt, pct, " +
     "setSleep: (f) => { sleep = f; } };");
   const ui = load(document, localStorage, fetch, location, history);
   const delays = [];
@@ -105,6 +105,25 @@ const find = (root, predicate) => [...root.walk()].find(predicate);
 const button = (root, text) => find(root, (n) => n.tag === "button" && n.textContent === text);
 const click = (root, text) => button(root, text).events.click();
 const password = (root) => find(root, (n) => n.type === "password");
+
+test("Полоска цели: достигнутая — полная, направление «не меньше»/«не больше» учитывается", () => {
+  const { closeness, S, viewHero, stored } = setup();
+  stored.delete("dt_detail");                         // простой вид: только таблица целей
+  assert.equal(closeness(57, 50, true), 100);        // крипы 57 из 50 — выполнено, не 88 %
+  assert.equal(closeness(40, 50, true), 80);
+  assert.equal(closeness(3, 4, false), 100);          // смертей 3 при «не больше 4»
+  assert.equal(closeness(5, 4, false), 80);
+  assert.equal(closeness(0, 4, false), 100);
+  assert.equal(closeness(6, 4), 67);                  // без направления — куда двигаться от now
+  assert.equal(closeness(39, 50), 78);
+  S.p.heroes[67] = { games: 5, wins: 3, decided: 5, last10: [3, 5], goals: [
+    { key: "lh10", more: true, value: 57, target: 50, ok: true, label: "Крипы к 10-й минуте" },
+    { key: "d", more: false, value: 5.2, target: 4, ok: false, label: "Смертей за игру" }] };
+  const bars = [...viewHero("67").walk()].filter((n) => /goal-bar/.test(n.className || ""));
+  assert.deepEqual(bars.map((b) => b.childNodes[0].style.width), ["100%", "77%"]);
+  assert.ok(bars[0].classList.contains("done"), bars[0].className);
+  assert.ok(!bars[1].classList.contains("done"), bars[1].className);
+});
 
 test("Разбор без ключа выводит три наблюдения и одну измеримую цель до остальных разделов", () => {
   const { S, viewMatch, requests } = setup();

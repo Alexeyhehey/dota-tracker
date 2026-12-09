@@ -25,7 +25,7 @@ MAX_BODY = 64 * 1024
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
          ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8",
-         ".woff2": "font/woff2"}
+         ".woff2": "font/woff2", ".webp": "image/webp"}
 JSON = "application/json; charset=utf-8"
 DATA_FILES = ("index", "const", "bench", "ai", "ai_inputs", "draft", "votes")  # и p<account_id> самого игрока
 CLIENT_PATHS = ("/api/v1/device/start", "/api/v1/device/poll", "/api/v1/device/revoke", "/api/v1/client/match_end",
@@ -328,7 +328,8 @@ class Handler(BaseHTTPRequestHandler):
         headers = [("Vary", "Cookie") if url.path == "/en" else ("Vary", "Accept-Language, Cookie")]
         if chosen in texts.LANGS and self.token("lang") != chosen:
             headers.append(self.lang_cookie(chosen))
-        body = landing.page(lang, self.server.cfg.base_url, landing.example(self.server.cfg, db))
+        cfg = self.server.cfg
+        body = landing.page(lang, cfg.base_url, landing.example_url(cfg, db), cfg.site)
         self.send(200, body.encode(), TYPES[".html"], headers)
 
     def lang_cookie(self, lang):

@@ -633,6 +633,7 @@ class TestAccount(ServerCase):
         self.assertIn('class="btn" href="/auth/steam?lang=ru"', landing)
         self.assertIn('href="' + app.SETUP_URL + '"', landing)
         self.assertIn("общедоступную историю матчей", landing)
+        self.assertIn('class="btn-quiet" href="' + app.SETUP_URL, landing)
         self.assertNotIn("Вы вошли как", landing)
         self.db.execute("UPDATE users SET name=?", ("<script>x</script>",))
         page = self.req("/link", headers=self.h)[2].decode()
@@ -736,74 +737,140 @@ class TestAccount(ServerCase):
         self.assertEqual(snap["account_id"], aid)
         return next(m for m in snap["matches"] if m["id"] == landing.EXAMPLE["match_id"])
 
-    def test_landing_example_is_a_real_match(self):
+    def test_landing_example_link_only_to_open_profile(self):
         from server import landing
-        ex, aid = landing.EXAMPLE, landing.EXAMPLE["account_id"]
-        # те же числа, что карточка цели app.js выводит из файла игрока: первая проблема — R-CS10, lh5 → ceil(pro_p50)
-        m = self.real_example_match()
-        self.assertEqual(landing.goal_of(m), ("R-CS10", {"minute": 10, "now": 39, "target": 48}))
-        self.assertEqual(landing.from_match(m, ex["rule"]), {"win": True, "k": 10, "d": 4, "a": 24, "dur": 3081,
-                                                             "goal": {"minute": 10, "now": 39, "target": 48}})
-        # профиля на этом сервере нет — снимок с живого сайта и без ссылки на разбор
+        aid, mid = landing.EXAMPLE["account_id"], landing.EXAMPLE["match_id"]
+        link = 'href="/u/%d/#/match/%d"' % (aid, mid)
+        # профиля на этом сервере нет — ссылки «Пример разбора» нет, снимки страницы матча остаются
         page = self.req("/", headers={})[2].decode()
-        self.assertIn("<b>39</b>", page)
-        self.assertIn("<b>%d</b>" % landing.SNAPSHOT["goal"]["target"], page)
         self.assertNotIn("/#/match/", page)
-        # файл есть и профиль открыт — числа из файла и ссылка «Открыть этот разбор»
-        m["flags"] = [{**f, "ev": {**f["ev"], "pro_p50": 52.4}} if f["id"] == "R-CS10" else f for f in m["flags"]]
-        self.example_file([m])
+        self.assertIn("/shots/match-ru.webp?v=", page)
+        # файл есть и профиль открыт — ссылка на тот же матч, что на снимках главной
+        self.example_file([self.real_example_match()])
         self.db.execute("INSERT INTO users(steam_id, account_id, created, last_seen) VALUES (?, ?, 0, 0)",
                         (76561197960265728 + aid, aid))
         page = self.req("/", headers={})[2].decode()
-        self.assertIn("<b>53</b>", page)
-        self.assertIn('<rect width="74%"', page)  # 39 из 53
-        self.assertIn('href="/u/%d/#/match/%d"' % (aid, ex["match_id"]), page)
-        self.assertIn("Открыть этот разбор", page)
+        self.assertIn(link, page)
+        self.assertIn("Пример разбора", page)
         self.assertEqual(self.req("/u/%d/data/p%d.json" % (aid, aid), headers={})[0], 200)  # ссылка ведёт в открытое
-        # профиль закрыли — живой файл не читается: снимок, ссылок на закрытое нет
+        # матча в файле нет — ссылка вела бы в пустоту
+        self.example_file([{**self.real_example_match(), "id": 1}])
+        self.assertNotIn("/#/match/", self.req("/", headers={})[2].decode())
+        # профиль закрыли — живой файл не читается, ссылок на закрытое нет
+        self.example_file([self.real_example_match()])
         self.db.execute("UPDATE users SET visibility='private' WHERE account_id=?", (aid,))
-        page = self.req("/en", headers={})[2].decode()
-        self.assertNotIn("/#/match/", page)
-        self.assertNotIn("<b>53</b>", page)
-        self.assertIn("Get at least %d last hits by minute 10." % landing.SNAPSHOT["goal"]["target"], page)
-
-    def test_landing_example_follows_app_goal_order(self):
-        from server import landing
-        aid = landing.EXAMPLE["account_id"]
-        m = self.real_example_match()
-        self.db.execute("INSERT INTO users(steam_id, account_id, created, last_seen) VALUES (?, ?, 0, 0)",
-                        (76561197960265728 + aid, aid))
-        # смерти стали bad — в app.js цель теперь про смерти: главная не подставляет чужую цель из снимка
-        deaths = {"id": "R-DEATHS", "sev": "bad", "text": "4 смерти.", "ev": {"deaths": 4}}
-        self.assertEqual(landing.goal_of({**m, "flags": m["flags"] + [deaths]}), ("R-DEATHS", None))
-        self.example_file([{**m, "flags": m["flags"] + [deaths]}])
-        page = self.req("/", headers={})[2].decode()
-        self.assertNotIn('class="match-next-goal"', page)
-        self.assertNotIn("goal-pair", page)
-        self.assertIn('href="/u/%d/#/match/%d"' % (aid, landing.EXAMPLE["match_id"]), page)  # своя цель — в разборе
-        # флаг без текста или хорошая отметка целью не становятся — как reviewOf в app.js
-        quiet = [dict(f, text="") if f["id"] == "R-CS10" else f for f in m["flags"]]
-        self.assertEqual(landing.goal_of({**m, "flags": quiet})[0], "R-CS20")
-        good = [dict(f, sev="good") if f["id"] == "R-CS10" else f for f in m["flags"]]
-        self.assertNotEqual(landing.goal_of({**m, "flags": good})[0], "R-CS10")
+        self.assertNotIn("/#/match/", self.req("/en", headers={})[2].decode())
 
     def test_broken_player_file_keeps_landing_alive(self):
         from server import landing
         aid = landing.EXAMPLE["account_id"]
-        m = self.real_example_match()
         self.db.execute("INSERT INTO users(steam_id, account_id, created, last_seen) VALUES (?, ?, 0, 0)",
                         (76561197960265728 + aid, aid))
-        broken = ["{not json", json.dumps({"matches": None}), json.dumps([1, 2]), json.dumps({"matches": [7, None]}),
-                  [{**m, "lh5": "39"}], [{**m, "lh5": {"1": 39}}], [{**m, "win": "yes"}], [{**m, "k": None}],
-                  [{**m, "flags": "R-CS10"}], [{**m, "flags": [None, 5, {"id": 10, "sev": "warn", "text": "x"}]}],
-                  [{**m, "buys": [1]}], [{**m, "dur": "long"}], [{**m, "id": 1}]]
-        for data in broken:
+        for data in ["{not json", json.dumps({"matches": None}), json.dumps([1, 2]), json.dumps({"matches": [7, None]}),
+                     json.dumps({"matches": "x"})]:
             self.example_file(data)
             status, _, body = self.req("/", headers={})
-            label = data if isinstance(data, str) else str({k: v for k, v in data[0].items() if v != m.get(k)})
-            self.assertEqual(status, 200, label)
-            self.assertIn("<b>39</b>", body.decode(), label)  # снимок с целью, а не карточка без неё
-            self.assertNotIn("/#/match/", body.decode(), label)
+            self.assertEqual(status, 200, data)
+            self.assertNotIn("/#/match/", body.decode(), data)
+            self.assertIn("/shots/game-ru.webp?v=", body.decode(), data)
+
+    def test_landing_shows_real_shots_in_page_language(self):
+        from server import landing
+        names = ("game", "draft", "strategy", "midgame", "match", "chart", "goals")
+        for lang, path in (("ru", "/"), ("en", "/en")):
+            page = self.req(path, headers={})[2].decode()
+            imgs = re.findall(r'<(?:img|source) [^>]*>', page)
+            for name in names:
+                tag = next(t for t in imgs if '/shots/%s-%s.webp?v=' % (name, lang) in t)
+                self.assertRegex(tag, r'width="\d+" height="\d+"', name)
+                # первый экран грузится сразу, остальное — по мере прокрутки; alt на языке страницы
+                self.assertEqual('loading="lazy"' in tag, name != "game", name)
+                alt = re.search(r'alt="([^"]+)"', tag).group(1)
+                self.assertEqual(bool(re.search("[а-яё]", alt)), lang == "ru", alt)
+            for name in ("game", "match", "chart", "goals"):  # на телефоне — свой кадр, не мелкая копия страницы
+                self.assertIn('<source media="(max-width: 600px)" srcset="/shots/%s-%s-m.webp?v=' % (name, lang), page)
+            other = "en" if lang == "ru" else "ru"
+            self.assertNotIn("-%s.webp" % other, page)
+            self.assertNotIn("-%s-m.webp" % other, page)
+        # размеры в разметке — половина файла (снимки 2x), их читает заголовок WebP, а не список в коде
+        shot = landing.shot(self.srv.cfg.site, "match-ru")
+        with open(os.path.join(self.srv.cfg.site, "shots", "match-ru.webp"), "rb") as f:
+            w, h = landing.webp_size(f.read())
+        self.assertEqual((shot["w"], shot["h"]), (round(w / 2), round(h / 2)))
+
+    def test_landing_shots_weight(self):
+        # вес картинок: первый экран ≤ 400 КБ, вся страница ≤ 1,5 МБ (на телефоне — свои кадры, считаем худший вид)
+        for lang, path in (("ru", "/"), ("en", "/en")):
+            page = self.req(path, headers={})[2].decode()
+            hero = page[page.index('class="landing-hero"'):page.index('class="landing-show"')]
+            size = lambda part: sum(os.path.getsize(os.path.join(self.srv.cfg.site, "shots", n))
+                                    for n in set(re.findall(r'/shots/([\w-]+\.webp)\?v=', part)))
+            self.assertLessEqual(size(hero), 400 * 1024, lang)
+            self.assertLessEqual(size(page), 1536 * 1024, lang)
+
+    def test_webp_served_with_type_and_cache(self):
+        from server import landing
+        page = self.req("/", headers={})[2].decode()
+        src = re.search(r'src="(/shots/draft-ru\.webp\?v=[0-9a-f]+)"', page).group(1)
+        status, r, body = self.req(src, headers={"Accept-Encoding": "gzip"})
+        self.assertEqual((status, r.getheader("Content-Type")), (200, "image/webp"))
+        self.assertIn("immutable", r.getheader("Cache-Control"))  # адрес с меткой содержимого — кэш на год
+        self.assertIsNone(r.getheader("Content-Encoding"))  # WebP уже сжат
+        self.assertEqual(body[:4], b"RIFF")
+        self.assertIsNotNone(landing.webp_size(body))
+        etag = r.getheader("ETag")
+        self.assertEqual(self.req(src, headers={"If-None-Match": etag})[0], 304)
+        self.assertEqual(self.req("/shots/draft-ru.webp", headers={})[1].getheader("Cache-Control"), "no-cache")
+
+    def test_landing_without_shot_files_drops_blocks(self):
+        import shutil
+        from server import landing
+        # кадр игры кладут руками: нет файла — нет и блока (и пустого <figure>), страница цела
+        site = os.path.join(self.tmp.name, "site")
+        shutil.copytree(self.srv.cfg.site, site, ignore=shutil.ignore_patterns("data"))
+        for name in ("game-ru.webp", "game-ru-m.webp", "chart-ru.webp"):
+            os.remove(os.path.join(site, "shots", name))
+        page = landing.page("ru", self.base, None, site)
+        self.assertNotIn("shot-game", page)
+        self.assertNotIn("/game-ru", page)
+        self.assertNotIn("/chart-ru", page)
+        self.assertIn("/shots/goals-ru.webp?v=", page)
+        self.assertIn('<h1 id="landing-title">', page)
+        # без мобильного кадра остаётся обычная картинка без <picture>
+        os.remove(os.path.join(site, "shots", "goals-ru-m.webp"))
+        page = landing.page("ru", self.base, None, site)
+        self.assertNotIn("goals-ru-m", page)
+        self.assertIn("/shots/goals-ru.webp?v=", page)
+        # заменили файл — меняется метка в адресе, кэш на год не держит старый кадр
+        before = landing.shot(site, "draft-ru")["src"]
+        shutil.copy(os.path.join(site, "shots", "strategy-ru.webp"), os.path.join(site, "shots", "draft-ru.webp"))
+        os.utime(os.path.join(site, "shots", "draft-ru.webp"), (1, 1))
+        self.assertNotEqual(landing.shot(site, "draft-ru")["src"], before)
+        # не WebP — блока нет, а не ошибка 500
+        with open(os.path.join(site, "shots", "match-ru.webp"), "wb") as f:
+            f.write(b"<html>")
+        self.assertNotIn("match-ru", landing.page("ru", self.base, None, site))
+
+    def test_webp_size_reads_all_header_kinds(self):
+        from server import landing
+        vp8x = b"RIFF\0\0\0\0WEBPVP8X" + b"\0" * 8 + (1759).to_bytes(3, "little") + (989).to_bytes(3, "little")
+        self.assertEqual(landing.webp_size(vp8x), (1760, 990))
+        vp8 = b"RIFF\0\0\0\0WEBPVP8 \0\0\0\0" + b"\0\0\0\x9d\x01\x2a" + (640).to_bytes(2, "little") + \
+            (443).to_bytes(2, "little")
+        self.assertEqual(landing.webp_size(vp8), (640, 443))
+        bits = (640 - 1) | ((443 - 1) << 14)
+        vp8l = b"RIFF\0\0\0\0WEBPVP8L\0\0\0\0\x2f" + bits.to_bytes(4, "little") + b"\0" * 5
+        self.assertEqual(landing.webp_size(vp8l), (640, 443))
+        for bad in (b"", b"RIFF", b"\x89PNG" + b"\0" * 40, b"RIFF\0\0\0\0WEBPVP8 " + b"\0" * 20):
+            self.assertIsNone(landing.webp_size(bad))
+        try:
+            from PIL import Image
+        except ImportError:
+            return
+        for name in os.listdir(os.path.join(self.srv.cfg.site, "shots")):
+            path = os.path.join(self.srv.cfg.site, "shots", name)
+            with open(path, "rb") as f, Image.open(path) as im:
+                self.assertEqual(landing.webp_size(f.read()), im.size, name)
 
     def test_server_pages_use_account_language(self):
         self.db.execute("UPDATE users SET lang='en'")
