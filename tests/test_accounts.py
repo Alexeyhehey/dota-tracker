@@ -111,10 +111,19 @@ class TestAllow(DbCase):
         self.assertEqual(keys, ["a"])  # просроченная строка b удалена
 
     def test_address_is_not_stored(self):
-        key = accounts.addr_key("login", "203.0.113.7")
+        key = accounts.addr_key(self.db, "login", "203.0.113.7")
         self.assertNotIn("203.0.113.7", key)
-        self.assertEqual(key, accounts.addr_key("login", "203.0.113.7"))
-        self.assertNotEqual(key, accounts.addr_key("login", "203.0.113.8"))
+        self.assertEqual(key, accounts.addr_key(self.db, "login", "203.0.113.7"))
+        self.assertNotEqual(key, accounts.addr_key(self.db, "login", "203.0.113.8"))
+
+    def test_address_key_is_keyed_hmac_not_plain_hash(self):
+        import hashlib
+        key = accounts.addr_key(self.db, "login", "203.0.113.7")
+        plain = hashlib.sha256(b"203.0.113.7").hexdigest()[:16]
+        self.assertNotEqual(key, "login:" + plain)  # без секрета перебором не восстановить
+        secret = self.db.execute("SELECT value FROM kv WHERE key='limit_secret'").fetchone()[0]
+        self.assertEqual(len(secret), 64)
+        self.assertEqual(accounts.limit_secret(self.db), secret)  # создаётся один раз
 
     def test_entitlements_stub(self):
         self.assertEqual(accounts.entitlements(self.user), {"plan": "free", "pool_size": 8, "ai_per_day": 5})
@@ -153,6 +162,29 @@ class TestPool(DbCase):
         self.assertEqual(accounts.set_pool(self.db, self.user, [{"hero_id": 99}], index), "hero not in catalog")
         self.assertEqual(accounts.set_pool(self.db, self.user, [{"hero_id": 1}], None), "hero not in catalog")
         self.assertEqual(accounts.pool(self.db, self.user["id"]), [])
+
+    def test_manual_saved_during_sync_wins_without_error(self):
+        """Кабинет сохранил свой список между проверкой и записью авто-пула: sync не падает, пул — свой."""
+        self.collected([(67, 1), (8, 2)])
+        index = {"heroes": {"67": {}, "1": {}}}
+        real_begin = []
+
+        class Db:  # перед BEGIN авто-пула «успевает» сохраниться свой список с тем же героем
+            def __init__(self, db):
+                self.db = db
+
+            def execute(self, sql, *a):
+                if sql == "BEGIN IMMEDIATE" and not real_begin:
+                    real_begin.append(1)
+                    accounts.set_pool(self.db, outer.user, [{"hero_id": 67}, {"hero_id": 1}], index)
+                return self.db.execute(sql, *a)
+
+            def __getattr__(self, name):
+                return getattr(self.db, name)
+        outer = self
+        accounts.save_auto_pool(self.cfg, Db(self.db), AID)
+        pool = accounts.pool(self.db, self.user["id"])
+        self.assertEqual([(p["hero_id"], p["source"]) for p in pool], [(67, "manual"), (1, "manual")])
 
     def test_without_catalog_pool_is_kept(self):
         self.collected([(67, 1)])
@@ -201,6 +233,34 @@ class TestDeleteExportPurge(DbCase):
     def count(self, table, where="1"):
         return self.db.execute("SELECT COUNT(*) FROM %s WHERE %s" % (table, where)).fetchone()[0]
 
+    def test_ready_archive_stays_downloadable_while_new_export_queued(self):
+        accounts.export(self.cfg, self.db, AID)
+        jobs.enqueue(self.db, "export", str(AID))
+        state = accounts.export_state(self.cfg, self.db, AID)
+        self.assertTrue(state["queued"])
+        self.assertEqual(state["until"] - state["ready"], 86400)
+
+    def test_undelete_only_within_seven_days(self):
+        accounts.request_delete(self.db, self.user, 1000)
+        self.assertFalse(accounts.undelete(self.db, self.user["id"], now=1000 + 7 * 86400))
+        self.assertEqual(self.user_row()["deleted"], 1000)
+        self.assertEqual(self.count("jobs", "kind='purge'"), 1)
+        self.assertTrue(accounts.undelete(self.db, self.user["id"], now=1000 + 7 * 86400 - 1))
+
+    def test_purge_clears_all_jobs_and_limits_of_player(self):
+        self.db.execute("UPDATE jobs SET state='failed', error='OpenDota'")
+        jobs.enqueue(self.db, "sync", str(AID), now=5)
+        self.db.execute("UPDATE jobs SET state='done' WHERE kind='sync'")
+        accounts.allow(self.db, "sync:%d" % AID, 1, 10 ** 9, now=5)
+        accounts.allow(self.db, "export:%d" % AID, 1, 10 ** 9, now=5)
+        accounts.allow(self.db, "match_end:" + "d"[:16], 1, 10 ** 9, now=5)  # токен устройства из setUp — 'd'
+        accounts.allow(self.db, "sync:1", 1, 10 ** 9, now=5)  # чужой
+        accounts.request_delete(self.db, self.user, 1000)
+        self.db.execute("UPDATE jobs SET state='running' WHERE kind='purge'")  # purge идёт задачей
+        self.assertTrue(accounts.purge(self.cfg, self.db, AID, now=1000 + 7 * 86400))
+        self.assertEqual([r[0] for r in self.db.execute("SELECT kind FROM jobs")], ["purge"])
+        self.assertEqual([r[0] for r in self.db.execute("SELECT key FROM limits")], ["sync:1"])
+
     def test_export_zip(self):
         accounts.export(self.cfg, self.db, AID)
         with zipfile.ZipFile(accounts.export_path(self.cfg, AID)) as z:
@@ -241,7 +301,7 @@ class TestDeleteExportPurge(DbCase):
 
     def test_undelete_cancels_purge(self):
         accounts.request_delete(self.db, self.user, 1000)
-        self.assertTrue(accounts.undelete(self.db, self.user["id"]))
+        self.assertTrue(accounts.undelete(self.db, self.user["id"], now=2000))
         self.assertIsNone(self.user_row()["deleted"])
         self.assertEqual(self.count("jobs", "kind='purge'"), 0)
         self.assertFalse(accounts.purge(self.cfg, self.db, AID, now=10 ** 7))
@@ -392,6 +452,25 @@ class TestApi(ServerCase):
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM jobs WHERE kind='purge'").fetchone()[0], 0)
         self.assertEqual(self.req("/u/%d/" % AID)[0], 200)
         self.assertEqual(self.send("POST", "/api/me/undelete", headers={"Cookie": "sid=" + sid, "Origin": self.base})[0], 200)
+
+    def test_login_after_seven_days_purges_instead_of_undelete(self):
+        self.device()
+        self.send("POST", "/api/me/delete")
+        old = int(time.time()) - 7 * 86400 - 3600
+        self.db.execute("UPDATE users SET deleted=?", (old,))
+        self.relogin()
+        u = self.db.execute("SELECT * FROM users").fetchone()
+        self.assertIsNone(u["deleted"])
+        self.assertFalse(os.path.exists(os.path.join(pipeline.player_dir(self.srv.cfg, AID), "index.json")))
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM devices").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM jobs WHERE kind='purge'").fetchone()[0], 0)
+
+    def test_download_works_while_new_export_queued(self):
+        pipeline.handlers(self.srv.cfg)["export"]({"key": str(AID)})
+        self.assertEqual(self.send("POST", "/api/me/export")[0], 200)  # новая задача в очереди
+        self.assertEqual(self.req("/api/me/export.zip", headers=self.h)[0], 200)
+        state = self.me()["export"]
+        self.assertTrue(state["queued"] and state["ready"])
 
     def test_rate_limits(self):
         self.db.execute("DELETE FROM limits")

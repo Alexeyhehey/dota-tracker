@@ -345,6 +345,7 @@ const RU = {
   "data.fail": "Не получилось запросить архив.",
   "data.zip": "Архив готов — скачать (до {date})",
   "data.wait": "Архив готовится…",
+  "data.wait2": "Новый архив готовится…",
   "del.button": "Удалить аккаунт",
   "del.yes": "Да, удалить",
   "del.no": "Отмена",
@@ -735,6 +736,7 @@ const EN = {
   "data.fail": "Couldn't request the archive.",
   "data.zip": "Archive ready — download (until {date})",
   "data.wait": "Preparing the archive…",
+  "data.wait2": "Preparing a new archive…",
   "del.button": "Delete account",
   "del.yes": "Yes, delete",
   "del.no": "Cancel",
@@ -2387,7 +2389,7 @@ function dataPanel(box) {
       try {
         const r = await post("/api/me/export");
         if (!r.ok) throw new Error(r.status);
-        S.me.export = (await r.json()).export || { queued: true };
+        S.me.export = (await r.json()).export || { ...S.me.export, queued: true };
         msg(t("data.queued"));
         paintExport();
       } catch (err) {
@@ -2396,7 +2398,7 @@ function dataPanel(box) {
     });
     exp.append(b);
     if (e?.ready) exp.append(link("/api/me/export.zip", t("data.zip", { date: dt(e.until, true) })));
-    else if (e?.queued) exp.append(h("span", "muted", t("data.wait")));
+    if (e?.queued) exp.append(h("span", "muted", e.ready ? t("data.wait2") : t("data.wait")));
   };
   const paintDelete = () => {
     del.textContent = "";

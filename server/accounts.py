@@ -1,5 +1,6 @@
 """Аккаунты: видимость профиля, пул героев, ограничения частоты, тариф-заглушка, выгрузка и удаление данных."""
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -36,9 +37,17 @@ def allow(db, key, n, per_sec, now=None):
     return db.execute("SELECT n FROM limits WHERE key=?", (key,)).fetchone()[0] <= n
 
 
-def addr_key(kind, addr):
-    """Ключ счётчика по адресу: сам адрес в базу не пишется, только короткий отпечаток, и живёт до конца окна."""
-    return kind + ":" + hashlib.sha256(str(addr).encode()).hexdigest()[:16]
+def limit_secret(db):
+    """Секрет сервера для отпечатков адресов: случайный, создаётся при первом обращении и лежит в kv."""
+    db.execute("INSERT OR IGNORE INTO kv(key, value) VALUES ('limit_secret', ?)", (secrets.token_hex(32),))
+    return db.execute("SELECT value FROM kv WHERE key='limit_secret'").fetchone()[0]
+
+
+def addr_key(db, kind, addr):
+    """Ключ счётчика по адресу: HMAC с секретом сервера, поэтому адрес нельзя восстановить перебором;
+    строка живёт до конца окна."""
+    mac = hmac.new(bytes.fromhex(limit_secret(db)), str(addr).encode(), hashlib.sha256).hexdigest()
+    return kind + ":" + mac[:16]
 
 
 # ---------- видимость ----------
@@ -148,7 +157,7 @@ def save_auto_pool(cfg, db, account_id):
     """После sync: героев, которых collect.py выбрал из каталога, записывает в пул как auto.
     Свой список игрока не трогает; без каталога (collect работал по-старому) пул не меняется."""
     user = db.execute("SELECT id FROM users WHERE account_id=?", (account_id,)).fetchone()
-    if user is None or manual_pool(db, user["id"]):
+    if user is None:
         return
     try:
         with open(os.path.join(player_dir(cfg, account_id), "config.json"), encoding="utf-8") as f:
@@ -163,6 +172,11 @@ def save_auto_pool(cfg, db, account_id):
         rows.append((user["id"], int(hid), role if role in ROLES else None, pos))
     db.execute("BEGIN IMMEDIATE")
     try:
+        # свой список проверяется в той же транзакции: кабинет мог сохранить его, пока шёл collect
+        if db.execute("SELECT 1 FROM user_heroes WHERE user_id=? AND source='manual' LIMIT 1",
+                      (user["id"],)).fetchone():
+            db.execute("COMMIT")
+            return
         db.execute("DELETE FROM user_heroes WHERE user_id=? AND source='auto'", (user["id"],))
         db.executemany("INSERT INTO user_heroes(user_id, hero_id, role, pos, source) VALUES (?, ?, ?, ?, 'auto')", rows)
         db.execute("COMMIT")
@@ -182,10 +196,11 @@ def request_delete(db, user, now):
     jobs.enqueue(db, "purge", str(user["account_id"]), delay=PURGE_AFTER, now=now)
 
 
-def undelete(db, user_id):
-    """Снимает пометку и отменяет ждущий purge. True, если пометка была."""
+def undelete(db, user_id, now=None):
+    """Снимает пометку и отменяет ждущий purge. True, если пометка была и 7 дней ещё не прошли."""
+    now = int(now if now is not None else time.time())
     row = db.execute("SELECT account_id, deleted FROM users WHERE id=?", (user_id,)).fetchone()
-    if row is None or not row["deleted"]:
+    if row is None or not row["deleted"] or row["deleted"] <= now - PURGE_AFTER:
         return False
     db.execute("UPDATE users SET deleted=NULL WHERE id=?", (user_id,))
     db.execute("DELETE FROM jobs WHERE kind='purge' AND key=? AND state='queued'", (str(row["account_id"]),))
@@ -205,6 +220,8 @@ def purge(cfg, db, account_id, run=None, now=None):
     except FileNotFoundError:
         pass
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    limit_keys = ["sync:%d" % account_id, "export:%d" % account_id] + [
+        "match_end:" + r[0][:16] for r in db.execute("SELECT token_hash FROM devices WHERE user_id=?", (user["id"],))]
     db.execute("BEGIN IMMEDIATE")
     try:
         db.execute("DELETE FROM votes WHERE user_id=?", (user["id"],))
@@ -215,8 +232,10 @@ def purge(cfg, db, account_id, run=None, now=None):
             for col, value in (("user_id", user["id"]), ("account_id", account_id)):
                 if col in cols:
                     db.execute("DELETE FROM usage WHERE %s=?" % col, (value,))
-        db.execute("DELETE FROM jobs WHERE state='queued' AND (key=? OR key GLOB ?) AND kind != 'purge'",
-                   (str(account_id), "%d:*" % account_id))
+        # все задачи игрока, кроме самого purge (он сейчас идёт и закроется очередью)
+        db.execute("DELETE FROM jobs WHERE (key=? OR key GLOB ?) AND kind != 'purge'", (str(account_id), "%d:*" % account_id))
+        db.execute("DELETE FROM jobs WHERE kind='purge' AND key=? AND state != 'running'", (str(account_id),))
+        db.executemany("DELETE FROM limits WHERE key=?", [(k,) for k in limit_keys])
         db.execute("DELETE FROM users WHERE id=?", (user["id"],))  # сессии, устройства, коды — каскадом
         db.execute("COMMIT")
     except BaseException:
@@ -232,18 +251,20 @@ def export_path(cfg, account_id):
 
 
 def export_state(cfg, db, account_id, now=None):
-    """{"ready": время готовности, "until": до когда можно скачать} | {"queued": True} | None."""
+    """{"ready": время готовности, "until": до когда можно скачать, "queued": новый архив в очереди};
+    готовый архив и новая задача не мешают друг другу. Нет ни того, ни другого — None."""
     now = int(now if now is not None else time.time())
     try:
         ready = int(os.path.getmtime(export_path(cfg, account_id)))
     except OSError:
         ready = None
+    state = {}
     if db.execute("SELECT 1 FROM jobs WHERE kind='export' AND key=? AND state IN ('queued', 'running')",
                   (str(account_id),)).fetchone():
-        return {"queued": True}
+        state["queued"] = True
     if ready and ready > now - EXPORT_TTL:
-        return {"ready": ready, "until": ready + EXPORT_TTL}
-    return None
+        state.update(ready=ready, until=ready + EXPORT_TTL)
+    return state or None
 
 
 def export(cfg, db, account_id, run=None):

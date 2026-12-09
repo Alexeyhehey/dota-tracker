@@ -949,6 +949,13 @@ test("Кабинет — данные: выгрузка, готовый архи
   assert.ok(links(root).some(([, u]) => u === "/auth/steam"));
 });
 
+test("Кабинет — готовый архив остаётся ссылкой, пока готовится новый", async () => {
+  const t = await server({ ...me, pool: [], export: { ready: 1700000000, until: 1700086400, queued: true } });
+  const root = t.viewAccount();
+  assert.ok(links(root).some(([, u]) => u === "/api/me/export.zip"));
+  assert.match(root.textContent, /Новый архив готовится/);
+});
+
 test("Кабинет — выгрузка чаще трёх раз в час: своё сообщение", async () => {
   const t = await server({ ...me, pool: [] }, { "POST /api/me/export": { status: 429 } });
   const root = t.viewAccount();
