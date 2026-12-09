@@ -8,6 +8,7 @@ import lzma
 import os
 import random
 import struct
+import time
 import unittest
 
 from tracker import screen_draft as sd
@@ -191,6 +192,78 @@ class SyntheticOverlayTest(unittest.TestCase):
             self.assertEqual(result["slots"]["radiant"].get(0), "chaos_knight")
         self.assertEqual(first["masked"]["radiant"], {})
         self.assertLess(result["masked"]["radiant"][0], 1.0)
+
+
+def solid_bar(image, y0, y1, colour):
+    """Непрозрачная однотонная полоса во всю ширину (панель Xbox или NVIDIA, уведомление, фон счётчика без букв)."""
+    rgb = bytearray(image.rgb)
+    row = bytes(colour) * image.width
+    for y in range(max(0, y0), min(image.height, y1)):
+        rgb[y * image.width * 3:(y + 1) * image.width * 3] = row
+    return sd.Image(image.width, image.height, bytes(rgb))
+
+
+class AfterReviewTest(unittest.TestCase):
+    """Рецензия 09.12 (reports/E-review-occlusion.md)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.refs = load_references()
+        cls.clean = load_strip("clean_9129593361.strip.xz")
+
+    def test_solid_bar_without_text_gives_no_false_heroes(self):
+        # Было и в main: белая полоса y16–28 читала dire3 как Death Prophet; 35 ложных на 108 положений.
+        read = 0
+        for y0 in range(0, 70, 6):
+            for colour in ((255, 255, 255), (20, 20, 20), (60, 60, 60)):
+                with self.subTest(rows=(y0, y0 + 12), colour=colour):
+                    result = sd.recognize(solid_bar(self.clean, y0, y0 + 12, colour), self.refs,
+                                                       with_slots=True)["slots"]
+                    for side in ("radiant", "dire"):
+                        for pos, key in result[side].items():
+                            self.assertEqual(key, CLEAN_TRUTH[side][pos], "ложный герой %s%d" % (side, pos))
+                    read += sum(len(slots) for slots in result.values())
+        self.assertGreater(read, 200)  # из 360 слотов — большая часть читается
+
+    def test_excluded_hero_nearest_to_a_covered_slot_leaves_it_empty(self):
+        # Исключённый (подтверждённый в другом слоте) ближе всех — отрыв отрицательный, а не отрыв до третьего.
+        visible = [True] * sd.CELLS
+        visible[:sd.SAMPLE_W * 4] = [False] * (sd.SAMPLE_W * 4)
+        small = sd.resize_rgb(sd.crop(self.clean, sd.LAYOUTS["pick"][3]))  # Oracle
+        verdict, key, _distance, margin, _deviation = sd._judge_partial(small, visible, self.refs, set())
+        self.assertEqual((verdict, key), ("ok", "oracle"))
+        verdict, key, _distance, margin, _deviation = sd._judge_partial(small, visible, self.refs, {"oracle"})
+        self.assertIn(verdict, ("close", "far"))
+        self.assertLess(margin, 0)
+
+    def test_frame_with_a_mask_per_slot_is_not_much_slower_than_a_clean_one(self):
+        # Мигание у каждого слота своё: было 133 мс против 50 у чистого кадра.
+        rng = random.Random(1)
+
+        def state():
+            return {name: {i: {"key": "x", "lumas": [0.0] * sd.CELLS,
+                               "hits": [sd.FLICKER_HITS if rng.random() < 0.3 else 0 for _ in range(sd.CELLS)]}
+                           for i in range(10)} for name in sd.LAYOUTS}
+
+        def median(make):
+            times = []
+            for _ in range(3):
+                options = make()
+                started = time.perf_counter()
+                sd.recognize(self.clean, self.refs, with_slots=True, **options)
+                times.append(time.perf_counter() - started)
+            return sorted(times)[1]
+
+        self.assertLess(median(lambda: {"state": state()}), 1.5 * median(dict))
+
+    def test_flicker_of_a_previous_portrait_is_forgotten_when_the_slot_changes(self):
+        memory = {}
+        small = sd.resize_rgb(sd.crop(self.clean, sd.LAYOUTS["pick"][0]))
+        sd._remember(memory, 0, None, small)
+        memory[0]["hits"][5] = sd.FLICKER_HITS  # мигало, пока слот был пуст (анимация выбора)
+        self.assertEqual(sd._flicker_cells(memory, 0), [5])
+        sd._remember(memory, 0, "chaos_knight", small)  # выбран герой — другой портрет
+        self.assertEqual(sd._flicker_cells(memory, 0), [])
 
 
 class ScreenDraftOverlayTest(unittest.TestCase):
