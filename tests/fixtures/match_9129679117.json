@@ -221,7 +221,90 @@
     "core": 19.2,
     "boots": 7.6
    }
-  }
+  },
+  "goals": [
+   {
+    "key": "lh10",
+    "label": "Крипы к 10-й минуте",
+    "target": 50,
+    "target_note": "медиана профи",
+    "norm": 57,
+    "norm_note": "лучшая четверть профи",
+    "level": 0,
+    "streak": 2,
+    "step_note": "ступень 1 из 2: 5 игр подряд не ниже 50 — и цель станет 57 (лучшая четверть профи); засчитано 2",
+    "label_en": "Last hits by minute 10",
+    "target_note_en": "pro median",
+    "norm_note_en": "pro top quarter",
+    "step_note_en": "step 1 of 2: 5 games in a row at 50 or above — then the goal becomes 57 (pro top quarter); counted 2",
+    "value": 57.0,
+    "n": 5,
+    "more": true,
+    "ok": true
+   },
+   {
+    "key": "lh20",
+    "label": "Крипы к 20-й минуте",
+    "target": 131,
+    "target_note": "медиана профи",
+    "norm": 152,
+    "norm_note": "лучшая четверть профи",
+    "level": 0,
+    "streak": 2,
+    "step_note": "ступень 1 из 2: 5 игр подряд не ниже 131 — и цель станет 152 (лучшая четверть профи); засчитано 2",
+    "label_en": "Last hits by minute 20",
+    "target_note_en": "pro median",
+    "norm_note_en": "pro top quarter",
+    "step_note_en": "step 1 of 2: 5 games in a row at 131 or above — then the goal becomes 152 (pro top quarter); counted 2",
+    "value": 142.2,
+    "n": 5,
+    "more": true,
+    "ok": true
+   },
+   {
+    "key": "lh30",
+    "label": "Крипы к 30-й минуте",
+    "target": 240,
+    "target_note": "медиана профи",
+    "norm": 284,
+    "norm_note": "лучшая четверть профи",
+    "level": 0,
+    "streak": 2,
+    "step_note": "ступень 1 из 2: 5 игр подряд не ниже 240 — и цель станет 284 (лучшая четверть профи); засчитано 2",
+    "label_en": "Last hits by minute 30",
+    "target_note_en": "pro median",
+    "norm_note_en": "pro top quarter",
+    "step_note_en": "step 1 of 2: 5 games in a row at 240 or above — then the goal becomes 284 (pro top quarter); counted 2",
+    "value": 248.6,
+    "n": 5,
+    "more": true,
+    "ok": true
+   },
+   {
+    "key": "core",
+    "label": "Radiance, минута",
+    "target": 18.2,
+    "target_note": "медиана профи",
+    "norm": null,
+    "label_en": "Radiance, minute",
+    "target_note_en": "pro median",
+    "value": 18.0,
+    "more": false,
+    "ok": true
+   },
+   {
+    "key": "d",
+    "label": "Смертей за игру",
+    "target": 4,
+    "target_note": "личная цель",
+    "label_en": "Deaths per game",
+    "target_note_en": "personal goal",
+    "norm": null,
+    "value": 5.2,
+    "more": false,
+    "ok": false
+   }
+  ]
  },
  "profile": {
   "name": "AMAHASLA",

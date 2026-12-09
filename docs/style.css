@@ -98,7 +98,8 @@ footer p { margin: 2px 0; }
 .bar { position: relative; height: 10px; background: var(--panel-2); border-radius: 5px; margin: 16px 0 4px; overflow: hidden; }
 .bar > i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); min-width: 2px; }
 .bar-labels { display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; }
-.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(184px, 1fr)); gap: 12px 24px; margin-top: 12px; }
+.facts { display: flex; flex-wrap: wrap; gap: 8px 28px; margin-top: 12px; }
+.facts div { min-width: 120px; }
 .facts b { display: block; font-size: 19px; font-weight: 600; line-height: 1.25; }
 .facts span { color: var(--muted); font-size: 13px; }
 .note { margin-top: 12px; color: var(--muted); }
@@ -273,7 +274,7 @@ tr.click:hover td { background: var(--panel-2); }
 .mhead-line { margin: 4px 0 0; }
 .fact-groups { display: grid; gap: 16px; flex-basis: 100%; padding-top: 16px; border-top: 1px solid var(--line); }
 .fact-group h2 { margin: 0 0 8px; color: var(--muted); font-size: 13px; font-weight: 500; }
-.fact-group .facts { margin-top: 0; }
+.fact-group .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(184px, 1fr)); gap: 12px 24px; margin-top: 0; }
 /* оценка наблюдения — цветная точка и слово, без полос сбоку */
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .review-observations, .flag-list { margin: 0; padding: 0; list-style: none; }
@@ -301,6 +302,8 @@ tr.click:hover td { background: var(--panel-2); }
   padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text);
   white-space: nowrap; pointer-events: none;
 }
+.icons figure.tip-start[data-name]:is(:hover, :focus)::after { left: 0; transform: none; }
+.icons figure.tip-end[data-name]:is(:hover, :focus)::after { left: auto; right: 0; transform: none; }
 .icons figure[data-name]:focus { outline: none; }
 .icons figure[data-name]:focus-visible .iimg { outline: 2px solid var(--info); outline-offset: 2px; }
 .enemy { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
@@ -348,9 +351,17 @@ tr.click:hover td { background: var(--panel-2); }
   .match-next-goal .goal-say { font-size: 18px; }
   .goal-pair b { font-size: 28px; }
   .goal-arrow { line-height: 28px; }
-  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
+  .fact-group .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
   th, td { padding: 6px 8px; }
   main { padding: 12px; }
+}
+/* самые узкие телефоны (320 px): шапка всё ещё в одну строку */
+@media (max-width: 360px) {
+  #top { padding: 8px 12px; gap: 8px; }
+  #top .brand { font-size: 16px; }
+  #top .tools { gap: 4px; }
+  #top .detail-toggle { gap: 6px; padding: 4px 8px 4px 4px; font-size: 13px; }
+  #top .menu-btn { padding: 4px 8px; font-size: 13px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .bar > i { transition: width .4s ease-out; }
