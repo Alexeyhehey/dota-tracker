@@ -10,7 +10,7 @@ function medal(rt) {
   return t < 8 && s ? MEDALS[t - 1] + " " + ["I", "II", "III", "IV", "V"][s - 1] : MEDALS[t - 1];
 }
 const S = { idx: null, player: null, p: null, c: null, bench: null, ai: null, votes: null, draft: null, aiIn: null,
-  server: false, me: null, sv: null };
+  server: false, me: null, sv: null, light: false };
 
 /* ---------- язык и строки интерфейса ---------- */
 // Все строки интерфейса — в словарях RU и EN ниже и только через t(ключ, {параметры}); русский — запасной язык.
@@ -331,6 +331,7 @@ const RU = {
   "imp.done": "Последний импорт завершён.",
   "imp.err.source": "Источник данных OpenDota сейчас не отвечает.",
   "imp.err.failed": "Не получилось собрать матчи.",
+  "imp.err.budget": "Лимит обновлений на сегодня исчерпан — обновим завтра.",
   "imp.err.retry": " Повторим сами.",
   "acct.title": "Кабинет",
   "acct.login.pre": "Чтобы открыть кабинет, ",
@@ -446,6 +447,130 @@ const RU = {
   "foot.rules": "Версия правил: {v}",
   "init.fail.pre": "Не удалось загрузить статистику матчей. Проверь соединение и ",
   "init.fail.link": "обнови страницу",
+  "terms.title": "Условия использования",
+  "privacy.title": "Конфиденциальность",
+  "legal.version": "Версия {v}",
+  "legal.nav": "Документы",
+  "terms.what.h": "Что это",
+  "terms.what.p1": "DotaImprove — бесплатный открытый проект: сайт разбирает твои матчи Dota 2 и предлагает одну цель на следующую игру, а клиент для Windows показывает подсказки в оверлее поверх игры. Код открыт, его можно прочитать на GitHub.",
+  "terms.what.p2": "Сервис делает один человек — Алекс (Лёша), автор проекта. Компании и юридического лица за ним нет.",
+  "terms.beta.h": "Бета",
+  "terms.beta.p1": "Сейчас идёт бета: места выдаются по приглашениям, всё бесплатно и без гарантий. Сервис может меняться, ломаться и временно не работать, а разбор матча может оказаться неточным.",
+  "terms.beta.p2": "Подсказки — это советы, а не обещание роста рейтинга. Решения в игре принимаешь ты.",
+  "terms.rules.h": "Как пользоваться",
+  "terms.rules.p1": "Пользуйся сервисом для себя и по-честному: не ломай сервер, не собирай чужие данные массово и не обходи лимиты. Аккаунт можно удалить в любой момент в кабинете.",
+  "terms.rules.p2": "Клиент ничего не внедряет в игру: он использует официальные данные Dota 2 (Game State Integration) и рисует своё окно поверх игры.",
+  "terms.valve.h": "Valve и OpenDota",
+  "terms.valve.p1": "Мы не связаны с Valve и не одобрены ею. Dota 2 — товарный знак Valve Corporation.",
+  "terms.valve.p2": "Данные матчей приходят из OpenDota — это данные, которые игра делает публичными, когда в Dota 2 включено «Expose Public Match Data».",
+  "terms.liability.h": "Без гарантий",
+  "terms.liability.p1": "Сервис предоставляется «как есть». Автор не отвечает за простои, потерянные данные, рейтинг и решения, принятые по подсказкам, насколько это разрешает закон.",
+  "terms.change.h": "Изменения",
+  "terms.change.p1": "Если условия изменятся, версия поменяется, и сайт попросит принять их заново. Сейчас действует версия {v}.",
+  "terms.contact.h": "Связь",
+  "terms.contact.p1": "Вопросы, жалобы и просьбы удалить данные — в issues репозитория проекта на GitHub.",
+  "legal.issues": "Написать в issues",
+  "privacy.collect.h": "Что мы храним",
+  "privacy.collect.p1": "Аккаунт Steam: SteamID, имя и аватар из публичного профиля. Вход идёт через Steam, пароль Steam нам не передаётся.",
+  "privacy.collect.p2": "Публичные данные твоих матчей из OpenDota и наши расчёты по ним: разборы, цели, графики.",
+  "privacy.collect.p3": "Твои настройки: язык, видимость профиля, герои и сборки, привязанные устройства клиента.",
+  "privacy.collect.p4": "Обезличенные события: какие разделы открыты, показана ли цель, версия клиента и коды ошибок. Если в браузере включено «Не отслеживать», сайт их не отправляет; в клиенте их можно выключить.",
+  "privacy.never.h": "Чего мы не собираем",
+  "privacy.never.p1": "IP-адреса (только счётчик запросов на короткое время, чтобы сервер не перегружали), данные о железе, список программ, снимки экрана, чат и то, что ты печатаешь.",
+  "privacy.never.p2": "Рекламы, сторонней аналитики и продажи данных нет. Cookie только рабочие: вход и выбранный язык.",
+  "privacy.keep.h": "Хранение и удаление",
+  "privacy.keep.p1": "Данные хранятся, пока у тебя есть аккаунт. В кабинете, в блоке «Данные», можно выгрузить всё архивом или удалить аккаунт: данные сотрутся насовсем через 7 дней, до этого удаление можно отменить.",
+  "privacy.keep.p2": "Сырые события статистики хранятся до 90 дней, потом остаются только общие сводки без привязки к человеку.",
+  "privacy.public.h": "Открытый профиль",
+  "privacy.public.p1": "По умолчанию страница с твоими матчами и разборами открыта всем. В кабинете её можно оставить только по ссылке или закрыть совсем — тогда её видишь только ты.",
+  "privacy.third.h": "Кто ещё видит данные",
+  "privacy.third.p1": "OpenDota — источник данных матчей, Steam — вход и профиль. Иконки героев и предметов браузер загружает с серверов Valve, поэтому они видят адрес твоего устройства, как при любом сайте с картинками.",
+  "consent.title": "Прежде чем начать",
+  "consent.lead": "DotaImprove — бесплатная бета открытого проекта. Коротко о главном:",
+  "consent.b1": "Мы берём публичные данные твоих матчей из OpenDota и разбираем их, чтобы предложить одну цель на следующую игру.",
+  "consent.b2": "Мы не собираем снимки экрана, чат, ввод с клавиатуры и данные о железе, IP-адреса не храним. Рекламы и сторонней аналитики нет.",
+  "consent.b3": "Страница с твоими матчами по умолчанию открыта всем; в кабинете её можно закрыть.",
+  "consent.b4": "Данные можно выгрузить и удалить: через 7 дней после удаления они стираются насовсем.",
+  "consent.b5": "Бета без гарантий. Мы не связаны с Valve, Dota 2 — товарный знак Valve.",
+  "consent.read": "Полные тексты: ",
+  "consent.accept": "Принимаю",
+  "consent.decline": "Выйти",
+  "consent.fail": "Не получилось сохранить согласие. Попробуй ещё раз.",
+  "consent.fine": "Нажимая «Принимаю», ты соглашаешься с условиями и политикой конфиденциальности версии {v}.",
+  "waitlist.title": "Бета по приглашениям",
+  "waitlist.queue": "Ты в очереди: № {n}.",
+  "waitlist.nonum": "Ты в списке ожидания.",
+  "waitlist.text": "Места в бете выдаются понемногу, чтобы всем хватало данных и скорости. Твоё место в очереди сохранено — загляни позже.",
+  "waitlist.invite": "Если у тебя есть ссылка-приглашение, открой её — место закрепится за тобой.",
+  "waitlist.recheck": "Проверить снова",
+  "waitlist.same": "Пока без изменений.",
+  "waitlist.fail": "Не получилось проверить. Попробуй позже.",
+  "join.title": "Тебя пригласили в бету DotaImprove",
+  "join.text": "Войди через Steam — место в бете за тобой. Мы увидим только публичные данные профиля, пароль Steam нам не нужен.",
+  "join.login": "Войти через Steam",
+  "join.already": "Ты уже вошёл как {name}.",
+  "join.open": "Открыть DotaImprove",
+  "start.guest": "Чтобы продолжить, войди через Steam.",
+  "start.login": "Войти через Steam",
+  "finding.title": "Ищем твои матчи",
+  "finding.text": "Забираем матчи из OpenDota. Обычно это занимает до минуты, страница обновится сама.",
+  "finding.first": "Первый сбор матчей ещё не запускался.",
+  "finding.start": "Собрать матчи",
+  "finding.error": "Не получилось получить матчи",
+  "finding.retry": "Попробовать снова",
+  "finding.unknown": "Не получилось узнать состояние импорта. Обнови страницу через минуту.",
+  "om.title": "Включи «Expose Public Match Data»",
+  "om.lead": "OpenDota не видит твоих матчей: в Dota 2 они скрыты. Чтобы это исправить, нужна одна галочка:",
+  "om.step1": "Запусти Dota 2 и нажми значок шестерёнки (настройки).",
+  "om.step2": "Слева открой вкладку Social (в русской версии игры она переведена).",
+  "om.step3": "В блоке Options поставь галочку «Expose Public Match Data».",
+  "om.step4": "Сыграй одну партию: матчи, сыгранные при выключенной настройке, могут не подтянуться. Потом нажми «Проверить снова».",
+  "om.note": "Это настройка самой игры, не Steam: профиль Steam может быть открыт, а матчи всё равно скрыты. Если не нашёл пункт, его название в твоей версии клиента может отличаться.",
+  "om.check": "Проверить снова",
+  "om.queued": "Запросили матчи у OpenDota, обычно это занимает до минуты.",
+  "om.still": "Матчей пока нет. Если настройка уже включена, сыграй партию и проверь ещё раз.",
+  "om.often": "Проверять можно не чаще раза в минуту.",
+  "om.fail": "Не получилось запустить проверку ({s}).",
+  "start.panel": "Начало",
+  "start.left": "Осталось шагов: {n} из 4.",
+  "start.s1": "Войти через Steam",
+  "start.s2": "Установить клиент и привязать его",
+  "start.s3": "Настроить Dota",
+  "start.s4": "Сыграть и открыть разбор",
+  "start.done": "готово",
+  "start.todo": "не сделано",
+  "start.now": "Сейчас",
+  "start.s2.text": "Скачай установщик, запусти его и привяжи клиент к своему аккаунту.",
+  "start.s2.link": "Привязать по коду",
+  "start.smart": "Windows может предупредить об установщике: у него нет цифровой подписи. Нажми «Подробнее» → «Выполнить в любом случае». Код установщика открыт на GitHub.",
+  "start.s3.text": "В клиенте нажми «Настроить Dota». В Steam открой Dota 2 → Свойства → Параметры запуска и добавь:",
+  "start.s3.text2": "В настройках Dota на вкладке Video выбери режим окна «Borderless Window» (окно без рамки) и перезапусти игру. Отметка появится, когда клиент получит первые данные игры.",
+  "start.s4.text": "Сыграй обычную партию. Через несколько минут после её конца здесь появится разбор и цель на следующую игру.",
+  "start.s4.link": "Открыть матчи",
+  "build.mine": "Твоя сборка: {item}",
+  "build.src.manual": "выбрана тобой",
+  "build.src.auto": "по твоим последним играм: {n} из 20",
+  "build.src.default": "вариант по умолчанию: своих игр пока мало",
+  "build.nocat": "Мало игр профи с этой сборкой: цели считаем по твоим прошлым играм.",
+  "build.change": "Сменить сборку",
+  "build.save": "Сохранить сборку",
+  "build.cancel": "Отмена",
+  "build.label": "Сборка",
+  "build.auto": "Авто: {item}",
+  "build.auto0": "Авто (по твоим играм)",
+  "build.option": "{item} · {p} игр профи",
+  "build.loading": "Ищем варианты сборки…",
+  "build.none": "Вариантов сборки для этого героя пока нет.",
+  "build.saved": "Сборка сохранена. Цели пересчитаются после следующего импорта.",
+  "build.fail": "Не получилось сохранить сборку.",
+  "build.full": "В списке уже {n} героев — убери кого-то в кабинете, чтобы выбрать сборку этому.",
+  "patch.one": "Ориентиры профи: патч {p}",
+  "patch.many": "Ориентиры профи: патчи {p}",
+  "pool.build": "Сборка",
+  "title.terms": "условия",
+  "title.privacy": "конфиденциальность",
+  "title.start": "начало",
+  "title.join": "приглашение",
 };
 /* i18n:ru:end */
 /* i18n:en:begin */
@@ -761,6 +886,7 @@ const EN = {
   "imp.done": "The last import is finished.",
   "imp.err.source": "The OpenDota data source isn't responding right now.",
   "imp.err.failed": "Couldn't collect the matches.",
+  "imp.err.budget": "Today's update limit is used up — we'll update tomorrow.",
   "imp.err.retry": " We'll retry on our own.",
   "acct.title": "Account",
   "acct.login.pre": "To open your account, ",
@@ -876,6 +1002,130 @@ const EN = {
   "foot.rules": "Rules version: {v}",
   "init.fail.pre": "Couldn't load the match stats. Check your connection and ",
   "init.fail.link": "refresh the page",
+  "terms.title": "Terms of use",
+  "privacy.title": "Privacy",
+  "legal.version": "Version {v}",
+  "legal.nav": "Documents",
+  "terms.what.h": "What this is",
+  "terms.what.p1": "DotaImprove is a free open-source project: the site reviews your Dota 2 matches and gives you one goal for the next game, and the Windows client shows hints in an overlay on top of the game. The code is open and can be read on GitHub.",
+  "terms.what.p2": "The service is made by one person, Alex (Lesha), the author of the project. There is no company or legal entity behind it.",
+  "terms.beta.h": "Beta",
+  "terms.beta.p1": "This is a beta: seats are given out by invitation, everything is free and comes with no guarantees. The service may change, break or go down for a while, and a match review may be inaccurate.",
+  "terms.beta.p2": "The hints are advice, not a promise that your rating will grow. The decisions in the game are yours.",
+  "terms.rules.h": "How to use it",
+  "terms.rules.p1": "Use the service for yourself and in good faith: don't attack the server, don't scrape other people's data in bulk and don't get around the limits. You can delete your account at any time in your account page.",
+  "terms.rules.p2": "The client injects nothing into the game: it uses the official Dota 2 data (Game State Integration) and draws its own window on top of the game.",
+  "terms.valve.h": "Valve and OpenDota",
+  "terms.valve.p1": "We are not affiliated with Valve or endorsed by it. Dota 2 is a trademark of Valve Corporation.",
+  "terms.valve.p2": "Match data comes from OpenDota. It is the data the game makes public when “Expose Public Match Data” is turned on in Dota 2.",
+  "terms.liability.h": "No warranty",
+  "terms.liability.p1": "The service is provided “as is”. The author is not responsible for downtime, lost data, your rating or decisions made on the hints, as far as the law allows.",
+  "terms.change.h": "Changes",
+  "terms.change.p1": "If the terms change, the version changes and the site will ask you to accept them again. The current version is {v}.",
+  "terms.contact.h": "Contact",
+  "terms.contact.p1": "Questions, complaints and requests to delete data go to the issues of the project's GitHub repository.",
+  "legal.issues": "Open an issue",
+  "privacy.collect.h": "What we keep",
+  "privacy.collect.p1": "Your Steam account: SteamID, name and avatar from your public profile. Sign-in goes through Steam; your Steam password never reaches us.",
+  "privacy.collect.p2": "Your public match data from OpenDota and what we compute from it: reviews, goals, charts.",
+  "privacy.collect.p3": "Your settings: language, profile visibility, heroes and builds, linked client devices.",
+  "privacy.collect.p4": "Anonymous events: which sections were opened, whether a goal was shown, the client version and error codes. If your browser has “Do Not Track” on, the site doesn't send them; in the client you can turn them off.",
+  "privacy.never.h": "What we never collect",
+  "privacy.never.p1": "IP addresses (only a short-lived request counter so the server isn't overloaded), hardware details, the list of your programs, screenshots, chat and what you type.",
+  "privacy.never.p2": "There are no ads, no third-party analytics and no selling of data. Cookies are functional only: sign-in and the chosen language.",
+  "privacy.keep.h": "Storage and deletion",
+  "privacy.keep.p1": "Your data is kept while you have an account. In your account page, in the “Your data” block, you can export everything as an archive or delete the account: the data is erased for good after 7 days, and until then you can undo the deletion.",
+  "privacy.keep.p2": "Raw statistics events are kept for up to 90 days; after that only overall totals remain, not tied to a person.",
+  "privacy.public.h": "Public profile",
+  "privacy.public.p1": "By default the page with your matches and reviews is open to everyone. In your account page you can limit it to people with the link, or close it so that only you can see it.",
+  "privacy.third.h": "Who else sees data",
+  "privacy.third.p1": "OpenDota is the source of match data and Steam provides sign-in and your profile. Your browser loads hero and item icons from Valve's servers, so they see your device's address, as on any site with pictures.",
+  "consent.title": "Before you start",
+  "consent.lead": "DotaImprove is a free beta of an open-source project. The short version:",
+  "consent.b1": "We read your public match data from OpenDota and review it to suggest one goal for your next game.",
+  "consent.b2": "We don't collect screenshots, chat, keystrokes or hardware details, and we don't store IP addresses. There are no ads or third-party analytics.",
+  "consent.b3": "The page with your matches is open to everyone by default; you can close it in your account page.",
+  "consent.b4": "You can export and delete your data; it is erased for good 7 days after deletion.",
+  "consent.b5": "Beta, no guarantees. We are not affiliated with Valve; Dota 2 is a trademark of Valve.",
+  "consent.read": "Full texts: ",
+  "consent.accept": "I accept",
+  "consent.decline": "Sign out",
+  "consent.fail": "Couldn't save your consent. Please try again.",
+  "consent.fine": "By pressing “I accept” you agree to the terms and the privacy policy, version {v}.",
+  "waitlist.title": "Invitation-only beta",
+  "waitlist.queue": "You're in the queue: No. {n}.",
+  "waitlist.nonum": "You're on the waiting list.",
+  "waitlist.text": "Beta seats are given out gradually so there is enough data and speed for everyone. Your place in the queue is saved; come back later.",
+  "waitlist.invite": "If you have an invitation link, open it and a seat will be held for you.",
+  "waitlist.recheck": "Check again",
+  "waitlist.same": "No change yet.",
+  "waitlist.fail": "Couldn't check. Please try later.",
+  "join.title": "You're invited to the DotaImprove beta",
+  "join.text": "Sign in with Steam and your beta seat is held. We only see your public profile data; we never get your Steam password.",
+  "join.login": "Sign in with Steam",
+  "join.already": "You're already signed in as {name}.",
+  "join.open": "Open DotaImprove",
+  "start.guest": "Sign in with Steam to continue.",
+  "start.login": "Sign in with Steam",
+  "finding.title": "Looking for your matches",
+  "finding.text": "We're fetching your matches from OpenDota. It usually takes up to a minute; the page will update by itself.",
+  "finding.first": "The first collection hasn't started yet.",
+  "finding.start": "Collect matches",
+  "finding.error": "Couldn't get your matches",
+  "finding.retry": "Try again",
+  "finding.unknown": "Couldn't get the import status. Refresh the page in a minute.",
+  "om.title": "Turn on “Expose Public Match Data”",
+  "om.lead": "OpenDota can't see your matches: they are hidden in Dota 2. One checkbox fixes that:",
+  "om.step1": "Start Dota 2 and click the gear icon (settings).",
+  "om.step2": "Open the Social tab on the left.",
+  "om.step3": "In the Options block, tick “Expose Public Match Data”.",
+  "om.step4": "Play one match: games played while the setting was off may not be picked up. Then press “Check again”.",
+  "om.note": "This is a setting of the game itself, not of Steam: your Steam profile can be public while matches are still hidden. If you can't find it, the label may differ in your client version.",
+  "om.check": "Check again",
+  "om.queued": "We asked OpenDota for your matches; it usually takes up to a minute.",
+  "om.still": "No matches yet. If the setting is already on, play a match and check again.",
+  "om.often": "You can check at most once a minute.",
+  "om.fail": "Couldn't start the check ({s}).",
+  "start.panel": "Getting started",
+  "start.left": "Steps left: {n} of 4.",
+  "start.s1": "Sign in with Steam",
+  "start.s2": "Install the client and link it",
+  "start.s3": "Set up Dota",
+  "start.s4": "Play a match and open the review",
+  "start.done": "done",
+  "start.todo": "not done",
+  "start.now": "Next",
+  "start.s2.text": "Download the installer, run it and link the client to your account.",
+  "start.s2.link": "Link by code",
+  "start.smart": "Windows may warn about the installer because it has no digital signature. Click “More info” → “Run anyway”. The installer's code is open on GitHub.",
+  "start.s3.text": "In the client press “Set up Dota”. In Steam open Dota 2 → Properties → Launch options and add:",
+  "start.s3.text2": "In the Dota settings, on the Video tab, choose the “Borderless Window” display mode and restart the game. The tick appears when the client receives the first game data.",
+  "start.s4.text": "Play a normal match. A few minutes after it ends, the review and the goal for your next game appear here.",
+  "start.s4.link": "Open matches",
+  "build.mine": "Your build: {item}",
+  "build.src.manual": "chosen by you",
+  "build.src.auto": "from your recent games: {n} of 20",
+  "build.src.default": "default variant: not enough of your own games yet",
+  "build.nocat": "Pros have few games with this build, so goals follow your own past games.",
+  "build.change": "Change build",
+  "build.save": "Save build",
+  "build.cancel": "Cancel",
+  "build.label": "Build",
+  "build.auto": "Auto: {item}",
+  "build.auto0": "Auto (from your games)",
+  "build.option": "{item} · {p} of pro games",
+  "build.loading": "Looking for build variants…",
+  "build.none": "There are no build variants for this hero yet.",
+  "build.saved": "Build saved. Goals will be recalculated after the next import.",
+  "build.fail": "Couldn't save the build.",
+  "build.full": "Your list already has {n} heroes — remove one in your account to choose a build for this hero.",
+  "patch.one": "Pro benchmarks: patch {p}",
+  "patch.many": "Pro benchmarks: patches {p}",
+  "pool.build": "Build",
+  "title.terms": "terms",
+  "title.privacy": "privacy",
+  "title.start": "start",
+  "title.join": "invitation",
 };
 /* i18n:en:end */
 const t = (key, params) => {
@@ -1074,7 +1324,7 @@ function track(now, target, cls, more) {
 /* ---------- режим сервера: вход, аккаунт, голоса ---------- */
 const AVATAR = "https://avatars.steamstatic.com/";
 const DL = "https://github.com/" + REPO + "/releases/download/stable/";
-const own = () => !!S.me && S.me.account_id === S.player.account_id;
+const own = () => !!S.me && !!S.player && S.me.account_id === S.player.account_id;
 const post = (path, body, method = "POST") => fetch(path, { method, headers: { "Content-Type": "application/json" },
   body: body == null ? undefined : JSON.stringify(body) });
 const put = (path, body) => post(path, body, "PUT");
@@ -1092,6 +1342,8 @@ async function loadMe() {
     if (!record(j) || !("user" in j)) return;
     S.server = true;
     S.me = j.user || null;
+    // согласие и место беты сервер может положить рядом с user — берём и оттуда
+    if (S.me) for (const k of ["consent", "beta"]) if (!(k in S.me) && k in j) S.me[k] = j[k];
   } catch { return; }
   if (!S.me) return;
   try {
@@ -1304,6 +1556,7 @@ function viewHome() {
         link("#/match/" + latest.id, t("home.open"), "btn")),
       goalCard(reviewOf(latest).goal, t("home.inthis"), latest.id)));
   }
+  add(root, startPanel(false));  // «Начало» — под целью: золото на обзоре одно, у главной кнопки цели
   const card = h("section", "panel");
   const top = h("div", "mmr");
   const est = h("div");
@@ -1392,14 +1645,24 @@ function heroPosLine(id) {
 // Позиция героя в своём пуле: выбранная вручную или null («Авто»). Авто-пул хранит в role линию из каталога —
 // это не выбор игрока, поэтому у авто-героев позиция не переносится.
 const manualPos = (p) => p?.source === "manual" ? validPos(p.pos ?? p.role) : null;
-// Пул для PUT /api/me/heroes с новой позицией героя: [{hero_id, pos}]; герой не в пуле — дописывается в конец.
-function poolWithPos(heroId, pos) {
+// Выбранная вручную сборка героя из пула (предмет) или null — «Авто». Сервер хранит её рядом с позицией.
+const poolBuild = (p) => typeof p?.build === "string" && p.build ? p.build : null;
+// Элемент пула для PUT: сборка уходит, только если выбрана (нет ключа — авто), чтобы смена позиции её не стёрла.
+const poolItem = (p) => ({ hero_id: Number(p.hero_id), pos: manualPos(p), ...(poolBuild(p) ? { build: poolBuild(p) } : {}) });
+// Пул для PUT /api/me/heroes с изменением героя ({pos} и/или {build}): [{hero_id, pos, build?}]; герой не в пуле — в конец.
+function poolWith(heroId, change) {
   const pool = Array.isArray(S.me?.pool) ? S.me.pool : [];
-  const items = pool.map((p) => ({ hero_id: Number(p.hero_id), pos: manualPos(p) }));
+  const items = pool.map(poolItem);
   const it = items.find((x) => String(x.hero_id) === String(heroId));
-  if (it) it.pos = pos; else items.push({ hero_id: Number(heroId), pos });
+  const apply = (x) => {
+    if ("pos" in change) x.pos = change.pos;
+    if ("build" in change) { if (change.build) x.build = change.build; else delete x.build; }
+    return x;
+  };
+  if (it) apply(it); else items.push(apply({ hero_id: Number(heroId), pos: null }));
   return items;
 }
+const poolWithPos = (heroId, pos) => poolWith(heroId, { pos });
 function posSelect(value) {
   const sel = h("select", "pos-select");
   sel.setAttribute("aria-label", t("pos.label"));
@@ -1444,6 +1707,128 @@ function heroPosEdit(id) {
   });
   return add(box, change, form, line);
 }
+/* ---------- Сборка героя и патч ориентиров ---------- */
+// Каталог (версия и патчи героев) и пакеты героев сервер отдаёт публично; грузим лениво и один раз.
+let catalogReq = null;
+function loadCatalog() {
+  if (!S.server) return Promise.resolve(null);
+  catalogReq ??= fetch("/api/catalog").then((r) => (r.ok ? r.json() : null)).catch(() => null)
+    .then((c) => { if (!record(c?.heroes)) catalogReq = null; return record(c?.heroes) ? c : null; });
+  return catalogReq;
+}
+const packs = new Map();
+async function loadPack(id) {
+  if (packs.has(String(id))) return packs.get(String(id));
+  const cat = await loadCatalog();
+  let pack = null;
+  if (cat?.version) {
+    try {
+      const r = await fetch("/catalog/" + encodeURIComponent(cat.version) + "/heroes/" + encodeURIComponent(id) + ".json");
+      pack = r.ok ? await r.json() : null;
+    } catch { pack = null; }
+  }
+  if (record(pack)) packs.set(String(id), pack);
+  return record(pack) ? pack : null;
+}
+// Варианты ядра сборки героя на его позиции (roles.<pos>.builds); нет позиции — основная роль героя.
+function buildVariants(pack, id) {
+  const roles = record(pack?.roles) ? pack.roles : {};
+  const role = roles[heroPos(id).pos] || roles[pack?.main_role] || Object.values(roles).find(record);
+  return (Array.isArray(role?.builds) ? role.builds : []).filter((b) => record(b) && typeof b.core === "string");
+}
+const poolEntry = (id) => (Array.isArray(S.me?.pool) ? S.me.pool : []).find((p) => String(p.hero_id) === String(id));
+// Что сбор выбрал сам: из снимка (source auto) или то, что сервер отдал в пуле (build_auto).
+function autoCore(id) {
+  const snap = S.p?.heroes?.[id]?.build;
+  if (snap?.source === "auto" && typeof snap.core === "string") return snap.core;
+  const auto = own() ? poolEntry(id)?.build_auto : null;
+  return typeof auto === "string" && auto ? auto : null;
+}
+// Сборка игрока на герое: выбранная им из пула, иначе из снимка (heroes[h].build: core, source, n, catalog), иначе build_auto.
+function buildOf(id) {
+  const snap = S.p?.heroes?.[id]?.build, mine = own() ? poolBuild(poolEntry(id)) : null;
+  if (mine) return { core: mine, source: "manual", n: snap?.core === mine ? snap.n : undefined, catalog: snap?.core === mine ? snap.catalog : undefined };
+  if (record(snap) && typeof snap.core === "string") return snap;
+  const auto = autoCore(id);
+  return auto ? { core: auto, source: "auto" } : null;
+}
+function buildSource(b) {
+  if (b.source === "manual") return t("build.src.manual");
+  if (b.source === "default") return t("build.src.default");
+  return b.source === "auto" && Number.isFinite(b.n) ? t("build.src.auto", { n: b.n }) : null;
+}
+// «Твоя сборка: Radiance · по твоим последним играм: 6 из 20» и, если у профи мало игр с ней, пометка про цели.
+// Свой профиль на сервере получает ещё «Сменить сборку»: варианты из пакета героя и «Авто».
+function heroBuild(id, compact = false) {
+  const box = h("div", compact ? "build-line" : "hero-build"), top = h("div", "build-info");
+  const editable = own() && S.server;
+  // рисует строку; false — показывать нечего (у чужого профиля без сборки в снимке)
+  const paint = () => {
+    top.textContent = "";
+    const b = buildOf(id);
+    if (!b) return compact ? !!add(top, h("span", "muted", t("pool.build") + ": " + t("build.auto0"))) : false;
+    const src = buildSource(b);
+    if (compact) add(top, h("span", "muted", t("pool.build") + ": " + itemName(b.core) + (src ? " · " + src : "")));
+    else add(top, add(h("p", "hero-pos"), h("b", null, t("build.mine", { item: itemName(b.core) })),
+      src ? h("span", "muted", " · " + src) : null));
+    if (b.catalog === false) top.append(h("p", "muted", t("build.nocat")));
+    return true;
+  };
+  if (!paint() && !editable) return null;
+  box.append(top);
+  if (!editable) return box;
+  const form = h("div", "row"), [line, msg] = note();
+  const change = h("button", "ghost", t("build.change"));
+  change.type = "button";
+  change.addEventListener("click", async () => {
+    msg("");
+    const size = S.me.limits?.pool_size || 8;
+    if (!poolEntry(id) && (S.me.pool || []).length >= size) return msg(t("build.full", { n: size }));
+    change.hidden = true;
+    msg(t("build.loading"));
+    const variants = buildVariants(await loadPack(id), id), cur = poolBuild(poolEntry(id));
+    msg("");
+    if (!variants.length && !cur) { change.hidden = false; return msg(t("build.none")); }
+    const sel = h("select", "pos-select");
+    sel.setAttribute("aria-label", t("build.label"));
+    const auto = autoCore(id);
+    const options = [["", auto ? t("build.auto", { item: itemName(auto) }) : t("build.auto0")],
+      ...variants.map((v) => [v.core, t("build.option", { item: itemName(v.core), p: pct(v.share, 1) })])];
+    if (cur && !variants.some((v) => v.core === cur)) options.push([cur, itemName(cur)]);
+    options.forEach(([value, label]) => {
+      const o = h("option", null, label);
+      o.value = value;
+      sel.append(o);
+    });
+    sel.value = cur || "";
+    const save = h("button", null, t("build.save")), cancel = h("button", "ghost", t("build.cancel"));
+    save.type = cancel.type = "button";
+    save.addEventListener("click", async () => {
+      save.disabled = true;
+      try {
+        await saveMe("/api/me/heroes", { heroes: poolWith(id, { build: sel.value || null }) });
+        form.textContent = "";
+        change.hidden = false;
+        paint();
+        msg(t("build.saved"));
+      } catch { msg(t("build.fail")); }
+      save.disabled = false;
+    });
+    cancel.addEventListener("click", () => { form.textContent = ""; change.hidden = false; msg(""); });
+    form.textContent = "";
+    add(form, sel, save, cancel);
+  });
+  return add(box, change, form, line);
+}
+// «Ориентиры профи: патч 7.40» — из индекса каталога (heroes.<id>.patches); у каталога без патчей строки нет.
+function patchNote(id) {
+  const p = h("p", "muted patch-note");
+  loadCatalog().then((c) => {
+    const list = c?.heroes?.[id]?.patches;
+    if (Array.isArray(list) && list.length) p.textContent = t(list.length > 1 ? "patch.many" : "patch.one", { p: list.join(", ") });
+  });
+  return p;
+}
 function viewHero(id) {
   const d = S.p.heroes[id];
   const root = h("div");
@@ -1458,9 +1843,11 @@ function viewHero(id) {
     heroPosLine(id),
     h("p", "muted num", t("hero.sub", { games: tn("n.games", d.games), wr: pct(d.wins, d.decided ?? d.games), a: d.last10[0], b: d.last10[1] })))));
   if (own() && S.server) body.append(heroPosEdit(id));
+  if (!sup) add(body, heroBuild(id));
   const gp = h("section", "panel");
   gp.style.marginTop = "16px";
   gp.append(h("h2", null, t("goals.title")));
+  if (S.server && !sup) gp.append(patchNote(id));
   // на 4–5 крипы, ключевой предмет и сапоги — не цели поддержки, даже если старый снимок их ещё прислал
   const goals = (d.goals || []).filter((g) => !(sup && CORE_GOALS.includes(g.key)));
   const deathsMax = goals.find((g) => g.key === "d")?.target ?? 4;
@@ -2507,6 +2894,254 @@ function viewDraft(q) {
   return root;
 }
 
+/* ---------- Открытая бета: условия, согласие, очередь, импорт, «Начало» ---------- */
+// Версия условий: то же значение сервер хранит в consent_version. Поменял тексты — подними дату здесь и на сервере.
+const TERMS_VERSION = "2026-12-09";
+const ISSUES = "https://github.com/" + REPO + "/issues";
+// Разделы документов: [префикс ключей словаря, число абзацев]; заголовок — .h, абзацы — .p1…
+const LEGAL = {
+  terms: [["terms.what", 2], ["terms.beta", 2], ["terms.rules", 2], ["terms.valve", 2], ["terms.liability", 1],
+    ["terms.change", 1], ["terms.contact", 1]],
+  privacy: [["privacy.collect", 4], ["privacy.never", 2], ["privacy.keep", 2], ["privacy.public", 1],
+    ["privacy.third", 1], ["terms.contact", 1]],
+};
+// Ключ раздела вида «terms.what» + «.h» / «.p1»: ветки с буквальными префиксами, чтобы сторож словаря видел их использование.
+const legalText = (key, suffix, params) => key.startsWith("terms.")
+  ? t("terms." + key.slice(6) + suffix, params) : t("privacy." + key.slice(8) + suffix, params);
+function viewLegal(kind) {
+  const root = h("article", "legal");
+  add(root, h("h1", null, t(kind + ".title")), h("p", "muted", t("legal.version", { v: TERMS_VERSION })));
+  for (const [key, n] of LEGAL[kind]) {
+    const sec = add(h("section"), h("h2", null, legalText(key, ".h")));
+    for (let i = 1; i <= n; i++) sec.append(h("p", null, legalText(key, ".p" + i, { v: TERMS_VERSION })));
+    if (key === "terms.contact") sec.append(link(ISSUES, t("legal.issues"), null, true));
+    if (key === "privacy.third") sec.append(add(h("p", "links"), link("https://www.opendota.com", "OpenDota", null, true),
+      link("https://github.com/" + REPO, "GitHub", null, true)));
+    root.append(sec);
+  }
+  const nav = h("nav", "links");
+  nav.setAttribute("aria-label", t("legal.nav"));
+  for (const k of ["terms", "privacy"]) {
+    const a = link("#/" + k, t(k + ".title"));
+    if (k === kind) a.setAttribute("aria-current", "page");
+    nav.append(a);
+  }
+  return add(root, nav);
+}
+function legalLinks() {
+  return add(h("p", "links foot-legal"), link("#/terms", t("terms.title")), link("#/privacy", t("privacy.title")));
+}
+
+// Сервер говорит, какую версию условий принял игрок; поля нет (старый сервер) — экрана нет.
+const consentNeeded = () => !!S.me && "consent" in S.me && S.me.consent !== TERMS_VERSION;
+// Место в бете: beta.seat === false — лист ожидания, beta.queue — номер в очереди.
+const waitlisted = () => !!S.me && S.me.beta?.seat === false;
+// Заново прочитать /api/me (место и согласие могли поменяться); false — сервер не ответил.
+async function refreshMe() {
+  try {
+    const r = await fetch("/api/me");
+    const j = r.ok ? await r.json() : null;
+    if (!record(j?.user)) return false;
+    S.me = { ...S.me, ...j.user };
+    for (const k of ["consent", "beta"]) if (!(k in j.user) && k in j) S.me[k] = j[k];
+    return true;
+  } catch { return false; }
+}
+const gate = (...kids) => add(h("section", "panel gate"), ...kids);
+const signOut = (msg) => {
+  const out = h("button", "ghost", t("consent.decline"));
+  out.type = "button";
+  out.addEventListener("click", async () => {
+    try {
+      const r = await post("/api/logout");
+      if (!r.ok) throw new Error(r.status);
+      location.assign("/");
+    } catch { msg(t("acct.logoutfail")); }
+  });
+  return out;
+};
+function viewConsent() {
+  const list = h("ul", "gate-list");
+  for (let i = 1; i <= 5; i++) list.append(h("li", null, t("consent.b" + i)));
+  const [line, msg] = note();
+  const accept = h("button", "btn main", t("consent.accept"));
+  accept.type = "button";
+  accept.addEventListener("click", async () => {
+    accept.disabled = true;
+    msg("");
+    try {
+      const r = await post("/api/me/consent", { version: TERMS_VERSION });
+      if (!r.ok) throw new Error(r.status);
+      S.me.consent = TERMS_VERSION;
+      post("/api/sync").catch(() => {});  // первый сбор матчей ждал согласия; частый повтор сервер сам отклонит
+      render();
+    } catch { msg(t("consent.fail")); accept.disabled = false; }
+  });
+  const root = gate(h("h1", null, t("consent.title")), h("p", null, t("consent.lead")), list,
+    add(h("p", "links"), t("consent.read"), link("#/terms", t("terms.title")), link("#/privacy", t("privacy.title"))),
+    h("p", "muted", t("consent.fine", { v: TERMS_VERSION })),
+    add(h("div", "links"), accept, signOut(msg)), line);
+  return root;
+}
+function viewWaitlist() {
+  const [line, msg] = note();
+  const title = h("p", "gate-queue");
+  const paint = () => { title.textContent = Number.isFinite(S.me.beta?.queue) ? t("waitlist.queue", { n: S.me.beta.queue }) : t("waitlist.nonum"); };
+  paint();
+  const again = h("button", "btn main", t("waitlist.recheck"));
+  again.type = "button";
+  again.addEventListener("click", async () => {
+    again.disabled = true;
+    msg("");
+    const old = S.me.beta?.queue;
+    if (!(await refreshMe())) msg(t("waitlist.fail"));
+    else if (!waitlisted()) return render();
+    else { paint(); if (S.me.beta?.queue === old) msg(t("waitlist.same")); }
+    again.disabled = false;
+  });
+  return gate(h("h1", null, t("waitlist.title")), title, h("p", null, t("waitlist.text")),
+    h("p", "muted", t("waitlist.invite")), add(h("div", "links"), again, signOut(msg)), line);
+}
+// /join/<код>: сервер запоминает код и после входа через Steam даёт место; тут — только приглашение и вход.
+function viewJoin() {
+  if (S.me) return gate(h("h1", null, t("join.title")), h("p", null, t("join.already", { name: S.me.name || t("acct.player") })),
+    add(h("p"), link("/u/" + S.me.account_id + "/", t("join.open"), "btn main")));
+  return gate(h("h1", null, t("join.title")), h("p", null, t("join.text")),
+    add(h("p"), link("/auth/steam?lang=" + LANG, t("join.login"), "btn main")));
+}
+
+/* Импорт матчей: ищем (идёт сбор) → ошибка → «Включи Expose Public Match Data», если OpenDota ничего не вернул.
+   Опрашивает состояние раз в 8 секунд (не больше 30 раз); когда сбор закончился — перезагружает страницу. */
+// Есть ли у игрока готовый снимок с матчами (после сбора страницу надо перезагрузить: сервер отдаст сайт целиком).
+async function hasMatches(aid) {
+  try {
+    const r = await fetch("/u/" + aid + "/data/p" + aid + ".json", { cache: "no-store" });
+    const j = r.ok ? await r.json() : null;
+    return Array.isArray(j?.matches) && j.matches.length > 0;
+  } catch { return false; }
+}
+const importStatus = async (aid) => {
+  try {
+    const r = await fetch("/api/u/" + aid + "/status");
+    return r.ok ? await r.json() : null;
+  } catch { return null; }
+};
+function viewImport() {
+  const root = h("div"), body = h("section", "panel gate");
+  root.append(body);
+  const aid = S.me.account_id;
+  let waiting = false, polls = 0, busy = false;
+  const [line, msg] = note();
+  const startSync = async (button) => {
+    button.disabled = true;
+    msg("");
+    try {
+      const r = await post("/api/sync");
+      if (r.ok) { waiting = true; msg(t("om.queued")); poll(); return; }
+      msg(r.status === 429 ? t("om.often") : t("om.fail", { s: r.status }));
+    } catch { msg(t("imp.offline")); }
+    button.disabled = false;
+  };
+  const action = (key, main) => {
+    const b = h("button", main ? "btn main" : "", t(key));
+    b.type = "button";
+    b.addEventListener("click", () => startSync(b));
+    return b;
+  };
+  const paint = (st) => {
+    body.textContent = "";
+    msg("");
+    if (!st) return add(body, h("h1", null, t("finding.title")), h("p", "muted", t("finding.unknown")), line);
+    if (st.queued) return add(body, h("h1", null, t("finding.title")), h("p", null, t("finding.text")), line);
+    if (st.error) return add(body, h("h1", null, t("finding.error")), h("p", null, importError(st)),
+      add(h("p"), action("finding.retry", true)), line);
+    if (!st.synced) return add(body, h("h1", null, t("finding.title")), h("p", null, t("finding.first")),
+      add(h("p"), action("finding.start", true)), line);
+    const steps = h("ol", "gate-steps");
+    for (let i = 1; i <= 4; i++) steps.append(h("li", null, t("om.step" + i)));
+    add(body, h("h1", null, t("om.title")), h("p", null, t("om.lead")), steps, h("p", "muted", t("om.note")),
+      add(h("p"), action("om.check", true)), line);
+  };
+  async function poll() {
+    if (busy) return;
+    busy = true;
+    try {
+      for (;;) {
+        const st = await importStatus(aid);
+        let still = false;
+        if (st?.queued) waiting = true;
+        else if (waiting && st && !st.error) {  // сбор, который мы ждали, закончился
+          waiting = false;
+          if (await hasMatches(aid)) return location.reload?.();
+          still = true;
+        }
+        paint(st);
+        if (still) msg(t("om.still"));
+        if (!st?.queued || ++polls >= 30) break;
+        await sleep(8);
+        if (document.getElementById("app").contains?.(root) === false) break;
+      }
+    } finally { busy = false; }
+  }
+  poll();
+  return root;
+}
+
+/* «Начало»: четыре шага с галками. Вход — всегда; клиент — есть привязанное устройство; Dota — сервер видел данные
+   игры (me.gsi_ok или me.overlay_match; нет этих полей — считаем сделанным, когда появилась игра после привязки);
+   первая игра — есть матч позже привязки клиента. Каждый незакрытый шаг показывает действие. */
+function startSteps() {
+  const me = S.me, devices = Array.isArray(me.devices) ? me.devices : [];
+  const linked = devices.map((d) => d.created).filter(Number.isFinite);
+  const game = linked.length > 0 && S.p.matches.some((m) => m.t >= Math.min(...linked));
+  const known = "gsi_ok" in me || "overlay_match" in me;
+  return [true, devices.length > 0, known ? !!(me.gsi_ok || me.overlay_match) : game, game];
+}
+function startPanel(primary = true) {
+  if (!S.server || !own() || !Array.isArray(S.me.devices)) return null;
+  const steps = startSteps(), left = steps.filter((done) => !done).length;
+  if (!left) return null;
+  const list = h("ol", "start-steps"), first = steps.indexOf(false);
+  const body = [
+    () => null,
+    () => add(h("div", "step-body"), h("p", null, t("start.s2.text")),
+      add(h("div", "links"), link(DL + "DotaImprove-Setup.cmd", t("acct.dl"), primary && first === 1 ? "btn main" : "btn", true),
+        link("/link", t("start.s2.link"))), h("p", "muted", t("start.smart"))),
+    () => add(h("div", "step-body"), h("p", null, t("start.s3.text")), add(h("p"), h("code", null, "-gamestateintegration")),
+      h("p", "muted", t("start.s3.text2"))),
+    () => add(h("div", "step-body"), h("p", null, t("start.s4.text")),
+      add(h("div", "links"), link("#/matches", t("start.s4.link"), primary && first === 3 ? "btn main" : "btn"))),
+  ];
+  steps.forEach((done, i) => {
+    const li = h("li", done ? "done" : i === first ? "now" : "");
+    add(li, h("span", "mark", done ? "✓" : String(i + 1)), h("span", "sr", t(done ? "start.done" : "start.todo") + ": "),
+      h("b", null, t("start.s" + (i + 1))), !done && i === first ? h("span", "muted", " · " + t("start.now")) : null,
+      done ? null : body[i]());
+    list.append(li);
+  });
+  return add(h("section", "panel start"), h("h2", null, t("start.panel")), h("p", "muted", t("start.left", { n: left })), list);
+}
+
+// Что показать вместо страницы своему профилю: согласие → лист ожидания → (нет матчей) поиск и «Expose Public Match Data».
+function gateView(route) {
+  if (!S.server || !S.me || route === "terms" || route === "privacy" || route === "join") return null;
+  if (S.light || own()) {
+    if (consentNeeded()) return viewConsent();
+    if (waitlisted()) return viewWaitlist();
+  }
+  if (S.light) return viewImport();
+  if (own() && ["home", "matches", "match", "hero"].includes(route) && !S.p.matches.length) return viewImport();
+  return null;
+}
+
+// Страницы без данных игрока (/terms, /privacy, /join/<код> и свой /u/<id>/, пока снимка нет): тот же каркас без графиков.
+function viewLight(route) {
+  if (route === "terms" || route === "privacy") return viewLegal(route);
+  if (route === "join") return viewJoin();
+  if (!S.me) return gate(h("h1", null, t("start.guest")), add(h("p"), link("/auth/steam?lang=" + LANG, t("start.login"), "btn main")));
+  return gateView(route);
+}
+
 /* ---------- Кабинет ---------- */
 // Причину сбоя сервер даёт кодом (error_code); старый сервер присылает только готовый русский текст.
 const importError = (j) => !j.error_code ? j.error
@@ -2565,6 +3200,7 @@ function viewAccount() {
   const me = S.me, aid = me.account_id, m = S.p.overview.mmr;
   const panel = (title) => { const s = h("section", "panel"); s.style.marginTop = "16px"; s.append(h("h2", null, title)); root.append(s); return s; };
   const say = (parent) => { const p = h("p", "muted"); parent.append(p); return (text) => { p.textContent = text; }; };
+  add(root, startPanel());
   const pf = panel(t("acct.profile"));
   add(pf, add(h("div", "who-name"), avatar(me.avatar, 48), h("b", null, me.name || S.p.profile?.name || t("acct.player"))),
     h("p", "muted num", [m.medal, m.est != null ? "MMR ≈ " + fmt(m.est, 0) : null].filter(Boolean).join(" · ") || t("acct.nomedal")),
@@ -2688,6 +3324,7 @@ function poolPanel(box) {
         paint();
       });
       positions.append(add(h("label", "row"), h("span", null, heroLabel(p.hero_id, names)), sel));
+      add(positions, heroBuild(p.hero_id, true));
     }
     actions.textContent = "";
     const edit = h("button", null, t("pool.edit"));
@@ -2740,7 +3377,9 @@ function poolPanel(box) {
     const ok = h("button", "btn", t("pool.save"));
     // выбранная вручную позиция у оставшихся героев сохраняется, у новых — «Авто»
     const keep = (id) => manualPos((S.me.pool || []).find((p) => String(p.hero_id) === id));
-    ok.addEventListener("click", () => save([...chosen].map((id) => ({ hero_id: Number(id), pos: keep(id) }))));
+    const keepBuild = (id) => poolBuild((S.me.pool || []).find((p) => String(p.hero_id) === id));
+    ok.addEventListener("click", () => save([...chosen].map((id) => ({ hero_id: Number(id), pos: keep(id),
+      ...(keepBuild(id) ? { build: keepBuild(id) } : {}) }))));
     pick.append(ok);
   }
   add(box, now, positions, actions, pick, line);
@@ -2960,6 +3599,36 @@ function wireMenu() {
     if (!document.getElementById("top").contains?.(event.target)) closeMenu(false);
   });
 }
+// Кнопка «Меню» шапки (на телефоне под ней разделы, язык и вход).
+function menuToggle() {
+  const top = document.getElementById("top");
+  top.classList?.remove("open");
+  const menu = h("button", "menu-btn", t("nav.menu"));
+  menu.type = "button";
+  menu.setAttribute("aria-expanded", "false");
+  menu.setAttribute("aria-controls", "nav acct");
+  menu.addEventListener("click", () => {
+    const open = top.classList?.toggle("open");
+    menu.setAttribute("aria-expanded", String(!!open));
+  });
+  menuButton = menu;
+  wireMenu();
+  return menu;
+}
+// Шапка страниц без данных игрока: логотип ведёт на главную, справа язык и вход.
+function setNavLight() {
+  document.getElementById("nav").textContent = "";
+  const tools = document.getElementById("tools"), acct = document.getElementById("acct");
+  tools.textContent = "";
+  tools.append(menuToggle());
+  acct.textContent = "";
+  acct.append(langSwitch());
+  const brand = document.getElementById("top").querySelector?.(".brand");
+  if (brand) brand.href = "/";
+  if (!S.me) return acct.append(link("/auth/steam?lang=" + LANG, t("nav.login")));
+  const a = link("/u/" + S.me.account_id + "/#/account", "");
+  acct.append(add(a, avatar(S.me.avatar, 24), h("span", null, S.me.name || t("nav.account"))));
+}
 function setNav(route) {
   const nav = document.getElementById("nav");
   nav.textContent = "";
@@ -2993,19 +3662,7 @@ function setNav(route) {
   tools.textContent = "";
   const toggle = detailButton(t("nav.detail"), "detail-toggle");
   toggle.title = t(full ? "nav.detail.on" : "nav.detail.off");
-  const top = document.getElementById("top");
-  top.classList?.remove("open");
-  const menu = h("button", "menu-btn", t("nav.menu"));
-  menu.type = "button";
-  menu.setAttribute("aria-expanded", "false");
-  menu.setAttribute("aria-controls", "nav acct");
-  menu.addEventListener("click", () => {
-    const open = top.classList?.toggle("open");
-    menu.setAttribute("aria-expanded", String(!!open));
-  });
-  menuButton = menu;
-  tools.append(toggle, menu);
-  wireMenu();
+  tools.append(toggle, menuToggle());
   const acct = document.getElementById("acct");
   acct.textContent = "";
   acct.append(langSwitch());
@@ -3015,25 +3672,39 @@ function setNav(route) {
   add(a, avatar(S.me.avatar, 24), h("span", null, S.me.name || t("nav.account")));
   acct.append(a);
 }
-function render(moveFocus = false, keepScroll = false) {
-  const app = document.getElementById("app");
+// Страницы, которые сервер отдаёт этим же каркасом без данных игрока: /terms, /privacy, /join/<код>.
+const SHELL_PATH = /^\/(terms|privacy|join)(?:\/([\w-]*))?\/?$/;
+const shellPath = () => SHELL_PATH.exec(typeof location.pathname === "string" ? location.pathname : "");
+// Маршрут: сначала #/…, а если в нём ничего нет — страница по адресу (/terms).
+function routeParts() {
   const raw = location.hash.replace(/^#/, "") || "/";
   const [path, qs] = raw.split("?");
-  const q = new URLSearchParams(qs || "");
-  const seg = path.split("/").filter(Boolean);
+  const seg = path.split("/").filter(Boolean), page = shellPath();
+  if (!seg.length && page) seg.push(page[1], page[2] || "");
+  return { seg, q: new URLSearchParams(qs || "") };
+}
+const TITLED = ["hero", "matches", "match", "draft", "ab", "account", "terms", "privacy", "join"];
+function render(moveFocus = false, keepScroll = false) {
+  const app = document.getElementById("app");
+  const { seg, q } = routeParts();
   const route = seg[0] || "home";
   const oldFocusId = document.activeElement?.id;
   const filterId = route === "matches" && oldFocusId?.startsWith("match-filter-") ? oldFocusId : null;
   let view;
   try {
-    setNav(route);
-    if (route === "hero") view = viewHero(seg[1] || trackedHeroes()[0]);
-    else if (route === "matches") view = viewMatches(q);
-    else if (route === "match") view = viewMatch(seg[1]);
-    else if (route === "draft") view = viewDraft(q);
-    else if (route === "ab") view = viewAb();
-    else if (route === "account") view = viewAccount();
-    else view = viewHome();
+    if (S.light) { setNavLight(); view = viewLight(route); }
+    else {
+      setNav(route);
+      view = route === "terms" || route === "privacy" ? viewLegal(route) : gateView(route);
+      if (view) { /* согласие, лист ожидания или поиск матчей вместо страницы */ }
+      else if (route === "hero") view = viewHero(seg[1] || trackedHeroes()[0]);
+      else if (route === "matches") view = viewMatches(q);
+      else if (route === "match") view = viewMatch(seg[1]);
+      else if (route === "draft") view = viewDraft(q);
+      else if (route === "ab") view = viewAb();
+      else if (route === "account") view = viewAccount();
+      else view = viewHome();
+    }
   } catch (e) {
     console.error(e);
     view = state(t("page.fail", { e: e.message }), true);
@@ -3042,9 +3713,8 @@ function render(moveFocus = false, keepScroll = false) {
   app.append(view);
   visit(route);
   if (!keepScroll) window.scrollTo(0, 0);
-  const name = S.p.profile?.name;
-  document.title = "DotaImprove — " + (name ? name + " — " : "") + t("title." + (["hero", "matches", "match", "draft", "ab", "account"]
-    .includes(route) ? route : "home"));
+  const name = S.p?.profile?.name;
+  document.title = "DotaImprove — " + (name ? name + " — " : "") + t("title." + (TITLED.includes(route) ? route : S.light ? "start" : "home"));
   if (moveFocus) {
     const target = (filterId && document.getElementById(filterId)) || app;
     target.focus({ preventScroll: true });
@@ -3053,8 +3723,10 @@ function render(moveFocus = false, keepScroll = false) {
 function footer() {
   const f = document.getElementById("foot");
   f.textContent = "";
+  if (S.light) return S.server ? f.append(legalLinks()) : undefined;
   const p = S.p;
   f.append(h("p", null, t("foot.updated", { d: dt(p.updated || S.idx.updated, true) })));
+  if (S.server) f.append(legalLinks());
   if (!detailed()) return;
   f.append(h("p", null, t("foot.source") + (S.bench ? t("foot.bench", { s: S.bench.source }) : "")));
   // служебное (версия правил, свой ключ для разбора) — под раскрытием, а не в пути игрока
@@ -3064,11 +3736,24 @@ function footer() {
   toggle.addEventListener("click", () => { if (form) { form.remove(); form = null; } else { form = keyForm(null); dev.append(form); } });
   add(f, add(dev, add(h("p"), toggle)));
 }
+// Каркас без данных игрока: /terms, /privacy, /join/<код> и свой /u/<id>/, пока снимка матчей ещё нет.
+function startLight() {
+  S.light = true;
+  S.player = null;
+  footer();
+  window.addEventListener("hashchange", () => render(true));
+  render();
+}
 async function init() {
   const app = document.getElementById("app");
   useLang(pickLang());
   app.textContent = "";
   app.append(state(t("loading")));
+  if (shellPath()) {
+    await loadMe();
+    useLang(pickLang());
+    return startLight();
+  }
   // Всё, что не зависит от игрока, стартует сразу вместе с /api/me и index.json: раньше было три круга подряд
   // (me → index → данные), теперь два (me ∥ index ∥ общие файлы → p<id>.json). Отказ разбирается там же, где раньше:
   // после проверки index.json; .catch здесь только гасит «необработанное отклонение» до этого места.
@@ -3107,6 +3792,8 @@ async function init() {
     render();
   } catch (e) {
     console.error(e);
+    // свой профиль, у которого ещё нет снимка матчей: согласие, очередь, поиск матчей — без данных игрока
+    if (S.me && new RegExp("^/u/" + S.me.account_id + "/").test(location.pathname || "")) return startLight();
     app.textContent = "";
     const s = state(t("init.fail.pre"), true);
     s.setAttribute("role", "alert");

@@ -531,3 +531,47 @@ button.ghost { color: var(--muted); }
 select.pos-select { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line);
   background: var(--bg); color: var(--text); max-width: 100%; }
 .pool-pos .row > span { flex: 0 0 140px; }
+
+/* открытая бета: условия, согласие, очередь, поиск матчей, «Начало», сборка героя */
+.panel .btn.main, .panel.gate .btn.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.gate { max-width: 600px; margin: 24px auto; padding: 24px; }
+.gate h1 { margin-bottom: 12px; }
+.gate p, .gate ul, .gate ol { margin: 0 0 12px; text-wrap: pretty; }
+.gate-list, .gate-steps { padding-left: 20px; }
+.gate-list li, .gate-steps li { margin-bottom: 6px; }
+.gate-queue { font-size: 20px; font-weight: 600; }
+.gate .links { margin-top: 16px; }
+.gate .btn { margin: 0; }
+.legal { max-width: 720px; margin: 0 auto; }
+.legal h1 { margin-bottom: 4px; }
+.legal section { margin-top: 24px; }
+.legal p { margin: 0 0 10px; text-wrap: pretty; }
+.legal nav { margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--line); }
+.legal nav a[aria-current="page"] { color: var(--text); }
+.foot-legal { justify-content: center; margin: 4px 0 0; }
+.start { margin-top: 16px; }
+.start h2 { margin-bottom: 4px; }
+.start > p { margin: 0 0 8px; }
+.start-steps { list-style: none; margin: 0; padding: 0; }
+.start-steps li { padding: 10px 0; border-top: 1px solid var(--line); }
+.start-steps .mark { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-right: 8px;
+  border: 1px solid var(--line); border-radius: 50%; font-size: 12px; color: var(--muted); }
+.start-steps .done { color: var(--muted); }
+.start-steps .done .mark { color: var(--text); border-color: var(--text); }
+.start-steps .now .mark { color: var(--text); border-color: var(--text); }
+.step-body { margin: 8px 0 0 30px; }
+.step-body p { margin: 0 0 8px; }
+.step-body .links { margin: 8px 0; }
+.step-body .btn { margin: 0; }
+.start code, .gate code { padding: 2px 6px; border-radius: 6px; background: var(--panel-2); font-size: 13px; user-select: all; }
+.hero-build { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 8px; }
+.hero-build p { margin: 0; }
+.hero-build .row, .hero-build > p:last-child { flex-basis: 100%; }
+.hero-build .row { margin: 2px 0; }
+.build-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 0 12px; }
+.build-line .build-info p { margin: 0; font-size: 13px; }
+.build-line .row, .build-line > p:last-child { flex-basis: 100%; }
+.build-line .row { margin: 2px 0; }
+.patch-note { margin: -4px 0 12px; font-size: 13px; }
+.patch-note:empty { display: none; }
+.hero-build p:empty, .build-line p:empty { display: none; }

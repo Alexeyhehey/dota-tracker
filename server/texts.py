@@ -64,6 +64,8 @@ STRINGS = {
         "landing.public": "Профиль открыт по умолчанию, скрыть его можно в кабинете.",
         "landing.foot": "DotaImprove, бета. Данные матчей — OpenDota.",
         "landing.valve": "Не связан с Valve. Dota 2 — товарный знак Valve.",
+        "landing.terms": "Условия",
+        "landing.privacy": "Конфиденциальность",
         "who": "Вы вошли как %s",
         "logout": "Выйти",
         "link.ask": "Привязать приложение «%s» к вашему аккаунту?",
@@ -82,6 +84,7 @@ STRINGS = {
         "login.failed": "Вход не удался. Попробуйте ещё раз.",
         "err.source": "Источник данных OpenDota сейчас не отвечает.",
         "err.failed": "Не получилось собрать матчи.",
+        "err.budget": "Лимит запросов к OpenDota на сегодня исчерпан — обновим завтра.",
         "err.retry": " Повторим сами.",
     },
     "en": {
@@ -128,6 +131,8 @@ STRINGS = {
         "landing.public": "Profiles are public by default. You can hide yours in your account.",
         "landing.foot": "DotaImprove, beta. Match data from OpenDota.",
         "landing.valve": "Not affiliated with Valve. Dota 2 is a trademark of Valve.",
+        "landing.terms": "Terms",
+        "landing.privacy": "Privacy",
         "who": "Signed in as %s",
         "logout": "Sign out",
         "link.ask": "Link the app “%s” to your account?",
@@ -146,6 +151,7 @@ STRINGS = {
         "login.failed": "Sign-in failed. Please try again.",
         "err.source": "The OpenDota data source isn't responding right now.",
         "err.failed": "Couldn't collect the matches.",
+        "err.budget": "Today's OpenDota request limit is used up — we'll update tomorrow.",
         "err.retry": " We'll retry on our own.",
     },
 }

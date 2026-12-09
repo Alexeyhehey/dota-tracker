@@ -2,7 +2,8 @@
 
 python tracker/gsi_setup.py --check | --install [--port N] | --uninstall | --print
 
-Пишем только свой файл с маркером; localconfig.vdf, чужие cfg и legacy gamestate_integration_tracker.cfg не трогаем.
+Пишем только свой файл с маркером; localconfig.vdf, video.txt и чужие cfg только читаем. Старый файл разработки
+gamestate_integration_tracker.cfg (порт 3010) убираем лишь по нажатию игрока — переименованием в .disabled.
 Токен в --print не показывается. Только стандартная библиотека."""
 import glob
 import os
@@ -86,6 +87,104 @@ def steam_perf_monitor(account=None, roots=None):
 def steam_perf_over_heroes(perf):
     """True — монитор Steam сверху и широкий: закроет полосу героев."""
     return bool(perf) and perf["corner"] in STEAM_PERF_TOP and perf["level"] >= STEAM_PERF_WIDE
+
+
+def _userdata_file(roots, account, *parts):
+    """Самый свежий userdata/<account>/<parts> во всех корнях Steam; без account — любого пользователя."""
+    who = str(account) if account and str(account).isdigit() else "*"
+    files = [f for r in roots for f in glob.glob(os.path.join(r, "userdata", who, *parts))]
+    if not files and who != "*":
+        return _userdata_file(roots, None, *parts)  # аккаунт сайта не тот, что в Steam на этом ПК — берём свежий
+    try:
+        return max(files, key=os.path.getmtime) if files else None
+    except OSError:
+        return None
+
+
+def _ci(node, *keys):
+    """Путь по вложенным dict без учёта регистра ключей (Steam пишет то Software, то software)."""
+    for key in keys:
+        if not isinstance(node, dict):
+            return None
+        node = next((v for k, v in node.items() if k.lower() == key.lower()), None)
+    return node
+
+
+def launch_options(account=None, roots=None):
+    """Параметры запуска Dota из localconfig.vdf: строка ("" — пусто) или None (файла или записи Dota нет)."""
+    roots = steam_roots() if roots is None else roots
+    path = _userdata_file(roots, account, "config", "localconfig.vdf")
+    if path is None:
+        return None
+    try:
+        data = _read_kv(path)
+    except (OSError, ValueError):
+        return None
+    apps = _ci(data, "UserLocalConfigStore", "Software", "Valve", "Steam", "apps")
+    dota = _ci(apps, DOTA_APP_ID)
+    if not isinstance(dota, dict):
+        return None
+    value = _ci(dota, "LaunchOptions")
+    return value if isinstance(value, str) else ""
+
+
+def has_gsi_flag(options):
+    return bool(options) and re.search(r"(?:^|\s)-gamestateintegration(?:\s|$)", options, re.I) is not None
+
+
+def video_mode(account=None, roots=None):
+    """Режим окна Dota из userdata/<account>/570/local/cfg/video.txt: "borderless" (окно без рамки), "fullscreen",
+    "windowed" (окно с рамкой) или None — файла нет (Dota на этом ПК ещё не запускалась)."""
+    roots = steam_roots() if roots is None else roots
+    path = _userdata_file(roots, account, DOTA_APP_ID, "local", "cfg", "video.txt")
+    if path is None:
+        return None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read(256 * 1024)
+    except OSError:
+        return None
+
+    def value(name):
+        m = re.search(r'"setting\.%s"\s+"([^"]*)"' % name, text)
+        return m.group(1).strip() if m else None
+
+    fullscreen, borderless = value("fullscreen"), value("nowindowborder")
+    if fullscreen is None:
+        return None
+    if fullscreen == "1":
+        return "fullscreen"
+    return "borderless" if borderless == "1" else "windowed"
+
+
+LEGACY_NAME = "gamestate_integration_tracker.cfg"
+
+
+def legacy_cfgs(dirs):
+    """Старые файлы связи разработки: gamestate_integration_tracker.cfg с маркером трекера или портом 3010."""
+    found = []
+    for d in dirs:
+        p = os.path.join(d, CFG_SUBDIR, LEGACY_NAME)
+        try:
+            with open(p, encoding="utf-8", errors="replace") as f:
+                text = f.read(64 * 1024)
+        except OSError:
+            continue
+        if "managed-by" in text or re.search(r"127\.0\.0\.1:3010(?![0-9])", text):
+            found.append(p)
+    return found
+
+
+def disable_legacy(path):
+    """Убрать старый файл по просьбе игрока: переименовать в .disabled (Dota читает только *.cfg). Новое имя."""
+    if os.path.basename(path) != LEGACY_NAME:
+        raise ValueError("это не старый файл связи: %s" % path)
+    target, n = path + ".disabled", 1
+    while os.path.exists(target):
+        n += 1
+        target = "%s.disabled%d" % (path, n)
+    os.replace(path, target)
+    return target
 
 
 def parse_kv(text):

@@ -65,6 +65,25 @@ CREATE INDEX IF NOT EXISTS jobs_kind_key ON jobs(kind, key);
 # проход events/jobs. Замер — reports/review-server.md оркестратора, тест — TestMigration6.
 
 
+def _add_column(db, table, column, decl):
+    """ALTER TABLE … ADD COLUMN, если столбца ещё нет: повтор миграции после сбоя не падает на дубле."""
+    if column not in {r[1] for r in db.execute("PRAGMA table_info(%s)" % table)}:
+        db.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, column, decl))
+
+
+def _migration7(db):
+    """Бета: сборка героя в пуле, места (users.beta — время получения места) и приглашения. Все, кто вошёл до
+    миграции, получают место сразу (время места = время регистрации)."""
+    _add_column(db, "user_heroes", "build", "TEXT")
+    _add_column(db, "users", "beta", "INTEGER")
+    db.execute("CREATE TABLE IF NOT EXISTS invites (code TEXT PRIMARY KEY, created INTEGER NOT NULL, note TEXT, "
+               "used_by INTEGER, used_at INTEGER)")
+    db.execute("UPDATE users SET beta = created WHERE beta IS NULL")
+
+
+MIGRATIONS.append(_migration7)  # тест — TestMigration7
+
+
 def connect(path):
     """Новое соединение (одно на поток). Автокоммит: транзакции — явным BEGIN."""
     db = sqlite3.connect(path, timeout=5, isolation_level=None)
@@ -76,8 +95,18 @@ def connect(path):
 
 
 def migrate(db):
-    """Применяет недостающие миграции; повторный запуск ничего не меняет."""
+    """Применяет недостающие миграции; повторный запуск ничего не меняет. Номер версии пишется в той же
+    транзакции, что и миграция (с 7-й); миграция-функция (db) должна переживать повтор сама."""
     done = db.execute("PRAGMA user_version").fetchone()[0]
-    for n, script in enumerate(MIGRATIONS[done:], done + 1):
-        db.executescript("BEGIN;" + script + "COMMIT;")
-        db.execute(f"PRAGMA user_version={n}")
+    for n, step in enumerate(MIGRATIONS[done:], done + 1):
+        if callable(step):
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                step(db)
+                db.execute("PRAGMA user_version=%d" % n)
+                db.execute("COMMIT")
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+        else:
+            db.executescript("BEGIN;" + step + "PRAGMA user_version=%d;COMMIT;" % n)

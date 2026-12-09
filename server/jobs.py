@@ -10,6 +10,18 @@ STUCK = 15 * 60
 KEEP_DONE = 7 * 86400
 
 
+class Defer(Exception):
+    """Обработчик откладывает задачу без попытки: снова queued с run_at, attempts не растёт (бюджет OpenDota)."""
+
+    def __init__(self, run_at, reason):
+        super().__init__(reason)
+        self.run_at, self.reason = int(run_at), reason
+
+
+def defer(db, job, run_at, reason):
+    db.execute("UPDATE jobs SET state='queued', run_at=?, error=? WHERE id=?", (int(run_at), reason, job["id"]))
+
+
 def enqueue(db, kind, key, payload=None, delay=0, now=None):
     """Ставит задачу; активная (queued/running) с тем же (kind, key) уже есть — возвращает её id."""
     now = int(now if now is not None else time.time())
@@ -84,6 +96,8 @@ def worker(db_path, handlers, stop):
                     raise LookupError("нет обработчика")
                 handler(job)
                 finish(db, job)
+            except Defer as d:
+                defer(db, job, d.run_at, d.reason)
             except Exception as e:  # noqa: BLE001 — обработчик не должен ронять поток
                 finish(db, job, error=f"{type(e).__name__}: {e}")
     finally:

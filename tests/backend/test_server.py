@@ -15,7 +15,7 @@ import urllib.parse
 
 from unittest.mock import patch
 
-from server import app, db as dbm, devices, jobs, pipeline, steam
+from server import app, beta, db as dbm, devices, jobs, pipeline, steam
 
 STEAM_ID = 76561198000000042
 OPENID = "http://specs.openid.net/auth/2.0"
@@ -81,11 +81,19 @@ class ServerCase(unittest.TestCase):
     def count(self, table):
         return self.db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
 
-    def login(self):
+    def login(self, consent=True):
+        """Вход STEAM_ID (admin — место в бете есть). consent — игрок сразу соглашается с условиями, как на сайте
+        после первого входа: тогда сбор ставится (без согласия sync не ставится — tests/backend/test_beta.py)."""
         status, r, _ = self.callback(openid_params(self.base))
         self.assertEqual(status, 302)
         cookie = [v for k, v in r.getheaders() if k == "Set-Cookie" and v.startswith("sid=")][0]
-        return cookie.split(";")[0].split("=", 1)[1]
+        sid = cookie.split(";")[0].split("=", 1)[1]
+        if consent:
+            status = self.req("/api/me/consent", "POST", {"Cookie": "sid=" + sid, "Origin": self.base,
+                                                          "Content-Type": "application/json"},
+                              json.dumps({"version": beta.CONSENT_VERSION}))[0]
+            self.assertEqual(status, 200)
+        return sid
 
 
 class TestBind(unittest.TestCase):
@@ -994,7 +1002,8 @@ class TestAccount(ServerCase):
         self.assertIn("Sign out", page)
         self.assertIn("Code from the app:", page)
         self.assertNotRegex(page, "[а-яё]")
-        waiting = self.req(f"/u/{self.aid}/", headers=self.h)[2].decode()
+        # владелец без снимка получает каркас сайта (test_beta); серверную страницу видит гость — на его языке
+        waiting = self.req(f"/u/{self.aid}/", headers={"Accept-Language": "en"})[2].decode()
         self.assertIn("Importing your matches from OpenDota", waiting)
         self.assertNotRegex(waiting, "[а-яё]")
 
@@ -1027,19 +1036,20 @@ class TestAccount(ServerCase):
         status = json.loads(self.req(f"/api/u/{self.aid}/status", headers=self.h)[2])
         self.assertEqual((status["error_code"], status["retry"]), ("source", True))
         self.assertIn("OpenDota", status["error"])  # русский текст остаётся для старых страниц
-        page = self.req(f"/u/{self.aid}/", headers=self.h)[2].decode()
+        page = self.req(f"/u/{self.aid}/", headers={"Accept-Language": "en"})[2].decode()
         self.assertIn("The OpenDota data source isn&#x27;t responding right now. We&#x27;ll retry on our own.", page)
 
     def test_first_import_refreshes_only_while_work_is_pending(self):
         path = f"/u/{self.aid}/"
-        _, response, data = self.req(path, headers=self.h)
+        guest = {"Accept-Language": "ru"}  # владельцу — каркас сайта, серверные страницы видят другие
+        _, response, data = self.req(path, headers=guest)
         waiting = data.decode()
         self.assertIn('http-equiv="refresh"', waiting)
         self.assertIn("Импортируем матчи из OpenDota", waiting)
-        self.assertIn("Вы вошли как", waiting)
         self.assertEqual(response.getheader("Cache-Control"), "no-store")
+        self.assertIn('src="/app.js?v=', self.req(path, headers=self.h)[2].decode())
         self.db.execute("UPDATE jobs SET state='failed', error='OpenDota unavailable' WHERE kind='sync'")
-        failed = self.req(path, headers=self.h)[2].decode()
+        failed = self.req(path, headers=guest)[2].decode()
         self.assertNotIn('http-equiv="refresh"', failed)
         self.assertIn("Источник данных OpenDota сейчас не отвечает.", failed)
         self.assertIn("Повторить импорт через Steam", failed)
