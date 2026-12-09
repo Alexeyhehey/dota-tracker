@@ -48,7 +48,9 @@
 - `server/budget.py` + `server/od_meter.py` — дневной бюджет OpenDota. Все скрипты конвейера идут через
   `pipeline.spawn` → `python server/od_meter.py <скрипт>`: тот подменяет `urllib.request.urlopen`, пишет байт на
   каждую попытку к api.opendota.com в файл `DT_OD_COUNT` и сверх `DT_OD_ALLOW` бросает `od.OpenDotaLimit` (collect
-  сохраняет скачанное). `spawn` переносит счёт в `kv od_used:<день>`. Пороги — доля `opendota_day`: followup 100 %,
+  сохраняет скачанное) и создаёт `<счётчик>.limit` — Defer только по этому признаку, иной сбой остаётся сбоем.
+  Размер файла берётся отдельно от unlink (`take_count`); осиротевшие `od-count-*` досчитывает `orphan_counts`
+  на старте `python -m server`. `spawn` переносит счёт в `kv od_used:<день>`. Пороги — доля `opendota_day`: followup 100 %,
   первый sync 90 %, плановый 75 %, catalog_refresh 50 %; выше порога — `jobs.Defer` → задача queued на следующие
   сутки, `attempts` не растёт, `error='budget'` → `status().error_code='budget'` («обновим завтра»). Порог задачи
   потоку даёт `budget.scope` в `handlers.wrap`. Первый sync пишет в `config.json` `max_fetch: 60` (читает collect.py).
@@ -60,12 +62,17 @@
   `build_auto` (из `heroes[h].build` снимка, если не manual). Поля `heroes` в `/api/me` нет — сайт читает `pool`.
 - `PUT /api/me/heroes` `build`: справочник `_cache/constants%2Fitems.json` (стоимость ≥ 2000), без него — только
   ядра вариантов пакета героя; иначе 400 `bad build`. `manual_pool` → `config.json pool[i].build`.
-- `POST /api/v1/client/me` (не GET): пул с `build {core, timing, catalog}` и `goal` (`usage.goal_of` последнего матча
+- `POST /api/v1/client/me` (не GET): `consent_needed`, `seat`, `queue` (клиент показывает причину остановки сбора),
+  пул с `build {core, timing, catalog}` и `goal` (`usage.goal_of` последнего матча
   героя + `text` флага на языке игрока + `match_id`), `catalog_version` из снимка или текущего каталога.
 - `/catalog/v<N>/index.json`, `/catalog/v<N>/heroes/<id>.json` — публично, immutable; `/api/catalog` отдаёт
   `patches` героя из индекса или пакета (кэш `_patches` по пути — версии неизменяемы).
 - Каркас сайта (`docs/index.html` с абсолютными `/app.js?v=`) — на `/terms`, `/privacy`, `/join/<код>` и своей
   `/u/<id>/` без снимка; чужим без снимка — прежние серверные страницы ожидания/сбоя.
+- `match_end` без места/согласия: 200 `{"ok", "queued": false, "reason": "consent" | "seat"}`.
+- `sync` пишет `match_seen` сразу после collect (в finally): упавший на бюджете collect уже сохранил матчи.
+- `purge` ставит `invites.used_by = 0`: id без AUTOINCREMENT переиспользуется, иначе новый игрок с тем же id
+  прошёл бы по старому коду как «свой» (проверено тестом).
 - Ночью `events_prune`: `synced`/`analyzed` старше 90 дней, последнее каждого вида у игрока остаётся.
 
 ## Данные
@@ -126,5 +133,5 @@
 - Роль героя в пуле не выбирается в кабинете (берётся `main_role` из каталога).
 - Счёт бюджета — попытки урлов OpenDota из процессов конвейера; запросы самого сервера (их нет) не считаются.
   Отложенный followup на завтра почти бесполезен (матч уже разобран или нет) — оставлен ради простоты.
-- `invites.used_by` после purge указывает на удалённый id (код остаётся погашенным).
+- Процесс сбора через полночь UTC записывает весь расход в новые сутки (запас 2200 из ~3000 это покрывает).
 - `/admin` строится по сырым событиям (12 недель); «конец матча → матч на сайте» — до `match_seen`, не до разбора.

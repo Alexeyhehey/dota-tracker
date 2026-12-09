@@ -93,6 +93,46 @@ def write_config(cfg, user, pool=None, first=False):
     return path
 
 
+def drop(path):
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def take_count(path):
+    """Счёт файла od_meter (байт на запрос) и удаление файла; размер берётся отдельно от удаления, чтобы сбой
+    unlink не обнулял счёт (файл тогда досчитает orphan_counts при следующем старте)."""
+    try:
+        n = os.path.getsize(path)
+    except OSError:
+        return 0
+    try:
+        os.unlink(path)
+    except OSError:
+        return 0  # остался на диске — его посчитает orphan_counts, дважды не считаем
+    return n
+
+
+def orphan_counts(cfg, db):
+    """На старте сервера: файлы-счётчики od-count-*, оставшиеся от убитого посреди задачи процесса, досчитываются
+    в бюджет текущих суток. Пока сервер не запустил рабочий поток, своих живых счётчиков нет."""
+    cache = os.path.join(cfg.data, "_cache")
+    try:
+        names = [n for n in os.listdir(cache) if n.startswith("od-count-")]
+    except OSError:
+        return 0
+    total = 0
+    for name in names:
+        path = os.path.join(cache, name)
+        if name.endswith(".limit"):
+            drop(path)
+        else:
+            total += take_count(path)
+    budget.add(db, total)
+    return total
+
+
 def spawn(cfg, path, args, env, timeout):
     """Скрипт отдельным процессом через od_meter: запросы к OpenDota считаются в бюджет суток, сверх порога
     текущей задачи (budget.scope) не уходят. Сбой на исчерпанном пороге — jobs.Defer на следующие сутки."""
@@ -108,16 +148,13 @@ def spawn(cfg, path, args, env, timeout):
             r = subprocess.run([sys.executable, METER, path, *args], env=env, cwd=ROOT, capture_output=True,
                                text=True, encoding="utf-8", errors="replace", timeout=timeout)
         finally:
-            try:
-                n = os.path.getsize(count)
-                os.unlink(count)
-            except OSError:
-                n = 0
-            budget.add(db, n)
+            budget.add(db, take_count(count))
+        refused = os.path.exists(count + ".limit")
+        drop(count + ".limit")
     finally:
         db.close()
     if r.returncode:
-        if n >= allow and prio is not None:
+        if refused and prio is not None:  # упал на бюджете (признак od_meter), а не на чём-то ещё
             raise jobs.Defer(budget.next_day(prio), budget.REASON)
         raise RuntimeError("%s: %s" % (os.path.basename(path), (r.stderr or r.stdout).strip()[-400:]))
     return r.stdout
@@ -146,15 +183,19 @@ def sync(cfg, db, account_id, run=run, *, refetch=None):
     write_config(cfg, user, accounts.manual_pool(db, user["id"]), first=first)
     before = matches(cfg, account_id)
     args = ["--refetch", str(refetch)] if refetch is not None else ()
-    run(cfg, account_id, "collect.py", args)
+    try:
+        run(cfg, account_id, "collect.py", args)
+    finally:
+        # новые матчи отмечаются сразу после collect, даже если он упал (бюджет, лимит OpenDota): скачанное уже в
+        # снимке, и при следующем сборе оно было бы «старым» — match_seen для него терялся бы
+        if before is not None:  # первая синхронизация приносит историю, а не новые матчи
+            known = {m["id"] for m in before}
+            for m in matches(cfg, account_id) or []:
+                if m["id"] not in known:
+                    event(db, account_id, "match_seen", m["id"], {"ended": m["t"] + (m.get("dur") or 0)})
     save_profile(cfg, db, account_id)
     accounts.save_auto_pool(cfg, db, account_id)
     run(cfg, account_id, "draft.py", ["build"])
-    if before is not None:  # первая синхронизация приносит историю, а не новые матчи
-        known = {m["id"] for m in before}
-        for m in matches(cfg, account_id) or []:
-            if m["id"] not in known:
-                event(db, account_id, "match_seen", m["id"], {"ended": m["t"] + (m.get("dur") or 0)})
     event(db, account_id, "synced")
     jobs.enqueue(db, "analyze", str(account_id))
     jobs.enqueue(db, "goal_check", str(account_id))  # цель прошлого матча против нового на том же герое

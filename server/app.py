@@ -297,8 +297,10 @@ def client_me(cfg, db, u):
     version = snap.get("catalog_version")
     if not isinstance(version, str):
         version = (accounts.catalog_index(cfg) or {}).get("version")
+    # consent_needed/seat/queue: клиент показывает «прими условия на сайте» или «ты в листе ожидания» — без них
+    # у игрока, который не заходит на сайт, сбор после выкладки беты встал бы молча
     return {"account_id": u["account_id"], "name": u["name"], "lang": u["lang"], "catalog_version": version,
-            "heroes": out}
+            "consent_needed": not u["consent_version"], **beta.state(db, u), "heroes": out}
 
 
 def me(cfg, db, u, now):
@@ -693,8 +695,9 @@ class Handler(BaseHTTPRequestHandler):
         if not accounts.allow(db, "match_end:" + devices._hash(self.bearer())[:16], 30, 3600, now):
             return self.too_often()
         db.execute("UPDATE users SET last_seen=? WHERE id=?", (now, u["id"]))
-        if not beta.can_sync(u):  # без места или согласия сбора нет; клиенту — успех, чтобы не копил очередь
-            return self.json({"ok": True, "queued": False})
+        if not beta.can_sync(u):  # без места или согласия сбора нет; клиенту — успех (не копит очередь) и причина
+            reason = "consent" if not u["consent_version"] else "seat"
+            return self.json({"ok": True, "queued": False, "reason": reason})
         pipeline.match_ended(db, u["account_id"], match_id)
         self.json({"ok": True})
 

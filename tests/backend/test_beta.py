@@ -127,6 +127,20 @@ class TestSeats(DbCase):
         self.assertFalse(beta.grant(self.db, a["id"], 700, code="nosuchcode"))
         self.assertEqual(beta.invites(self.db), [{"code": code, "note": "Серёга", "created": 400, "used_at": 600}])
 
+    def test_invite_of_purged_player_does_not_pass_to_reused_id(self):
+        """Рецензия w2, находка 6: id без AUTOINCREMENT после purge последнего игрока достаётся новому — код,
+        погашенный удалённым, не должен давать место новому человеку с тем же id."""
+        old = self.user(1)
+        code = beta.create_invite(self.db, "был")
+        self.assertTrue(beta.grant(self.db, old["id"], 10, code=code))
+        self.db.execute("UPDATE users SET deleted=1 WHERE id=?", (old["id"],))
+        self.assertTrue(accounts.purge(self.cfg, self.db, 1, now=10 ** 9))
+        new = self.user(2)
+        self.assertEqual(new["id"], old["id"])  # тот же номер строки
+        self.assertFalse(beta.grant(self.db, new["id"], 20, code=code, conf=dict(beta.DEFAULTS, open=False)))
+        self.assertIsNone(self.row(2)["beta"])
+        self.assertIsNotNone(beta.invites(self.db)[0]["used_at"])  # код остаётся погашенным
+
     def test_open_mode_respects_seats_and_new_per_day(self):
         conf = dict(beta.DEFAULTS, open=True, seats=3, new_per_day=2)
         now = 10 * DAY + 50
@@ -248,6 +262,24 @@ class TestBudget(DbCase):
         row = self.db.execute("SELECT state, attempts, error FROM jobs").fetchone()
         self.assertEqual(tuple(row), ("queued", 0, "budget"))
 
+    def test_deferred_collect_keeps_match_seen(self):
+        """Рецензия w2, находка 3: бюджет кончился посреди collect — скачанное уже в снимке; match_seen пишется
+        сразу, иначе назавтра эти матчи были бы «старыми»."""
+        folder = pipeline.player_dir(self.cfg, 2)
+        write(os.path.join(folder, "p2.json"), {"matches": [{"id": 1, "t": 10}]})
+
+        def fake(cfg, account_id, script, args=(), timeout=0, keys=False):
+            write(os.path.join(folder, "p2.json"), {"matches": [{"id": 1, "t": 10}, {"id": 2, "t": 20, "dur": 5}]})
+            raise jobs.Defer(self.now + DAY, budget.REASON)
+        with self.assertRaises(jobs.Defer):
+            pipeline.sync(self.cfg, self.db, 2, fake)
+        seen = [tuple(r) for r in self.db.execute("SELECT match_id, payload FROM events WHERE kind='match_seen'")]
+        self.assertEqual(seen, [(2, '{"ended": 25}')])
+        synced = self.db.execute("SELECT COUNT(*) FROM events WHERE account_id=2 AND kind='synced'").fetchone()[0]
+        self.assertEqual(synced, 1)  # только прежний: сбор не закончен
+        pipeline.sync(self.cfg, self.db, 2, lambda *a, **k: None)  # назавтра — без повторной отметки
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM events WHERE kind='match_seen'").fetchone()[0], 1)
+
     def test_first_sync_limits_fetch(self):
         make_catalog(self.cfg.data)
         seen = []
@@ -294,6 +326,33 @@ class TestMeter(DbCase):
         self.assertIn("Error", out)
         self.assertEqual(budget.used(self.db), 1)
         self.assertEqual([f for f in os.listdir(os.path.join(self.cfg.data, "_cache")) if f.startswith("od-count")], [])
+
+    def test_unrelated_failure_with_zero_allow_is_not_budget(self):
+        """Рецензия w2, находка 5: порог исчерпан, но скрипт упал не на OpenDota — это сбой (попытка очереди),
+        а не «обновим завтра»."""
+        path = self.script("raise ValueError('битый конфиг')\n")
+        budget.add(self.db, 10)
+        with budget.scope(10, "sync"):
+            with self.assertRaises(RuntimeError) as ctx:
+                pipeline.spawn(self.cfg, path, [], {k: os.environ[k] for k in ("PATH", "SYSTEMROOT")
+                                                    if os.environ.get(k)}, 60)
+        self.assertNotIsInstance(ctx.exception, jobs.Defer)
+        self.assertIn("ValueError", str(ctx.exception))
+
+    def test_counts_survive_failed_unlink_and_restart(self):
+        cache = os.path.join(self.cfg.data, "_cache")
+        os.makedirs(cache, exist_ok=True)
+        path = os.path.join(cache, "od-count-1-aa")
+        with open(path, "wb") as f:
+            f.write(b"....")
+        with patch.object(pipeline.os, "unlink", side_effect=OSError("занят")):
+            self.assertEqual(pipeline.take_count(path), 0)  # не удалился — не считаем сейчас, досчитает старт
+        open(path + ".limit", "w").close()
+        with open(os.path.join(cache, "od-count-2-bb"), "wb") as f:
+            f.write(b"..")
+        self.assertEqual(pipeline.orphan_counts(self.cfg, self.db), 6)
+        self.assertEqual(budget.used(self.db), 6)
+        self.assertEqual([n for n in os.listdir(cache) if n.startswith("od-count")], [])
 
     def test_spawn_over_budget_defers(self):
         path = self.script("import sys, urllib.request\nsys.path.insert(0, %r)\nimport od\n"
@@ -363,8 +422,27 @@ class TestBetaApi(ServerCase):
                         (devices._hash("tok"), uid))
         status, _, body = self.req("/api/v1/client/match_end", "POST", {"Authorization": "Bearer tok",
                                    "Content-Type": "application/json"}, '{"match_id": 77}')
-        self.assertEqual((status, json.loads(body)), (200, {"ok": True, "queued": False}))
+        self.assertEqual((status, json.loads(body)), (200, {"ok": True, "queued": False, "reason": "seat"}))
+        me = json.loads(self.req("/api/v1/client/me", "POST", {"Authorization": "Bearer tok",
+                                                               "Content-Type": "application/json"}, "{}")[2])
+        self.assertEqual((me["consent_needed"], me["seat"], me["queue"]), (False, False, 1))
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM jobs WHERE kind='followup'").fetchone()[0], 0)
+
+    def test_client_learns_consent_is_needed(self):
+        """Игрок только с клиентом: после выкладки сбор встаёт до согласия — клиент должен узнать причину."""
+        sid = self.enter()
+        uid = self.db.execute("SELECT id FROM users").fetchone()[0]
+        self.db.execute("INSERT INTO devices(token_hash, user_id, name, created) VALUES (?, ?, 'ПК', 1)",
+                        (devices._hash("tok"), uid))
+        auth = {"Authorization": "Bearer tok", "Content-Type": "application/json"}
+        me = json.loads(self.req("/api/v1/client/me", "POST", auth, "{}")[2])
+        self.assertEqual((me["consent_needed"], me["seat"], me["queue"]), (True, True, None))
+        got = json.loads(self.req("/api/v1/client/match_end", "POST", auth, '{"match_id": 77}')[2])
+        self.assertEqual(got, {"ok": True, "queued": False, "reason": "consent"})
+        self.req("/api/me/consent", "POST", self.h(sid), json.dumps({"version": beta.CONSENT_VERSION}))
+        self.assertFalse(json.loads(self.req("/api/v1/client/me", "POST", auth, "{}")[2])["consent_needed"])
+        self.assertEqual(json.loads(self.req("/api/v1/client/match_end", "POST", auth, '{"match_id": 77}')[2]),
+                         {"ok": True})
 
     def test_join_link_before_login_gives_seat(self):
         self.srv.cfg.admins = set()

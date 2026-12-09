@@ -294,6 +294,9 @@ def purge(cfg, db, account_id, run=None, now=None):
         db.execute("DELETE FROM user_heroes WHERE user_id=?", (user["id"],))
         db.execute("DELETE FROM events WHERE account_id=?", (account_id,))
         db.execute("DELETE FROM usage WHERE user_id=?", (user["id"],))
+        # код приглашения остаётся погашенным, но ни за кем: id без AUTOINCREMENT достанется следующему новому
+        # игроку, и тот иначе вошёл бы по старой ссылке как «свой» (tests/backend/test_beta.py)
+        db.execute("UPDATE invites SET used_by=0 WHERE used_by=?", (user["id"],))
         # все задачи игрока, кроме самого purge (он сейчас идёт и закроется очередью)
         db.execute("DELETE FROM jobs WHERE (key=? OR key GLOB ?) AND kind != 'purge'", (str(account_id), "%d:*" % account_id))
         db.execute("DELETE FROM jobs WHERE kind='purge' AND key=? AND state != 'running'", (str(account_id),))
