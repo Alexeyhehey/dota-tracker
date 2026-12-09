@@ -110,21 +110,58 @@ class CollectTest(unittest.TestCase):
         self.assertEqual({m["id"]: m.get("parsed") for m in matches}, {1: None, 2: True})
         self.assertEqual(out.getvalue().splitlines()[-1], "refetched: [2]")
 
-    def test_opendota_limit_stops_the_run_instead_of_skipping_every_match(self):
-        from tracker import od
+    def test_opendota_limit_stops_the_run_but_keeps_what_was_fetched(self):
+        od = collect.od  # модуль, который видит collect (плоский импорт): его класс исключения
         seen = []
+
+        now = int(__import__("time").time()) - 3600  # свежие матчи: детали качаются
 
         def get(path, ttl=0):
             if "/matches?" in path:
-                return [row(n) for n in range(1, 6)]
+                return [{**row(n), "start_time": now} for n in range(1, 6)]
             seen.append(path)
+            if path == "matches/5":
+                return {**detail(5), "start_time": now}
             raise od.OpenDotaLimit("лимит")
 
-        with TemporaryDirectory() as tmp, patch.object(collect, "DATA", tmp),                 patch.object(collect.od, "get", side_effect=get), redirect_stdout(io.StringIO()):
+        old = {"account_id": 1, "profile": {"name": "Alex", "avatar": "a.jpg"}, "overview": {"mmr": {"medal": "Legend I"}}}
+        with TemporaryDirectory() as tmp, patch.object(collect, "DATA", tmp),                 patch.object(collect.od, "get", side_effect=get), patch.object(collect.od, "cached", return_value=None),                 redirect_stdout(io.StringIO()):
+            collect.save(Path(tmp) / "p1.json", old)
             with self.assertRaises(od.OpenDotaLimit):
                 collect.collect_player(PLAYER, CFG, {}, {}, {}, {}, None)
-            self.assertFalse((Path(tmp) / "p1.json").exists())  # недокачанный снимок не пишется
-        self.assertEqual(1, len(seen))  # первая же деталь упёрлась в лимит, остальные четыре не пробовались
+            snap = collect.load(Path(tmp) / "p1.json", {})
+        # докачка встала на первом отказе (матч 4), профиль не запрашивался; скачанный матч 5 не потерян
+        self.assertEqual(["matches/5", "matches/4"], seen)
+        self.assertEqual({5: True}, {m["id"]: m.get("parsed") for m in snap["matches"] if not m.get("lite")})
+        # медаль и имя — из прежнего снимка, а не пустые
+        self.assertEqual(old["profile"], snap["profile"])
+        self.assertEqual(old["overview"]["mmr"], snap["overview"]["mmr"])
+
+    def test_limit_on_parse_request_stops_only_requests(self):
+        od = collect.od  # модуль, который видит collect (плоский импорт): его класс исключения
+        posts = []
+
+        def post(path):
+            posts.append(path)
+            raise od.OpenDotaLimit("лимит заказов")
+
+        now = int(__import__("time").time()) - 3600
+
+        def get(path, ttl=0):
+            if "/matches?" in path:
+                return [{**row(1), "start_time": now}, {**row(2), "start_time": now}]
+            if path.startswith("matches/"):
+                d = {**detail(int(path.split("/")[1])), "start_time": now, "version": None}
+                d["players"] = [{k: v for k, v in d["players"][0].items() if k not in ("lh_t", "gold_reasons")}]
+                return d  # неразобранный — сборщик закажет разбор
+            return {"profile": {"personaname": "Alex"}}
+
+        cfg = CFG
+        with TemporaryDirectory() as tmp, patch.object(collect, "DATA", tmp),                 patch.object(collect.od, "get", side_effect=get), patch.object(collect.od, "post", side_effect=post),                 redirect_stdout(io.StringIO()):
+            collect.collect_player(PLAYER, cfg, {}, {}, {}, {}, None)
+            snap = collect.load(Path(tmp) / "p1.json", {})
+        self.assertEqual(1, len(posts))  # после отказа заказов больше нет, но сбор дошёл до конца
+        self.assertEqual({1, 2}, {m["id"] for m in snap["matches"]})
 
     def test_main_exits_with_the_limit_message_and_no_traceback(self):
         import subprocess

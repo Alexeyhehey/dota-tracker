@@ -584,11 +584,16 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None, catalog_version=Non
     # recentMatches и список матчей могут обновиться в разное время.
     details = {}
     refetched = set()
+    # Лимит OpenDota исчерпан: остальные матчи упрутся в него же — докачка останавливается, но уже скачанное
+    # сохраняется в снимок, а исключение уходит наверх только после записи (иначе следующий прогон качал бы заново).
+    limit = None
+    can_post = True  # 429 на заказ разбора гасит только заказы этого прогона, сбор идёт дальше
     for mid in sorted(refetch - rows.keys()):
         try:
             detail = od.get("matches/%d" % mid)
-        except od.OpenDotaLimit:
-            raise  # лимит исчерпан: все остальные матчи упрутся в него же, прогон останавливается целиком
+        except od.OpenDotaLimit as exc:
+            limit = exc
+            break
         except Exception as exc:
             print("пропуск", mid, exc)
             continue
@@ -621,10 +626,13 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None, catalog_version=Non
         if not need or (mid not in refetch and fetched >= MAX_FETCH):
             continue
         fetched += 1
+        if limit is not None:
+            break
         try:
             updated = compact(details.get(mid) or od.get("matches/%d" % mid), row, I, by_id)
-        except od.OpenDotaLimit:
-            raise
+        except od.OpenDotaLimit as exc:
+            limit = exc
+            break
         except Exception as e:  # noqa: BLE001 — сохраняем lite и пробуем следующий матч
             print("пропуск", mid, e)
             continue
@@ -638,12 +646,13 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None, catalog_version=Non
         store[mid] = updated
         if mid in refetch:
             refetched.add(mid)
-        if not updated["parsed"] and recent and str(mid) not in state["req"]:
+        if can_post and not updated["parsed"] and recent and str(mid) not in state["req"]:
             try:
                 od.post("request/%d" % mid)
                 state["req"][str(mid)] = int(now)
-            except od.OpenDotaLimit:
-                raise
+            except od.OpenDotaLimit as exc:
+                can_post = False
+                print("разбор не заказан, лимит:", exc)
             except Exception as e:  # noqa: BLE001
                 print("разбор не заказан", mid, e)
     state["req"] = {k: v for k, v in state["req"].items() if now - v < 30 * 86400}
@@ -677,7 +686,14 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None, catalog_version=Non
         elif m.get("gpm") is not None:
             prev.append(m["gpm"])
 
-    prof = od.get("players/%d" % aid, ttl=PROFILE_TTL)
+    prof = None
+    if limit is None:
+        try:
+            prof = od.get("players/%d" % aid, ttl=PROFILE_TTL)
+        except od.OpenDotaLimit as exc:
+            limit = exc
+    if prof is None:  # профиль недоступен из-за лимита: последний из кэша, иначе медаль и имя из прежнего снимка
+        prof = od.cached("players/%d" % aid) or {}
     deaths_max = (cfg.get("goals") or {}).get("deaths_max", 4)
     heroes = {hid: hero_block(hid, hc, detailed[hid], (bench.get("heroes") or {}).get(hid), I, deaths_max,
                               *positions[hid])
@@ -694,11 +710,18 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None, catalog_version=Non
              if isinstance(info.get(src), str)}
     if shown:
         out["profile"] = shown
+    if not prof:
+        if (old.get("overview") or {}).get("mmr") is not None:
+            out["overview"]["mmr"] = old["overview"]["mmr"]
+        if old.get("profile"):
+            out["profile"] = old["profile"]
     if catalog_version is not None:  # ключ идёт после profile, как раньше; снимок пишется один раз
         out["catalog_version"] = catalog_version
     save(path, out)
     print("игрок %d: матчей %d, загружено деталей %d, разобрано %d" % (
         aid, len(matches), fetched, sum(1 for m in matches if m.get("parsed"))))
+    if limit is not None:
+        raise limit
     return out, refetched
 
 

@@ -1130,6 +1130,18 @@ class TestMigration6(unittest.TestCase):
     def answers(self, db):
         return {name: [tuple(r) for r in db.execute(sql, args)] for name, (sql, args) in self.QUERIES.items()}
 
+    def test_rerun_after_crash_before_version_write(self):
+        """Процесс умер между записью индексов и user_version: повтор миграции 6 не должен ронять старт."""
+        with tempfile.TemporaryDirectory() as d:
+            db = dbm.connect(os.path.join(d, "a.db"))
+            try:
+                dbm.migrate(db)
+                db.execute("PRAGMA user_version=%d" % (len(dbm.MIGRATIONS) - 1))
+                dbm.migrate(db)
+                self.assertEqual(len(dbm.MIGRATIONS), db.execute("PRAGMA user_version").fetchone()[0])
+            finally:
+                db.close()
+
     def test_from_v5_with_data(self):
         with tempfile.TemporaryDirectory() as d:
             db = dbm.connect(os.path.join(d, "a.db"))

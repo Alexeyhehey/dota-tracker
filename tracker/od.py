@@ -70,7 +70,8 @@ def _start_cooldown(headers):
                         % time.strftime("%d.%m %H:%M", time.gmtime(until)))
 
 
-def _req(url, method="GET", timeout=60):
+def _req(url, method="GET", timeout=60, cooldown=True):
+    """cooldown=False — упрямый 429 не ставит общую паузу (заказ разбора: у него свой лимит), только исключение."""
     _check_cooldown()
     limited = 0
     for attempt in range(4):
@@ -94,6 +95,8 @@ def _req(url, method="GET", timeout=60):
                 # (раньше каждый из 150 матчей тратил по 4 вызова и минуте пауз), а следующие прогоны выходят сразу.
                 left = _day_left(e.headers)
                 if limited >= LIMIT_RETRIES or (left is not None and left <= 0):
+                    if not cooldown:
+                        raise OpenDotaLimit("OpenDota: 429 на %s, общая пауза не ставится" % url.split("?")[0])
                     _start_cooldown(e.headers)
                 time.sleep(LIMIT_PAUSE * 2 ** limited)
                 limited += 1
@@ -142,8 +145,18 @@ def get(path, ttl=0):
     return data
 
 
+def cached(path):
+    """Последний ответ get(path, ttl) из кэша независимо от возраста; None — нет или битый. Без сети."""
+    fn = os.path.join(CACHE, urllib.parse.quote(path, safe="")[:150] + ".json")
+    try:
+        with open(fn, encoding="utf-8") as f:
+            return json.load(f)
+    except (ValueError, OSError):
+        return None
+
+
 def post(path):
-    return _req(API + path, "POST")
+    return _req(API + path, "POST", cooldown=False)
 
 
 def explorer(sql):

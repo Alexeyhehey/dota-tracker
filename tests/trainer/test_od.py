@@ -112,6 +112,18 @@ class LimitTest(unittest.TestCase):
         self.assertEqual(1, data["strikes"])
         self.assertAlmostEqual(time.time() + od.COOLDOWN_BASE, data["until"], delta=5)
 
+    def test_429_on_parse_request_does_not_pause_everyone(self):
+        with self.refuse():
+            with self.assertRaises(od.OpenDotaLimit):
+                od.post("request/1")
+        self.assertFalse(os.path.exists(self.cooldown))  # заказ разбора не ставит общую паузу сбору всех игроков
+
+    def test_cached_returns_last_answer_regardless_of_age(self):
+        self.assertIsNone(od.cached("players/1"))
+        with patch.object(od, "_req", return_value={"rank_tier": 55}):
+            od.get("players/1", ttl=60)
+        self.assertEqual({"rank_tier": 55}, od.cached("players/1"))
+
     def test_next_calls_exit_without_network_until_cooldown_ends(self):
         with self.refuse():
             with self.assertRaises(od.OpenDotaLimit):
