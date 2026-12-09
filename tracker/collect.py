@@ -580,6 +580,8 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None):
     for mid in sorted(refetch - rows.keys()):
         try:
             detail = od.get("matches/%d" % mid)
+        except od.OpenDotaLimit:
+            raise  # лимит исчерпан: все остальные матчи упрутся в него же, прогон останавливается целиком
         except Exception as exc:
             print("пропуск", mid, exc)
             continue
@@ -614,6 +616,8 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None):
         fetched += 1
         try:
             updated = compact(details.get(mid) or od.get("matches/%d" % mid), row, I, by_id)
+        except od.OpenDotaLimit:
+            raise
         except Exception as e:  # noqa: BLE001 — сохраняем lite и пробуем следующий матч
             print("пропуск", mid, e)
             continue
@@ -631,6 +635,8 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None):
             try:
                 od.post("request/%d" % mid)
                 state["req"][str(mid)] = int(now)
+            except od.OpenDotaLimit:
+                raise
             except Exception as e:  # noqa: BLE001
                 print("разбор не заказан", mid, e)
     state["req"] = {k: v for k, v in state["req"].items() if now - v < 30 * 86400}
@@ -770,6 +776,8 @@ def main():
     else:
         try:
             bench = update_bench(cfg, force="--bench" in sys.argv)
+        except od.OpenDotaLimit:
+            raise
         except Exception as e:  # noqa: BLE001
             print("эталоны не обновлены:", e)
             bench = load(os.path.join(DATA, "bench.json"), {})
@@ -807,4 +815,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except od.OpenDotaLimit as exc:  # без трассировки: сервер кладёт хвост stderr в ошибку задачи
+        sys.exit(str(exc))
