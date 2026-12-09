@@ -1013,6 +1013,33 @@ function voteBlock(id, mine) {
   return box;
 }
 
+/* ---------- обезличенная статистика ---------- */
+// Только вид события и поля из белого списка сервера; браузер с «Не отслеживать» ничего не шлёт.
+const VISIT_EVERY = 30 * 60 * 1000;
+const VISIT_SECTIONS = ["home", "match", "hero", "draft", "account"];
+const goalsSent = new Set();
+const visitsSent = new Map();  // раздел -> время: если localStorage недоступен, помним хотя бы на время страницы
+const noTrack = () => globalThis.navigator?.doNotTrack === "1";
+function usage(kind, props) {
+  if (!S.server || noTrack()) return;
+  post("/api/usage", { kind, ...props }).catch(() => {});
+}
+function visit(route) {
+  if (!VISIT_SECTIONS.includes(route)) return;
+  const key = "dt_visit:" + route, now = Date.now();
+  const last = Math.max(Number(lsGet(key)) || 0, visitsSent.get(route) || 0);
+  if (!S.server || noTrack() || (now - last < VISIT_EVERY && now >= last)) return;
+  lsSet(key, String(now));
+  visitsSent.set(route, now);
+  usage("visit", { section: route, mode: detailed() ? "detailed" : "simple" });
+}
+function goalShown(matchId, rule) {
+  const key = matchId + ":" + rule;
+  if (goalsSent.has(key) || !Number.isSafeInteger(Number(matchId))) return;
+  goalsSent.add(key);
+  usage("goal_shown", { match_id: Number(matchId), rule_id: rule });
+}
+
 /* ---------- линейный график (SVG) ---------- */
 const NS = "http://www.w3.org/2000/svg";
 function sv(tag, attrs, text) {
@@ -1139,7 +1166,7 @@ function viewHome() {
     root.append(add(h("section", "panel overview-latest"),
       add(h("div", "overview-latest-head"), add(h("div"), h("h2", null, t("home.last")), summary),
         link("#/match/" + latest.id, t("home.open"), "btn")),
-      goalCard(reviewOf(latest).goal, t("home.inthis"))));
+      goalCard(reviewOf(latest).goal, t("home.inthis"), latest.id)));
   }
   const card = h("section", "panel");
   const top = h("div", "mmr");
@@ -1684,20 +1711,20 @@ function nextMatchGoal(m, concerns) {
     if (id === "R-DEATHS" && Number.isFinite(m.d) && m.d > 0) {
       const personal = S.p.heroes?.[m.hero]?.goals?.find((g) => g.key === "d")?.target;
       const target = Number.isInteger(personal) && personal >= 0 && personal < m.d ? personal : m.d - 1;
-      return { now: m.d, target, text: t("ng.deaths", { n: target }) };
+      return { rule: id, now: m.d, target, text: t("ng.deaths", { n: target }) };
     }
     const minute = FARM_CHECKPOINT.exec(id)?.[1];
     if (minute && Number.isFinite(ev?.pro_p50)) {
       const target = Math.ceil(ev.pro_p50);
-      return { now: m.lh5?.[minute / 5 - 1], target, text: t("ng.farm", { n: target, m: minute }) };
+      return { rule: id, now: m.lh5?.[minute / 5 - 1], target, text: t("ng.farm", { n: target, m: minute }) };
     }
     if ((id === "R-CORE" || id === "R-BOOTS") && ev?.item && Number.isFinite(ev.pro_median)) {
-      return { now: m.buys?.[ev.item], target: ev.pro_median,
+      return { rule: id, now: m.buys?.[ev.item], target: ev.pro_median,
         text: t("ng.item", { item: itemName(ev.item), n: fmt(ev.pro_median) }) };
     }
     if (id === "R-GPM" && Number.isFinite(ev?.baseline)) {
       const target = Math.ceil(ev.baseline);
-      return { now: m.gpm, target, text: t("ng.gpm", { n: target }) };
+      return { rule: id, now: m.gpm, target, text: t("ng.gpm", { n: target }) };
     }
   }
   if (Number.isFinite(m.d)) {
@@ -1734,7 +1761,8 @@ function reviewOf(m) {
 }
 
 // Знак продукта: одна цель, число «сейчас → цель» и полоска, насколько до неё близко.
-function goalCard(goal, nowLabel) {
+function goalCard(goal, nowLabel, matchId) {
+  if (goal.rule && matchId != null && own()) goalShown(matchId, goal.rule);
   const box = add(h("div", "match-next-goal"), h("h3", null, t("goalcard.title")), h("p", "goal-say", goal.text));
   if (Number.isFinite(goal.now) && Number.isFinite(goal.target) && goal.now !== goal.target) {
     box.append(add(h("div", "goal-pair num"),
@@ -1747,7 +1775,7 @@ function goalCard(goal, nowLabel) {
 
 function matchReview(section, m) {
   const { farm, purchases, observed, goal } = reviewOf(m);
-  section.append(goalCard(goal, t("home.inthis")));
+  section.append(goalCard(goal, t("home.inthis"), m.id));
   if (observed.length) {
     section.append(add(h("ul", "review-observations"), ...observed.map((item) => h("li", null, item))));
     if (!farm || !purchases) {
@@ -2638,6 +2666,7 @@ function render(moveFocus = false, keepScroll = false) {
   }
   app.textContent = "";
   app.append(view);
+  visit(route);
   if (!keepScroll) window.scrollTo(0, 0);
   const name = S.p.profile?.name;
   document.title = "DotaImprove — " + (name ? name + " — " : "") + t("title." + (["hero", "matches", "match", "draft", "ab", "account"]

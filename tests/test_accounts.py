@@ -61,7 +61,7 @@ class TestMigration4(unittest.TestCase):
                 db.execute("INSERT INTO devices(token_hash, user_id, name, created) VALUES ('d', 1, 'ПК', 5)")
                 db.execute("INSERT INTO votes(user_id, match_id, exp, value, t) VALUES (1, 1, 'e', 'A', 1)")
                 dbm.migrate(db)
-                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], len(dbm.MIGRATIONS))
                 u = db.execute("SELECT * FROM users").fetchone()
                 self.assertEqual((u["name"], u["config_json"]), ("x", '{"mmr_anchor": 3000}'))
                 self.assertEqual((u["role"], u["visibility"], u["lang"], u["plan"]), ("player", "public", "ru", "free"))
@@ -293,8 +293,9 @@ class TestDeleteExportPurge(DbCase):
         self.assertEqual(self.count("jobs", "kind='followup'"), 0)
 
     def test_purge_also_clears_usage_if_present(self):
-        self.db.execute("CREATE TABLE usage (account_id INTEGER, kind TEXT)")
-        self.db.execute("INSERT INTO usage VALUES (?, 'x'), (1, 'y')", (AID,))
+        # таблица usage теперь настоящая (миграция 5): строки игрока по user_id, чужие остаются
+        self.db.execute("INSERT INTO usage(user_id, day, kind) VALUES (?, 1, 'visit'), (999, 1, 'visit')",
+                        (self.user["id"],))
         accounts.request_delete(self.db, self.user, 1000)
         accounts.purge(self.cfg, self.db, AID, now=10 ** 7)
         self.assertEqual(self.count("usage"), 1)
@@ -489,11 +490,14 @@ class TestApi(ServerCase):
 
     def test_forwarded_address_only_with_trust_proxy(self):
         self.db.execute("DELETE FROM limits")
-        h = {"X-Forwarded-For": "198.51.100.1"}
+        h = {"X-Real-IP": "198.51.100.1"}
         starts = lambda hdr: self.send("POST", "/api/v1/device/start", {}, hdr)[0]  # noqa: E731
         self.assertEqual([starts(h) for _ in range(6)][-1], 429)  # без доверия заголовку — один адрес
         self.srv.cfg.trust_proxy = True
-        self.assertEqual(starts({"X-Forwarded-For": "1.2.3.4, 198.51.100.2"}), 200)
+        self.assertEqual(starts({"X-Real-IP": "198.51.100.2"}), 200)  # за прокси — свой счётчик у каждого адреса
+        self.assertEqual([starts({"X-Real-IP": "198.51.100.3"}) for _ in range(6)][-1], 429)
+        # X-Forwarded-For прокси площадки не ставит: подделанный заголовок не даёт нового счётчика
+        self.assertEqual(starts({"X-Real-IP": "198.51.100.3", "X-Forwarded-For": "203.0.113.50"}), 429)
         self.assertEqual(app.config({"DT_TRUST_PROXY": "1"}).trust_proxy, True)
         self.assertEqual(app.config({}).trust_proxy, False)
 

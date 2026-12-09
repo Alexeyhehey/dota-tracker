@@ -20,6 +20,14 @@ class Unlinked(Exception):
     """Сервер не признал токен: приложение нужно привязать заново."""
 
 
+class Rejected(OSError):
+    """Сервер отверг запрос (4xx, кроме 401): повтор того же запроса не поможет."""
+
+    def __init__(self, code):
+        super().__init__("сервер ответил %d" % code)
+        self.code = code
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -97,6 +105,8 @@ def call(base_url, token_path, path, body, post=post):
     if code == 401:
         forget(token_path)
         raise Unlinked("сервер отозвал привязку")
+    if 400 <= code < 500:
+        raise Rejected(code)
     if code != 200:
         raise OSError("сервер ответил %d" % code)
     return reply

@@ -72,6 +72,7 @@ class Installed:
         self.pending = None
         self.exit_code = 0
         self.messages = queue.SimpleQueue()
+        self.stats = None   # stats.Stats, если оверлей её завёл: итог обновлений и их ошибки
 
     def check_updates(self, manual=False):
         if self.checking or self.pending:
@@ -88,20 +89,55 @@ class Installed:
             try:
                 version = self.check(self.root, self.manifest, channel="stable", keys=self.keys, current=VERSION)
                 self.messages.put(("download", (version, manual)))
-            except (OSError, ValueError):
+            except (OSError, ValueError) as exc:
+                if self.stats is not None:
+                    self.stats.error("update", exc)
                 self.messages.put(("download", (None, manual)))
 
         threading.Thread(target=work, daemon=True, name="stable-update").start()
 
+    def report_updates(self, before):
+        """Один раз после старта: успех или откат обновления — в статистику (если она включена)."""
+        if self.stats is None:
+            return
+        path = self.profile / "updates_reported.json"
+        try:
+            seen = json.loads(path.read_text(encoding="utf-8"))
+            seen = seen if isinstance(seen, list) else []
+        except (OSError, ValueError):
+            seen = []
+        events, seen = update_events(before, seen)
+        for old, new, ok in events:
+            self.stats.update(old, new, ok)
+        try:
+            path.write_text(json.dumps(seen), encoding="utf-8")
+        except OSError:
+            pass
+
     def tick(self, idle):
         now = self.clock()
         if not self.healthy and now - self.started >= HEALTHY_AFTER:
+            before = launcher.load_state(self.root)
             launcher.accept_healthy(self.root, VERSION)
             self.healthy = True
+            self.report_updates(before)
         if now >= self.next_check and not self.pending and not self.checking:
             self.check_updates()
         if self.pending and self.healthy and idle:
             self.exit_code = launcher.RESTART
+
+
+def update_events(before, seen):
+    """Итоги обновлений для статистики: [(старая, новая, успех)] и обновлённый список уже отправленных провалов.
+    Успех — эта версия была кандидатом и прожила минуту; провал — версия попала в bad (лаунчер откатил)."""
+    events = []
+    if before.get("pending") == VERSION and before.get("current") not in (None, VERSION):
+        events.append((before["current"], VERSION, True))
+    bad = [v for v in before.get("bad") or [] if isinstance(v, str)]
+    for version in bad:
+        if version not in seen and version != VERSION:
+            events.append((VERSION, version, False))
+    return events, sorted(set(seen) | set(bad))
 
 
 def dota_configured(port, token, dirs=None):
@@ -187,6 +223,8 @@ def panel_view(st):
          "text": i18n.t("win.row.capture.text")},
         {"kind": "toggle", "key": "winprob", "title": i18n.t("win.row.winprob"), "on": form["winprob"],
          "text": i18n.t("win.row.winprob.text")},
+        {"kind": "toggle", "key": "usage", "title": i18n.t("win.row.usage"), "on": form.get("usage", True),
+         "text": i18n.t("win.row.usage.text")},
         {"kind": "stepper", "key": "font", "title": i18n.t("win.row.font"), "value": str(form["font"]),
          "down": form["font"] > low_f, "up": form["font"] < high_f},
         {"kind": "stepper", "key": "alpha", "title": i18n.t("win.row.alpha"), "value": i18n.t("win.pct", n=alpha),
@@ -247,7 +285,7 @@ class Panel:
         self.notes = {"steam": i18n.t("win.note.steam")}
         self.gsi_text = i18n.t("win.waiting")
         self.dota_ok = dota_configured(client.settings["gsi_port"], client.gsi_token)
-        self.form = {key: client.settings[key] for key in ("capture", "winprob", "font", "alpha")}
+        self.form = {key: client.settings[key] for key in ("capture", "winprob", "usage", "font", "alpha")}
         self.at_start = dict(self.form)
         self.window = tk.Toplevel(root)
         self.window.title("DotaImprove")
@@ -277,7 +315,8 @@ class Panel:
     # --- состояние ---
     def state(self):
         return {"profile": self.profile, "busy": self.busy, "dota_ok": self.dota_ok, "gsi": self.gsi_text,
-                "notes": self.notes, "form": self.form, "restart": self.form != self.at_start,
+                "notes": self.notes, "form": self.form,
+                "restart": any(self.form[k] != self.at_start[k] for k in self.form if k != "usage"),  # usage — сразу
                 "idle": self.idle(), "checking": self.client.checking, "pending": self.client.pending,
                 "version": VERSION, "matchend": self.matchend.status() if self.matchend else None,
                 "lang": i18n.lang(), "overlay_tip": getattr(self, "overlay_tip", False)}

@@ -968,6 +968,95 @@ test("Строки кабинета идут через t(ключ)", () => {
   for (const key of ["vis.title", "pool.title", "data.title", "del.ask", "pool.max"]) assert.ok(src.includes('t("' + key + '"'), key);
 });
 
+/* ---------- этап 3: обезличенная статистика ---------- */
+function withNavigator(value, fn) {
+  const old = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { value, configurable: true, writable: true });
+  global.window = { scrollTo() {} };
+  return Promise.resolve().then(fn).finally(() => {
+    delete global.window;
+    if (old) Object.defineProperty(globalThis, "navigator", old); else delete globalThis.navigator;
+  });
+}
+const usageCalls = (t) => t.calls.filter((c) => c.url === "/api/usage").map((c) => c.body);
+
+test("Статистика — visit раз в 30 минут на раздел, с режимом; только поля белого списка", async () => {
+  await withNavigator({ doNotTrack: null }, async () => {
+    const t = await server(me);
+    t.location.hash = "#/hero/67";
+    t.render();
+    t.render();
+    t.location.hash = "#/matches";  // раздела нет в белом списке
+    t.render();
+    t.location.hash = "";
+    t.render();
+    assert.deepEqual(usageCalls(t), [{ kind: "visit", section: "hero", mode: "detailed" },
+      { kind: "visit", section: "home", mode: "detailed" }]);
+    const realNow = Date.now;
+    Date.now = () => realNow() + 31 * 60 * 1000;  // прошла 31 минута
+    try {
+      t.location.hash = "#/hero/67";
+      t.render();
+    } finally { Date.now = realNow; }
+    assert.equal(usageCalls(t).length, 3);
+  });
+});
+
+test("Статистика — без localStorage (приватный режим) visit помнится в памяти страницы", async () => {
+  await withNavigator({ doNotTrack: null }, async () => {
+    const t = await server(me);
+    const set = t.stored.set.bind(t.stored);
+    t.stored.set = (k, v) => { if (String(k).startsWith("dt_visit:")) throw new Error("QuotaExceededError"); return set(k, v); };
+    const realNow = Date.now;
+    let now = realNow();
+    Date.now = () => now;
+    try {
+      t.location.hash = "#/hero/67";
+      t.render();
+      t.render();
+      t.render();
+      assert.equal(usageCalls(t).length, 1);
+      now += 29 * 60 * 1000;
+      t.render();
+      assert.equal(usageCalls(t).length, 1);
+      now += 2 * 60 * 1000;
+      t.render();
+      assert.equal(usageCalls(t).length, 2);
+    } finally { Date.now = realNow; }
+  });
+});
+
+test("Статистика — «Не отслеживать» и статический сайт: ни одного события", async () => {
+  await withNavigator({ doNotTrack: "1" }, async () => {
+    const t = await server(me);
+    t.render();
+    t.viewMatch("1");
+    assert.deepEqual(usageCalls(t), []);
+  });
+  await withNavigator({ doNotTrack: null }, async () => {
+    const t = setup();
+    await t.loadMe();
+    t.render();
+    assert.deepEqual(usageCalls(t), []);
+  });
+});
+
+test("Статистика — goal_shown один раз на свою цель; на чужой странице не шлётся", async () => {
+  await withNavigator({ doNotTrack: null }, async () => {
+    const t = await server(me);
+    Object.assign(t.S.p.matches[0], { d: 9, flags: [{ id: "R-DEATHS", sev: "bad", text: "9 смертей" }] });
+    t.viewMatch("1");
+    t.viewMatch("1");
+    t.viewHome();
+    assert.deepEqual(usageCalls(t), [{ kind: "goal_shown", match_id: 1, rule_id: "R-DEATHS" }]);
+    const other = await server(me);
+    other.S.player = { account_id: 8 };
+    Object.assign(other.S.p.matches[0], { d: 9, flags: [{ id: "R-DEATHS", sev: "bad", text: "9 смертей" }] });
+    other.viewMatch("1");
+    assert.deepEqual(usageCalls(other), []);
+  });
+});
+
 /* ---------- язык: русский и английский ---------- */
 const CYR = /[А-Яа-яЁё]/;
 const placeholders = (text) => (String(text).match(/\{\w+\}/g) || []).sort().join();
@@ -1052,7 +1141,8 @@ test("Язык — переключатель RU/EN: язык страницы, 
     assert.equal(t.document.documentElement.lang, "en");
     assert.equal(t.stored.get("dt_lang"), "en");
     assert.match(t.document.cookie, /^lang=en;/);
-    assert.deepEqual(t.calls.at(-1), { url: "/api/me/settings", method: "PUT", body: { lang: "en" } });
+    // после перерисовки может уйти и событие статистики visit — смотрим последний запрос кабинета
+    assert.deepEqual(t.calls.filter((c) => c.url !== "/api/usage").at(-1), { url: "/api/me/settings", method: "PUT", body: { lang: "en" } });
     assert.equal(t.S.me.lang, "en");
     assert.equal(button(t.byId.acct, "EN").attrs["aria-pressed"], "true");
   } finally { delete global.window; }

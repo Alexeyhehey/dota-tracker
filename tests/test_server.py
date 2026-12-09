@@ -351,6 +351,9 @@ class TestSession(ServerCase):
     def test_healthz(self):
         jobs.enqueue(self.db, "sync", "1")
         self.assertEqual(self.req("/healthz")[2], b"ok queued=1\n")
+        echo = self.req("/healthz?headers=1", headers={"X-Forwarded-For": "203.0.113.7"})[2].decode()
+        self.assertIn("X-Forwarded-For: 203.0.113.7", echo)  # только свои заголовки запросившего
+        self.assertIn("peer: 127.0.0.1", echo)
 
 
 class TestStatic(ServerCase):
