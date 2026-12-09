@@ -24,7 +24,7 @@ def _enum(*values):
 
 
 def _match(pattern):
-    return lambda v: type(v) is str and bool(pattern.match(v))
+    return lambda v: type(v) is str and bool(pattern.fullmatch(v))  # fullmatch: «$» пропустил бы перевод строки в конце
 
 
 def _bool(v):
@@ -96,7 +96,7 @@ def goal_of(m, personal_deaths=None):
             return _num(m.get("d"))
         if rid == "R-GPM":
             return _num(m.get("gpm"))
-        minute = FARM.match(rid or "")
+        minute = FARM.fullmatch(rid or "")
         if minute:
             return farm and _lh_at(m, minute.group(1)) is not None
         return purchases and rid in ("R-CORE", "R-BOOTS") and _num(buys.get(ev.get("item")))
@@ -108,7 +108,7 @@ def goal_of(m, personal_deaths=None):
         if rid == "R-DEATHS" and _num(m.get("d")) and m["d"] > 0:
             ok = type(personal_deaths) is int and 0 <= personal_deaths < m["d"]
             return {"rule_id": rid, "kind": "d", "target": personal_deaths if ok else m["d"] - 1}
-        minute = FARM.match(rid)
+        minute = FARM.fullmatch(rid)
         if minute and _num(ev.get("pro_p50")):
             return {"rule_id": rid, "kind": "lh", "minute": int(minute.group(1)), "target": math.ceil(ev["pro_p50"])}
         if rid in ("R-CORE", "R-BOOTS") and ev.get("item") and _num(ev.get("pro_median")):

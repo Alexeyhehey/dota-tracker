@@ -41,6 +41,23 @@ class TestSetting(unittest.TestCase):
         self.assertEqual((row["kind"], row["title"], row["on"]), ("toggle", "Отправлять обезличенную статистику", False))
 
 
+    def test_one_switch_turns_off_match_end_too(self):
+        """Одно согласие: usage=false выключает и статистику, и сообщение о конце матча."""
+        with tempfile.TemporaryDirectory() as d:
+            token = os.path.join(d, "token")
+            with open(token, "w", encoding="utf-8") as f:
+                f.write("t")
+            client = SimpleNamespace(server="https://x", token_path=token, profile=Path(d),
+                                     settings={"usage": False})
+            reporter, usage, _ = overlay.server_senders(client, "0.2.0", False, False)
+            with unittest.mock.patch.object(overlay.matchend.account, "linked", return_value=True):
+                self.assertFalse(reporter._ready())
+                self.assertFalse(usage.enabled())
+                client.settings["usage"] = True
+                self.assertTrue(reporter._ready())
+                self.assertTrue(usage.enabled())
+
+
 class TestQueue(unittest.TestCase):
     def test_call_rejected_is_oserror(self):
         def post(code):

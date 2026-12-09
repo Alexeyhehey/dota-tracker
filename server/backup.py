@@ -15,6 +15,8 @@ import time
 KEEP = {"db": 7, "tar.gz": 2}
 TAR_EVERY = 7 * 86400
 MB = 1024 * 1024
+TAR_RATIO = 0.3     # оценка сжатия JSON игроков в tar.gz, пока прошлого архива нет (на деле в 5–8 раз)
+TAR_MARGIN = 1.2    # прошлый архив + 20 % на рост данных
 STAMP = re.compile(r"^dota-(\d{8}-\d{6})\.(db|tar\.gz)$")
 
 
@@ -80,6 +82,35 @@ def make_room(out, ext, need, min_free, max_bytes, disk_usage=shutil.disk_usage)
     return True
 
 
+def clean_tmp(out):
+    """Недописанные копии (сбой посреди записи, перезапуск) удаляются: иначе их не видит ротация, а место они
+    занимают и могут навсегда вытолкнуть папку за предел."""
+    for name in os.listdir(out):
+        if name.endswith(".tmp"):
+            _remove(out, name)
+
+
+def tar_estimate(out, dirs):
+    """Сколько места займёт новый архив: прошлый архив с запасом, а без него — доля несжатого."""
+    tars = copies(out, "tar.gz")
+    if tars:
+        return int(os.path.getsize(os.path.join(out, tars[-1])) * TAR_MARGIN)
+    return int(sum(_size(d) for d in dirs) * TAR_RATIO)
+
+
+def _write(tmp, path, fn):
+    """fn(tmp) пишет копию во временный файл; сбой стирает его и пробрасывает ошибку, успех — переименовывает."""
+    try:
+        fn(tmp)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def tar_due(out, now):
     """Архив игроков нужен раз в неделю: свежего (моложе TAR_EVERY без часа запаса) нет."""
     tars = copies(out, "tar.gz")
@@ -95,6 +126,7 @@ def make(cfg, db=None, key=None, run=None, now=None, env=os.environ, disk_usage=
     now = int(now if now is not None else time.time())
     out = folder(cfg)
     os.makedirs(out, exist_ok=True)
+    clean_tmp(out)
     min_free, max_bytes = limits(env)
     stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(now))
     status = {"t": now, "db": None, "tar": None, "skipped": []}
@@ -107,28 +139,37 @@ def make(cfg, db=None, key=None, run=None, now=None, env=os.environ, disk_usage=
     need = sum(_size(p) for p in (cfg.db, cfg.db + "-wal") if os.path.exists(p))
     if make_room(out, "db", need, min_free, max_bytes, disk_usage):
         path = os.path.join(out, "dota-%s.db" % stamp)
-        for p in (path, path + ".tmp"):
-            if os.path.exists(p):
-                os.unlink(p)
-        src = sqlite3.connect(cfg.db, timeout=30)
-        try:
-            src.execute("VACUUM INTO ?", (path + ".tmp",))
-        finally:
-            src.close()
-        os.replace(path + ".tmp", path)
+        if os.path.exists(path):
+            os.unlink(path)
+
+        def vacuum(tmp):
+            src = sqlite3.connect(cfg.db, timeout=30)
+            try:
+                src.execute("VACUUM INTO ?", (tmp,))
+            finally:
+                src.close()
+        _write(path + ".tmp", path, vacuum)
         status["db"] = path
     else:
         skip("копия базы", need)
     if tar_due(out, now):
         dirs = player_dirs(cfg)
-        need = sum(_size(d) for d in dirs)  # сверху: сжатый архив меньше
+        need = tar_estimate(out, dirs)
         if make_room(out, "tar.gz", need, min_free, max_bytes, disk_usage):
             path = os.path.join(out, "dota-%s.tar.gz" % stamp)
-            with tarfile.open(path + ".tmp", "w:gz") as tar:
-                for d in dirs:
-                    tar.add(d, arcname=os.path.basename(d))
-            os.replace(path + ".tmp", path)
-            status["tar"] = path
+
+            def pack(tmp):
+                with tarfile.open(tmp, "w:gz") as tar:
+                    for d in dirs:
+                        tar.add(d, arcname=os.path.basename(d))
+            _write(path + ".tmp", path, pack)
+            # оценка могла ошибиться: проверяем по факту, не влез — удаляем новый архив, прежний остаётся
+            if disk_usage(out).free < min_free or _size(out) > max_bytes:
+                real = os.path.getsize(path)
+                _remove(out, os.path.basename(path))
+                skip("архив папок игроков", real)
+            else:
+                status["tar"] = path
         else:
             skip("архив папок игроков", need)
     if status["skipped"]:

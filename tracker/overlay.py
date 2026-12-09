@@ -114,6 +114,25 @@ def publish_after_game(match_id):
 ERROR_SINK = None  # stats.Stats.error в установленном клиенте: место и класс ошибки — в статистику
 
 
+def server_senders(client, version, picks_on, chance_on):
+    """Отправители установленного клиента: конец матча (matchend.Reporter) и статистика (stats.Stats).
+    Оба слушают одну настройку usage (бывшая live_events) — это одно согласие игрока на отправку.
+    Возвращает (reporter, stats, ender) — ender вызывается моделью в конце матча."""
+    import stats
+    enabled = lambda: client.settings.get("usage", True)  # noqa: E731
+    reporter = matchend.Reporter(client.server, client.token_path, str(client.profile / "outbox.jsonl"), version,
+                                 enabled=enabled)
+    usage = stats.Stats(client.server, client.token_path, str(client.profile / "usage.jsonl"), version,
+                        enabled=enabled)
+
+    def ender(match_id):
+        reporter.report(match_id)
+        number = matchend.real_match(match_id)
+        if number is not None:
+            usage.overlay_match(number, picks_on, chance_on)
+    return reporter, usage, ender
+
+
 def log_error(where, exc):
     """Ошибка в цикле (GSI или окно): в .cache/overlay.log, не чаще раза в минуту на место, файл не растёт.
     Цикл при этом продолжает работать; под pythonw stderr нет, а спам в лог на каждый пакет ни к чему."""
@@ -1968,23 +1987,12 @@ def main():
     reporter = ender = None
     if client and not args.demo:  # установленный клиент сам сообщает серверу о конце матча
         from version import VERSION as client_version
-        import stats
-        reporter = matchend.Reporter(client.server, client.token_path,
-                                     str(client.profile / "outbox.jsonl"), client_version)
+        reporter, usage, ender = server_senders(client, client_version, screen_draft is not None, chance_on)
         reporter.flush()  # накопленное с прошлого раза
-        usage = stats.Stats(client.server, client.token_path, str(client.profile / "usage.jsonl"), client_version,
-                            enabled=lambda: client.settings.get("usage", True))
         usage.flush()
         client.stats = usage
         global ERROR_SINK
         ERROR_SINK = usage.error
-        picks_on = screen_draft is not None
-
-        def ender(match_id):
-            reporter.report(match_id)
-            number = matchend.real_match(match_id)
-            if number is not None:
-                usage.overlay_match(number, picks_on, chance_on)
     model = OverlayModel(screen_draft=screen_draft, publisher=publisher,
                          winprob_model=winprob.load() if chance_on else None,
                          ender=ender)

@@ -1018,6 +1018,7 @@ function voteBlock(id, mine) {
 const VISIT_EVERY = 30 * 60 * 1000;
 const VISIT_SECTIONS = ["home", "match", "hero", "draft", "account"];
 const goalsSent = new Set();
+const visitsSent = new Map();  // раздел -> время: если localStorage недоступен, помним хотя бы на время страницы
 const noTrack = () => globalThis.navigator?.doNotTrack === "1";
 function usage(kind, props) {
   if (!S.server || noTrack()) return;
@@ -1025,9 +1026,11 @@ function usage(kind, props) {
 }
 function visit(route) {
   if (!VISIT_SECTIONS.includes(route)) return;
-  const key = "dt_visit:" + route, now = Date.now(), last = Number(lsGet(key));
-  if (!S.server || noTrack() || (Number.isFinite(last) && now - last < VISIT_EVERY && now >= last)) return;
+  const key = "dt_visit:" + route, now = Date.now();
+  const last = Math.max(Number(lsGet(key)) || 0, visitsSent.get(route) || 0);
+  if (!S.server || noTrack() || (now - last < VISIT_EVERY && now >= last)) return;
   lsSet(key, String(now));
+  visitsSent.set(route, now);
   usage("visit", { section: route, mode: detailed() ? "detailed" : "simple" });
 }
 function goalShown(matchId, rule) {

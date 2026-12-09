@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 import time
 import unittest
+import unittest.mock
 from types import SimpleNamespace
 
 from server import admin, backup, db as dbm, devices, jobs, pipeline, usage
@@ -88,6 +89,12 @@ class TestClean(unittest.TestCase):
                          {"from": "0.2.0", "to": "0.2.1", "ok": True})
         self.assertEqual(usage.clean("overlay_match", {"match_id": 5, "picks": "yes", "winprob": False}),
                          {"match_id": 5, "winprob": False})
+
+    def test_trailing_newline_rejected(self):
+        self.assertIsNone(usage.clean("goal_shown", {"match_id": 1, "rule_id": "R-CS10\n"}))
+        self.assertIsNone(usage.clean("client_error", {"place": "gsi", "code": "KeyError\n"}))
+        self.assertEqual(usage.clean("client_error", {"place": "gsi", "code": "KeyError", "version": "0.2.1\n"}),
+                         {"place": "gsi", "code": "KeyError"})
 
     def test_spec_has_no_forbidden_fields(self):
         fields = {f for spec in usage.KINDS.values() for f in spec}
@@ -239,17 +246,24 @@ class TestBackup(DbCase):
     def test_folder_cap_removes_oldest_beyond_minimum(self):
         write(os.path.join(self.cfg.data, str(AID), "p%d.json" % AID), {"matches": [1]})
         out = self.fill(3, 1, 400 * 1024)  # 1,6 МБ старых копий при пределе папки 1 МБ
+        # прошлый архив маленький: новый оценивается по нему (×1,2) и не должен вытеснять лишние базы
+        with open(os.path.join(out, "dota-20270101-000000.tar.gz"), "wb") as f:
+            f.write(b"x" * 10 * 1024)
         st = backup.make(self.cfg, self.db, now=1_900_000_000, env={"DT_BACKUP_MAX_MB": "1"}, disk_usage=self.roomy)
         self.assertIsNotNone(st["db"])
         left = sorted(os.listdir(out))
         dbs = [n for n in left if n.endswith(".db")]
-        self.assertEqual(len(dbs), 2)  # две старейшие базы удалены, осталась самая свежая старая и новая
+        self.assertEqual(len(dbs), 3)  # удалена только старейшая база: этого хватило под новую копию и архив
         self.assertNotIn("dota-20270101-000000.db", dbs)
+        self.assertIsNotNone(st["tar"])
         self.assertLessEqual(sum(os.path.getsize(os.path.join(out, n)) for n in left), 1024 * 1024)
         self.assertTrue(any(n.endswith(".tar.gz") for n in left))  # минимум: один архив остаётся всегда
 
     def test_no_room_skips_player_archive_and_reports(self):
-        write(os.path.join(self.cfg.data, str(AID), "p%d.json" % AID), {"matches": [1] * 50000})
+        folder = os.path.join(self.cfg.data, str(AID))
+        os.makedirs(folder)
+        with open(os.path.join(folder, "replay.bin"), "wb") as f:  # не сжимается: архив выйдет ≈150 КБ
+            f.write(os.urandom(150 * 1024))
         out = self.fill(1, 1, 1000)
         db_need = sum(os.path.getsize(p) for p in (self.cfg.db, self.cfg.db + "-wal") if os.path.exists(p))
         # диск как настоящий: свободное убывает с каждой записью в папку копий
@@ -271,6 +285,47 @@ class TestBackup(DbCase):
         self.assertIsNone(st["db"])
         self.assertIn("копия базы пропущен", st["skipped"][0])
         self.assertEqual(len(backup.copies(out, "db")), 1)
+
+    def test_stale_tmp_is_removed_and_copies_resume(self):
+        """Сценарий рецензии: от сбоя осталась недописанная копия на 3 МБ при пределе папки 2 МБ."""
+        write(os.path.join(self.cfg.data, str(AID), "p%d.json" % AID), {"matches": [1]})
+        out = backup.folder(self.cfg)
+        os.makedirs(out)
+        for name in ("dota-20300101-000000.db.tmp", "dota-20300101-000000.tar.gz.tmp"):
+            with open(os.path.join(out, name), "wb") as f:
+                f.write(b"x" * 1536 * 1024)
+        st = backup.make(self.cfg, self.db, now=1_900_000_000, env={"DT_BACKUP_MAX_MB": "2"}, disk_usage=self.roomy)
+        self.assertEqual(st["skipped"], [])
+        self.assertTrue(st["db"] and st["tar"])
+        self.assertFalse([n for n in os.listdir(out) if n.endswith(".tmp")])
+
+    def test_failed_write_leaves_no_tmp(self):
+        write(os.path.join(self.cfg.data, str(AID), "p%d.json" % AID), {"matches": [1]})
+        real = backup.tarfile.open
+
+        def broken(path, mode):
+            tar = real(path, mode)
+            tar.add = lambda *a, **k: (_ for _ in ()).throw(OSError("файл игрока поменялся во время чтения"))
+            return tar
+        with unittest.mock.patch.object(backup.tarfile, "open", broken), self.assertRaises(OSError):
+            backup.make(self.cfg, self.db, now=1_900_000_000, env={}, disk_usage=self.roomy)
+        out = backup.folder(self.cfg)
+        self.assertEqual([n for n in os.listdir(out) if n.endswith(".tmp") or n.endswith(".tar.gz")], [])
+        self.assertEqual(len(backup.copies(out, "db")), 1)  # база успела записаться
+
+    def test_compressible_players_bigger_than_cap_still_archived(self):
+        """Несжатые данные игроков больше предела папки, а сжатый архив влезает — архив пишется."""
+        rows = [{"id": i, "hero": 67, "flags": [{"id": "R-DEATHS", "text": "Смертей много"}]} for i in range(20000)]
+        write(os.path.join(self.cfg.data, str(AID), "p%d.json" % AID), {"matches": rows})
+        raw = backup._size(os.path.join(self.cfg.data, str(AID)))
+        cap_mb = max(1, int(raw * 0.9) // (1024 * 1024))
+        self.assertGreater(raw, cap_mb * 1024 * 1024)
+        st = backup.make(self.cfg, self.db, now=1_900_000_000, env={"DT_BACKUP_MAX_MB": str(cap_mb)},
+                         disk_usage=self.roomy)
+        self.assertIsNotNone(st["tar"], st["skipped"])
+        self.assertLess(os.path.getsize(st["tar"]), raw * 0.3)
+        # следующая неделя: оценка — прошлый архив с запасом
+        self.assertEqual(backup.tar_estimate(backup.folder(self.cfg), []), int(os.path.getsize(st["tar"]) * 1.2))
 
     def test_failure_goes_to_queue_not_server(self):
         bad = SimpleNamespace(db=os.path.join(self.tmp, "nope", "x.db"), data=self.cfg.data)

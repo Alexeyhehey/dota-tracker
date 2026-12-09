@@ -992,10 +992,37 @@ test("Статистика — visit раз в 30 минут на раздел, 
     t.render();
     assert.deepEqual(usageCalls(t), [{ kind: "visit", section: "hero", mode: "detailed" },
       { kind: "visit", section: "home", mode: "detailed" }]);
-    t.stored.set("dt_visit:hero", String(Date.now() - 31 * 60 * 1000));
-    t.location.hash = "#/hero/67";
-    t.render();
+    const realNow = Date.now;
+    Date.now = () => realNow() + 31 * 60 * 1000;  // прошла 31 минута
+    try {
+      t.location.hash = "#/hero/67";
+      t.render();
+    } finally { Date.now = realNow; }
     assert.equal(usageCalls(t).length, 3);
+  });
+});
+
+test("Статистика — без localStorage (приватный режим) visit помнится в памяти страницы", async () => {
+  await withNavigator({ doNotTrack: null }, async () => {
+    const t = await server(me);
+    const set = t.stored.set.bind(t.stored);
+    t.stored.set = (k, v) => { if (String(k).startsWith("dt_visit:")) throw new Error("QuotaExceededError"); return set(k, v); };
+    const realNow = Date.now;
+    let now = realNow();
+    Date.now = () => now;
+    try {
+      t.location.hash = "#/hero/67";
+      t.render();
+      t.render();
+      t.render();
+      assert.equal(usageCalls(t).length, 1);
+      now += 29 * 60 * 1000;
+      t.render();
+      assert.equal(usageCalls(t).length, 1);
+      now += 2 * 60 * 1000;
+      t.render();
+      assert.equal(usageCalls(t).length, 2);
+    } finally { Date.now = realNow; }
   });
 });
 
