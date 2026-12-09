@@ -498,7 +498,9 @@ def catalog_pool(cfg, root, limit=5):
     Возвращает (версия, {hid: hcfg}, {hid: bench_h})."""
     folder, index = catalog_pack.load_current(root)
     if cfg.get("pool"):  # свой список игрока из кабинета: OpenDota не спрашиваем, роль — его или главная героя
-        return index["version"], *manual_pool(cfg["pool"], folder, index)
+        heroes, bench = manual_pool(cfg["pool"], folder, index)
+        if heroes:  # все его герои пропали из каталога — работаем как авто, а не с пустым конфигом
+            return index["version"], heroes, bench
     games, roles = {}, {}
     for p in cfg["players"]:
         q = "players/%d/matches?date=60&significant=0&project=hero_id&project=lane_role" % p["account_id"]

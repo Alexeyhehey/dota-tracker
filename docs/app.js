@@ -1574,7 +1574,7 @@ function dataPanel(box) {
       try {
         const r = await post("/api/me/export");
         if (!r.ok) throw new Error(r.status);
-        S.me.export = (await r.json()).export || { queued: true };
+        S.me.export = (await r.json()).export || { ...S.me.export, queued: true };
         msg(t("data.queued", "Готовим архив. Обновите страницу через минуту — здесь появится ссылка."));
         paintExport();
       } catch (err) {
@@ -1584,7 +1584,7 @@ function dataPanel(box) {
     });
     exp.append(b);
     if (e?.ready) exp.append(link("/api/me/export.zip", t("data.zip", "Архив готов — скачать (до {date})").replace("{date}", dt(e.until, true))));
-    else if (e?.queued) exp.append(h("span", "muted", t("data.wait", "Архив готовится…")));
+    if (e?.queued) exp.append(h("span", "muted", e.ready ? t("data.wait2", "Новый архив готовится…") : t("data.wait", "Архив готовится…")));
   };
   const paintDelete = () => {
     del.textContent = "";

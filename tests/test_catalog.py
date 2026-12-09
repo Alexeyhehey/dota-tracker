@@ -336,6 +336,12 @@ class PoolCase(unittest.TestCase):
         self.assertEqual((cfg["heroes"]["3"]["lane_role"], cfg["heroes"]["1"]["lane_role"]), (3, 1))
         self.assertEqual(list(read(os.path.join(data, "bench.json"))["heroes"]), ["3", "1"])
 
+    def test_manual_pool_all_gone_from_catalog_falls_back_to_auto(self):
+        self.cfg["pool"] = [{"hero_id": 7}, {"hero_id": 99}]
+        cat.write_json(self.cfg_path, self.cfg)
+        self.run_main(self.games({4: [1] * 9, 2: [3] * 2}))
+        self.assertEqual(list(read(self.cfg_path)["heroes"]), ["4", "2"])
+
     def test_empty_pool(self):
         data = self.run_main(self.games({7: [1] * 5}))
         self.assertEqual(read(self.cfg_path)["heroes"], {})

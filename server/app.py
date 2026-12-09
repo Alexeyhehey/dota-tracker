@@ -133,15 +133,19 @@ def _hash(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def login(db, steam_id, now, admins=()):
+def login(db, steam_id, now, admins=(), cfg=None):
     """Создаёт или обновляет пользователя, открывает сессию; возвращает токен для cookie.
-    Роль admin — только у Steam ID из DT_ADMIN_STEAM_IDS; вход в 7 дней после запроса на удаление отменяет его."""
+    Роль admin — только у Steam ID из DT_ADMIN_STEAM_IDS. Вход в 7 дней после запроса на удаление отменяет его;
+    позже — удаление уже обещано: данные стираются сразу, и вход начинает аккаунт с нуля."""
     role = "admin" if steam_id in admins else "player"
+    old = db.execute("SELECT deleted FROM users WHERE steam_id=?", (steam_id,)).fetchone()
+    if cfg is not None and old and old["deleted"] and old["deleted"] <= now - accounts.PURGE_AFTER:
+        accounts.purge(cfg, db, steam.account_id(steam_id), now=now)
     db.execute("INSERT INTO users(steam_id, account_id, created, last_seen, role) VALUES (?, ?, ?, ?, ?) "
                "ON CONFLICT(steam_id) DO UPDATE SET last_seen=excluded.last_seen, role=excluded.role",
                (steam_id, steam.account_id(steam_id), now, now, role))
     uid = db.execute("SELECT id FROM users WHERE steam_id=?", (steam_id,)).fetchone()[0]
-    accounts.undelete(db, uid)
+    accounts.undelete(db, uid, now)
     jobs.enqueue(db, "sync", str(steam.account_id(steam_id)), now=now)
     db.execute("DELETE FROM sessions WHERE expires < ?", (now,))
     token = secrets.token_urlsafe(32)
@@ -348,7 +352,7 @@ class Handler(BaseHTTPRequestHandler):
         if u is None:
             return self.send(401, b"login required\n")
         state = accounts.export_state(self.server.cfg, db, u["account_id"])
-        if not state or "ready" not in state:
+        if not state or not state.get("ready"):
             return self.send(404, b"not found\n")
         with open(accounts.export_path(self.server.cfg, u["account_id"]), "rb") as f:
             body = f.read()
@@ -357,7 +361,7 @@ class Handler(BaseHTTPRequestHandler):
             ("Content-Disposition", 'attachment; filename="dotaimprove-%d.zip"' % u["account_id"])])
 
     def callback(self, db, query):
-        if not accounts.allow(db, accounts.addr_key("login", self.addr()), 10, 60):
+        if not accounts.allow(db, accounts.addr_key(db, "login", self.addr()), 10, 60):
             return self.too_often()
         state, mine = query.get("state", [""])[0], self.token("login_state")
         params = {k: v[0] for k, v in query.items() if k.startswith("openid.")}
@@ -369,7 +373,7 @@ class Handler(BaseHTTPRequestHandler):
             sid = steam.verify(params, self.server.cfg.base_url, db, self.server.opener, state=state)
         except steam.LoginError:
             return self.send(403, "Вход не удался. Попробуйте ещё раз.\n".encode())
-        token = login(db, sid, int(time.time()), self.server.cfg.admins)
+        token = login(db, sid, int(time.time()), self.server.cfg.admins, self.server.cfg)
         code = device_code(self.token("login_device"))
         self.redirect("/link?code=" + code if code else "/", [self.cookie("sid", token, SESSION_TTL),
                       self.cookie("login_state", "", 0), self.cookie("login_device", "", 0)])
@@ -416,7 +420,7 @@ class Handler(BaseHTTPRequestHandler):
         if data is None:
             return self.send(400, b"bad request\n")
         if path == "/api/v1/device/start":
-            if not accounts.allow(db, accounts.addr_key("device_start", self.addr()), 5, 600, now):
+            if not accounts.allow(db, accounts.addr_key(db, "device_start", self.addr()), 5, 600, now):
                 return self.too_often()
             out = devices.start(db, data.get("name"), now)
             if out is None:
