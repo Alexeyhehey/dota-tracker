@@ -1,6 +1,5 @@
-/* Главная гостя (/ и /en). Поверх style.css: те же цвета и Inter. Золото — только целевое число, полоска цели и
-   главная кнопка. Карточка примера повторяет goalCard из app.js (.match-next-goal, .goal-pair, .goal-bar), но
-   здесь она одна плоскость без вложенной рамки. Шаг отступов — 4 px. */
+/* Главная гостя (/ и /en). Поверх style.css: те же цвета и Inter. Золото — только главная кнопка (и цель на
+   снимках страниц сайта). Главная показывает настоящие снимки (docs/shots), текста — минимум. Шаг отступов — 4 px. */
 .landing-page {
   --landing-width: 75rem;
   --landing-edge: clamp(1rem, 4vw, 2rem);
@@ -30,24 +29,27 @@
 :where(.landing) p { margin: 0; }
 .landing p, .landing dd { text-wrap: pretty; }
 
-/* Первый экран: текст и настоящая карточка цели рядом, по центру высоты окна. */
+/* Первый экран: текст слева, настоящий кадр игры с оверлеем справа. Нет кадра — текст на всю ширину. */
 .landing-hero {
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  gap: clamp(2.5rem, 6vw, 5rem);
-  min-height: min(calc(100svh - 176px), 680px);
-  padding-block: 48px 0;
+  gap: clamp(2.5rem, 5vw, 4rem);
+  padding-block: clamp(3rem, 6vw, 4.5rem) 0;
+}
+.landing-hero.has-shot {
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  min-height: min(calc(100svh - 160px), 640px);
 }
 .landing h1 {
   max-width: 15ch;
-  font-size: clamp(2.5rem, 4.6vw, 4rem);
+  font-size: clamp(2.5rem, 4.4vw, 3.75rem);
   font-weight: 600;
   letter-spacing: -.025em;
   line-height: 1.06;
   text-wrap: balance;
 }
-.landing-lead { max-width: 40ch; margin-top: 24px; font-size: 20px; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
+.landing-lead { max-width: 36ch; margin-top: 20px; font-size: 20px; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
 .landing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 32px; }
 .landing-actions .btn, .btn-quiet {
   display: inline-block; padding: 14px 24px; border-radius: 10px; font-size: 17px; font-weight: 600; line-height: 1.25;
@@ -60,76 +62,46 @@
 .btn-quiet:hover { border-color: var(--muted); background: var(--panel-2); text-decoration: none; }
 .landing-need { margin-top: 16px; font-size: 15px; color: var(--muted); }
 
-/* Пример: настоящий матч и цель на следующую игру — знак продукта, крупно. */
-.landing-example {
-  padding: clamp(20px, 3vw, 32px);
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--panel);
-}
-.example-head { display: flex; align-items: center; gap: 16px; }
-.example-head img { display: block; width: 128px; height: 72px; object-fit: cover; border-radius: 8px; background: var(--panel-2); }
-.example-head h2 { font-size: 24px; }
-.example-meta { margin-top: 4px; color: var(--muted); font-size: 15px; }
-.example-meta .win { color: var(--win); }
-.example-meta .loss { color: var(--loss); }
-.landing .match-next-goal {
-  margin: 24px 0 0; padding: 24px 0 0;
-  border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none;
-}
-.landing .match-next-goal h3 {
-  margin: 0 0 8px; color: var(--muted); font-size: 15px; font-weight: 500; letter-spacing: 0; text-transform: none;
-}
-.landing .match-next-goal .goal-say { margin: 0; max-width: 62ch; color: var(--text); font-size: 20px; font-weight: 500; line-height: 1.4; }
-/* Пара «сейчас → цель» задана здесь целиком: стили карточки цели в style.css меняются вместе со страницей матча
-   (09.12 ветка B сняла с неё рамку и полосу), а главная должна выглядеть одинаково. Рамка и фон — у .landing-example. */
-.landing .goal-pair { display: flex; align-items: center; gap: 20px; margin-top: 24px; }
-.landing .goal-pair b { display: block; font-size: 56px; font-weight: 600; line-height: 1; letter-spacing: -.02em; color: var(--text); }
-.landing .goal-pair .goal-target b { color: var(--accent); }
-.landing .goal-pair small { display: block; margin-top: 8px; color: var(--muted); font-size: 14px; }
-.landing .goal-arrow { align-self: flex-start; margin-top: 12px; color: var(--muted); font-size: 28px; }
-.landing .bar.goal-bar { position: relative; height: 8px; margin: 20px 0 0; border-radius: 4px; background: var(--line); overflow: hidden; }
-.landing .goal-bar svg { display: block; }
-.landing .goal-bar rect { fill: var(--accent); }
-.example-note { margin-top: 12px; color: var(--muted); font-size: 15px; }
-.example-note a { white-space: nowrap; }
+/* Снимки: настоящий кадр игры, панели оверлея и страницы сайта. Файл — 2x от показа, размеры в разметке. */
+.landing figure { margin: 0; min-width: 0; }
+.landing figure img { display: block; width: 100%; height: auto; }
+.landing figcaption { margin-top: 12px; font-size: 16px; font-weight: 500; color: var(--text); }
+.landing .shot-game figcaption { font-size: 14px; font-weight: 400; color: var(--muted); }
+.shot-game img, .shot-page img { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
 
-/* Три шага с номерами: номер здесь значит порядок действий. */
-.landing-steps, .landing-facts, .landing-overlay { padding-top: var(--landing-section); }
-.landing-steps ol {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px;
+/* Во время игры / после игры: заголовок и одна строка, дальше — крупные снимки. */
+.landing-show, .landing-start { padding-top: var(--landing-section); }
+.show-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 16px 32px; align-items: baseline; }
+.show-head p { max-width: 60ch; color: var(--muted); }
+.shots-panels {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px clamp(16px, 3vw, 40px);
+  align-items: start; margin-top: 40px;
+}
+.shots-panels img { max-width: 400px; }
+.overlay-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-top: 40px; font-size: 15px; }
+.overlay-actions .btn-quiet { font-size: 16px; padding: 12px 20px; }
+.shot-page { margin-top: 40px; }
+.shots-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 24px; align-items: start; margin-top: 40px; }
+
+/* Как начать: три шага в строку, номер значит порядок действий. */
+.landing-start ol {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 32px;
   margin: 32px 0 0; padding: 0; list-style: none; counter-reset: step;
 }
-.landing-steps li { padding-top: 20px; border-top: 1px solid var(--line); counter-increment: step; }
-.landing-steps li::before {
-  content: counter(step); display: block; margin-bottom: 12px;
+.landing-start li { padding-top: 16px; border-top: 1px solid var(--line); counter-increment: step; font-size: 18px; font-weight: 500; }
+.landing-start li::before {
+  content: counter(step); display: block; margin-bottom: 8px;
   color: var(--muted); font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums;
 }
-.landing-steps p, .landing-overlay p { margin-top: 8px; color: var(--muted); }
-
-/* Коротко: определения в строку, без карточек. */
-.landing-facts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 32px; align-items: start; }
-.landing-facts dl { margin: 0; }
-.landing-facts dl > div {
-  display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: 16px;
-  padding: 16px 0; border-top: 1px solid var(--line);
-}
-.landing-facts dl > div:last-child { border-bottom: 1px solid var(--line); }
-.landing-facts dt { color: var(--muted); }
-.landing-facts dd { margin: 0; }
-
-/* Оверлей по желанию: что делает, чем безопасен, где скачать. Одна колонка: кнопка сразу под условиями. */
-.landing-overlay > div:first-child { max-width: 62ch; }
-.landing-overlay h2 + p { margin-top: 16px; color: var(--text); }
-.overlay-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-top: 24px; }
 
 .landing-page footer.landing-foot { padding: 24px var(--landing-edge); font-size: 14px; }
 .landing-foot p { margin: 4px 0; }
 
 @media (max-width: 900px) {
-  .landing-hero { grid-template-columns: minmax(0, 1fr); min-height: 0; padding-block: 40px 0; gap: 40px; }
+  .landing-hero.has-shot { grid-template-columns: minmax(0, 1fr); min-height: 0; }
   .landing h1 { max-width: 18ch; }
-  .landing-steps ol, .landing-facts { grid-template-columns: minmax(0, 1fr); }
+  .show-head { grid-template-columns: minmax(0, 1fr); }
+  .shots-panels { gap: 24px 16px; }
 }
 @media (max-width: 600px) {
   .landing-page header.top { padding-block: 12px; }
@@ -137,13 +109,11 @@
   .landing-nav { gap: 12px; }
   .landing h1 { font-size: 2.25rem; letter-spacing: -.02em; }
   .landing-lead { font-size: 18px; }
-  .landing-actions .btn { flex: 1 1 100%; text-align: center; }
-  .landing-actions .btn-quiet { flex: 1 1 100%; text-align: center; }
-  .example-head img { width: 96px; height: 54px; }
-  .landing .goal-pair b { font-size: 44px; }
+  .landing-actions .btn, .landing-actions .btn-quiet { flex: 1 1 100%; text-align: center; }
   .landing h2 { font-size: 24px; }
-  .landing-steps ol { gap: 24px; }
-  .landing-facts dl > div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .shots-panels, .shots-pair, .landing-start ol { grid-template-columns: minmax(0, 1fr); }
+  .shots-panels img { max-width: none; }
+  .shot-game img, .shot-page img { border-radius: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .landing-actions .btn, .btn-quiet { transition: none; }

@@ -1,25 +1,23 @@
 """Главная гостя: «/» (язык — аккаунт, cookie lang, Accept-Language) и «/en» (всегда английская).
 
-Пример на главной — настоящий матч из открытого профиля разработчика (решение владельца 09.12.2026). Числа цели
-читаются при отдаче из снимка игрока на сервере тем же порядком, что карточка цели в docs/app.js (reviewOf +
-nextMatchGoal): цель даёт первая проблема (сначала bad, потом warn), у которой есть числа. Так главная не расходится
-со страницей разбора, на которую ссылается, даже когда пересчитаны ориентиры профи.
-- Профиль закрыт гостю (или его нет на сервере: локальный запуск, тесты) — снимок SNAPSHOT, снятый с живого сайта
-  09.12.2026 (правила r6), без ссылок: живой файл закрытого профиля не читаем.
-- Файла нет, он битый или матча в нём нет — тот же снимок без ссылок: ссылка вела бы в пустоту.
-- Матч есть, но цель у него теперь другая (правила поменялись) — карточка без цели и пары чисел, со ссылкой: свою
-  настоящую цель покажет страница разбора. Чужую цель из снимка не подставляем."""
+Главная показывает, а не рассказывает (решение владельца 09.12.2026): кадр игры с оверлеем, настоящие панели оверлея
+и настоящие страницы сайта — снимки в docs/shots/*.webp (RU и EN, 2x от показа), их делает tools/landing_shots.py.
+Размеры картинок читаются из заголовка WebP при отдаче, адрес несёт метку содержимого (?v=) — снимок можно
+заменить файлом без правки кода. Нет файла — нет и блока: так живёт кадр игры game-<lang>.webp, который кладут руками.
+
+Ссылка «Посмотреть пример разбора» ведёт на настоящий матч из открытого профиля разработчика — только если профиль
+открыт гостю и матч есть в его файле на сервере (иначе ссылка вела бы в пустоту или в закрытое)."""
+import hashlib
 import html
 import json
-import math
 import os
 import re
+import struct
 
 from . import accounts, pipeline, texts
 
 REPO = "https://github.com/Alexeyhehey/dota-tracker"
 SETUP_URL = REPO + "/releases/download/stable/DotaImprove-Setup.cmd"
-HERO_IMG = "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/%s.png"
 CSP = ("default-src 'self'; img-src 'self' https://cdn.cloudflare.steamstatic.com; script-src 'none'; "
        "style-src 'self'; base-uri 'none'; form-action 'self'")
 
@@ -32,163 +30,96 @@ def _style_href():
 
 
 STYLE = _style_href()
-CSS = STYLE, "/landing.css?v=5"
+CSS = STYLE, "/landing.css?v=6"
 OG_LOCALE = {"ru": "ru_RU", "en": "en_US"}
 
-# Матч владельца 149662075: Spectre, победа 10/4/24 за 51:21, к 10-й минуте 39 крипов при медиане профи 50.
-EXAMPLE = {"account_id": 149662075, "match_id": 9040829911, "rule": "R-CS10", "hero": "Spectre", "slug": "spectre"}
-SNAPSHOT = {"win": True, "k": 10, "d": 4, "a": 24, "dur": 3081, "goal": {"minute": 10, "now": 39, "target": 50}}
-FARM = re.compile(r"^R-CS(10|20|30)$")
-_cache = {}  # путь → (mtime, разобранный пример): файл игрока 230 КБ, не разбирать его на каждый заход
+# Матч владельца 149662075 на снимках главной: Spectre, победа 10/1/17, цель «закрепи 152+ крипов к 20-й».
+EXAMPLE = {"account_id": 149662075, "match_id": 9129679117}
+_cache = {}  # путь → (mtime, размер, данные): файл игрока 230 КБ и снимки не перечитывать на каждый заход
 
 
-def _number(x):
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
-
-
-def _dict(x):
-    return x if isinstance(x, dict) else {}
-
-
-def _at(lh5, minute):
-    i = minute // 5 - 1
-    return lh5[i] if isinstance(lh5, list) and 0 <= i < len(lh5) else None
-
-
-def goal_of(m):
-    """Какое правило даст цель на странице матча и её числа (сейчас, цель) — порт reviewOf + nextMatchGoal из
-    docs/app.js. Числа считаем только для крипов (их и показывает главная); для смертей, предметов и GPM важно лишь,
-    что цель достанется им. None — цели по правилам нет (на сайте будет запасная фраза)."""
-    lh5, buys = m.get("lh5"), _dict(m.get("buys"))
-    farm = m.get("parsed") is True and isinstance(lh5, list) and any(_number(x) for x in lh5)
-    purchases = m.get("parsed") is True and any(_number(x) for x in buys.values())
-
-    def shown(f):
-        rid, ev = f.get("id"), _dict(f.get("ev"))
-        if rid == "R-DEATHS":
-            return _number(m.get("d"))
-        if rid == "R-GPM":
-            return _number(m.get("gpm"))
-        minute = FARM.match(rid) if isinstance(rid, str) else None
-        if minute:
-            return farm and _number(_at(lh5, int(minute.group(1))))
-        return purchases and rid in ("R-CORE", "R-BOOTS") and _number(buys.get(ev.get("item")))
-
-    flags = [f for f in m.get("flags") or [] if isinstance(f, dict) and f.get("text")
-             and f.get("sev") in ("bad", "warn", "good") and shown(f)]
-    for f in [f for f in flags if f["sev"] == "bad"] + [f for f in flags if f["sev"] == "warn"]:
-        rid, ev = f.get("id"), _dict(f.get("ev"))
-        if rid == "R-DEATHS" and m["d"] > 0:
-            return rid, None
-        minute = FARM.match(rid) if isinstance(rid, str) else None
-        if minute and _number(ev.get("pro_p50")):
-            minute = int(minute.group(1))
-            return rid, {"minute": minute, "now": _at(lh5, minute), "target": math.ceil(ev["pro_p50"])}
-        if rid in ("R-CORE", "R-BOOTS") and ev.get("item") and _number(ev.get("pro_median")):
-            return rid, None
-        if rid == "R-GPM" and _number(ev.get("baseline")):
-            return rid, None
+def webp_size(data):
+    """Ширина и высота картинки WebP по заголовку (VP8X, VP8, VP8L); None — не WebP."""
+    if len(data) < 30 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+        return None
+    kind = data[12:16]
+    if kind == b"VP8X":
+        return (int.from_bytes(data[24:27], "little") + 1, int.from_bytes(data[27:30], "little") + 1)
+    if kind == b"VP8 " and data[23:26] == b"\x9d\x01\x2a":
+        w, h = struct.unpack("<HH", data[26:30])
+        return w & 0x3FFF, h & 0x3FFF
+    if kind == b"VP8L" and data[20] == 0x2F:
+        bits = int.from_bytes(data[21:25], "little")
+        return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
     return None
 
 
-def from_match(m, rule):
-    """Пример из записи матча. goal — числа цели, если цель матча по правилам app.js — именно rule, иначе None.
-    Битая запись — исключение (его ловит read и остаётся снимок)."""
-    shapes = (("win", bool), ("lh5", list), ("buys", dict), ("flags", list))
-    if (not all(_number(m.get(k)) for k in "kda") or not all(isinstance(m.get(k), (t, type(None))) for k, t in shapes)
-            or not (m.get("dur") is None or _number(m["dur"]))
-            or not all(isinstance(f, dict) for f in m.get("flags") or [])):
-        raise ValueError("битая запись матча")
-    found = goal_of(m)
-    return {"win": m.get("win"), "k": m["k"], "d": m["d"], "a": m["a"], "dur": m.get("dur"),
-            "goal": found[1] if found and found[0] == rule else None}
-
-
-def read(path, match_id, rule):
-    """Пример из файла игрока; None — файла нет, он битый или матча в нём нет. Любой сбой — None, не ошибка 500."""
+def _cached(path, parse):
     try:
-        mtime = os.path.getmtime(path)
+        st = os.stat(path)
     except OSError:
         return None
     hit = _cache.get(path)
-    if hit and hit[0] == mtime:
-        return hit[1]
+    if hit and hit[:2] == (st.st_mtime, st.st_size):
+        return hit[2]
     try:
-        with open(path, encoding="utf-8") as f:
-            matches = json.load(f).get("matches")
-        m = next(m for m in matches if isinstance(m, dict) and m.get("id") == match_id)
-        found = from_match(m, rule)
-    except Exception:  # битые данные игрока не должны ронять главную: остаётся снимок
+        found = parse(path)
+    except Exception:  # битый файл не должен ронять главную
         found = None
-    _cache[path] = (mtime, found)
+    _cache[path] = (st.st_mtime, st.st_size, found)
     return found
 
 
-def example(cfg, db):
-    """Числа примера и адрес его разбора (ссылка — только на открытый профиль с найденным матчем)."""
+def _shot_file(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    size = webp_size(data)
+    return size and {"w": size[0], "h": size[1], "v": hashlib.sha256(data).hexdigest()[:10]}
+
+
+def shot(site, name):
+    """Снимок docs/shots/<name>.webp: адрес с меткой содержимого и размер показа (файл — 2x). None — файла нет."""
+    info = _cached(os.path.join(str(site), "shots", name + ".webp"), _shot_file)
+    if not info:
+        return None
+    return {"src": "/shots/%s.webp?v=%s" % (name, info["v"]), "w": round(info["w"] / 2), "h": round(info["h"] / 2)}
+
+
+def _has_match(path, match_id):
+    with open(path, encoding="utf-8") as f:
+        matches = json.load(f).get("matches")
+    return any(isinstance(m, dict) and m.get("id") == match_id for m in matches)
+
+
+def example_url(cfg, db):
+    """Адрес настоящего разбора с главной — только открытый профиль, в файле которого есть этот матч."""
     aid = EXAMPLE["account_id"]
     owner = db.execute("SELECT * FROM users WHERE account_id=?", (aid,)).fetchone()
-    live = None
-    if accounts.can_read(owner):
-        live = read(os.path.join(pipeline.player_dir(cfg, aid), "p%d.json" % aid), EXAMPLE["match_id"], EXAMPLE["rule"])
-    ex = dict(live or SNAPSHOT)
-    ex["url"] = "/u/%d/#/match/%d" % (aid, EXAMPLE["match_id"]) if live else None
-    return ex
+    if not accounts.can_read(owner):
+        return None
+    if not _cached(os.path.join(pipeline.player_dir(cfg, aid), "p%d.json" % aid),
+                   lambda p: _has_match(p, EXAMPLE["match_id"])):
+        return None
+    return "/u/%d/#/match/%d" % (aid, EXAMPLE["match_id"])
 
 
-def closeness(now, target):
-    """Доля пути до цели для полоски — как closeness() в docs/app.js."""
-    lo, hi = min(now, target), max(now, target)
-    return round(max(0, lo) / hi * 100) if hi > 0 else 100
-
-
-def num(x):
-    return "%d" % x if x == int(x) else "%.1f" % x
-
-
-def clock(seconds):
-    return "%d:%02d" % divmod(int(seconds), 60) if _number(seconds) else ""
-
-
-def card(lang, ex):
-    """Карточка примера той же разметкой, что goalCard в docs/app.js (.match-next-goal, .goal-pair, .goal-bar)."""
-    def t(key, **kw):
-        return texts.tr(lang, key).format(**kw)
-    result = {True: ("win", t("landing.win")), False: ("loss", t("landing.loss"))}.get(ex["win"])
-    meta = ['<span class="%s">%s</span>' % result] if result else []
-    meta += ['<span class="num">%s / %s / %s</span>' % (num(ex["k"]), num(ex["d"]), num(ex["a"]))]
-    if clock(ex["dur"]):
-        meta.append('<span class="num">%s</span>' % clock(ex["dur"]))
-    goal, block = ex["goal"], ""
-    if goal:
-        pair = ""
-        if _number(goal["now"]) and goal["now"] != goal["target"]:
-            pair = ('<div class="goal-pair num"><span><b>{now}</b><small>{this}</small></span>'
-                    '<span class="goal-arrow" aria-hidden="true">→</span>'
-                    '<span class="goal-target"><b>{target}</b><small>{word}</small></span></div>'
-                    '<div class="bar goal-bar" aria-hidden="true"><svg width="100%" height="100%" focusable="false">'
-                    '<rect width="{pct}%" height="100%"/></svg></div>').format(
-                now=num(goal["now"]), target=num(goal["target"]), this=t("landing.inthis"),
-                word=t("landing.goalword"), pct=closeness(goal["now"], goal["target"]))
-        block = f"""
-      <div class="match-next-goal">
-        <h3>{t("landing.goaltitle")}</h3>
-        <p class="goal-say">{t("landing.goaltext", n=num(goal["target"]), m=goal["minute"])}</p>
-        {pair}
-      </div>"""
-    note = t("landing.example.note")
-    if ex["url"]:
-        note += ' <a href="%s">%s</a>' % (html.escape(ex["url"]), t("landing.example.open"))
-    return f"""<article class="landing-example" aria-labelledby="example-title">
-      <div class="example-head">
-        <img src="{HERO_IMG % EXAMPLE["slug"]}" width="128" height="72" alt="">
-        <div>
-          <h2 id="example-title">{EXAMPLE["hero"]}</h2>
-          <p class="example-meta">{' <span aria-hidden="true">·</span> '.join(meta)}</p>
-        </div>
-      </div>{block}
-    </article>
-    <p class="example-note">{note}</p>"""
+def figure(site, lang, name, cls, lazy=True, mobile=False):
+    """Снимок в <figure> с подписью; mobile — отдельный кадр для телефона (<name>-<lang>-m.webp). Нет файла — пусто."""
+    def t(key):
+        return texts.tr(lang, key)
+    big = shot(site, "%s-%s" % (name, lang))
+    if not big:
+        return ""
+    load = ' loading="lazy" decoding="async"' if lazy else ' fetchpriority="high"'
+    img = '<img src="%s" width="%d" height="%d" alt="%s"%s>' % (big["src"], big["w"], big["h"],
+                                                              html.escape(t("landing.alt." + name)), load)
+    small = shot(site, "%s-%s-m" % (name, lang)) if mobile else None
+    if small:
+        img = ('<picture><source media="(max-width: 600px)" srcset="%s" width="%d" height="%d">%s</picture>'
+               % (small["src"], small["w"], small["h"], img))
+    cap = texts.STRINGS[lang].get("landing.cap." + name)
+    caption = "<figcaption>%s</figcaption>" % cap if cap else ""
+    return '<figure class="%s">%s%s</figure>' % (cls, img, caption)
 
 
 def head(lang, base):
@@ -224,18 +155,21 @@ def head(lang, base):
   <link rel="stylesheet" href="{CSS[1]}">"""
 
 
-def page(lang, base, ex):
+def page(lang, base, url, site):
+    """Главная на языке lang; url — адрес настоящего разбора (или None), site — папка docs/ со снимками."""
     def t(key):
         return texts.tr(lang, key)
     current = ' aria-current="page"'
     switch = "".join('<a href="%s" hreflang="%s" lang="%s"%s>%s</a>' % (
         href, code, code, current if code == lang else "", code.upper()) for code, href in (("ru", "/?lang=ru"),
                                                                                          ("en", "/en?lang=en")))
-    look = f'<a class="btn-quiet" href="{html.escape(ex["url"])}">{t("landing.look")}</a>' if ex["url"] else ""
-    steps = "".join(f'<li><h3>{t("landing.step%d" % i)}</h3><p>{t("landing.step%d.text" % i)}</p></li>'
-                    for i in (1, 2, 3))
-    facts = "".join(f'<div><dt>{t("landing.fact%d" % i)}</dt><dd>{t("landing.fact%d.text" % i)}</dd></div>'
-                    for i in (1, 2, 3, 4))
+    login = f'<a class="btn" href="/auth/steam?lang={lang}">{t("landing.login")}</a>'
+    look = f'<a class="btn-quiet" href="{html.escape(url)}">{t("landing.look")}</a>' if url else ""
+    game = figure(site, lang, "game", "shot-game", lazy=False, mobile=True)
+    panels = "".join(figure(site, lang, name, "shot-panel") for name in ("draft", "strategy", "midgame"))
+    match = figure(site, lang, "match", "shot-page", mobile=True)
+    pair = "".join(figure(site, lang, name, "shot-card", mobile=True) for name in ("chart", "goals"))
+    steps = "".join(f'<li>{t("landing.step%d" % i)}</li>' for i in (1, 2, 3))
     return f"""<!doctype html>
 <html lang="{lang}">
 <head>
@@ -250,39 +184,43 @@ def page(lang, base, ex):
   </nav>
 </header>
 <main class="landing">
-  <section class="landing-hero" aria-labelledby="landing-title">
+  <section class="landing-hero{" has-shot" if game else ""}" aria-labelledby="landing-title">
     <div class="hero-text">
       <h1 id="landing-title">{t("landing.h1")}</h1>
       <p class="landing-lead">{t("landing.lead")}</p>
       <div class="landing-actions">
-        <a class="btn" href="/auth/steam?lang={lang}">{t("landing.login")}</a>
+        {login}
         {look}
       </div>
       <p class="landing-need">{t("landing.need")}</p>
     </div>
-    <div class="hero-example">
-    {card(lang, ex)}
+    {game}
+  </section>
+  <section class="landing-show" aria-labelledby="ingame-title">
+    <div class="show-head">
+      <h2 id="ingame-title">{t("landing.ingame")}</h2>
+      <p>{t("landing.ingame.note")}</p>
     </div>
-  </section>
-  <section class="landing-steps" aria-labelledby="steps-title">
-    <h2 id="steps-title">{t("landing.steps")}</h2>
-    <ol>{steps}</ol>
-  </section>
-  <section class="landing-facts" aria-labelledby="facts-title">
-    <h2 id="facts-title">{t("landing.facts")}</h2>
-    <dl>{facts}</dl>
-  </section>
-  <section class="landing-overlay" aria-labelledby="overlay-title">
-    <div>
-      <h2 id="overlay-title">{t("landing.overlay")}</h2>
-      <p>{t("landing.overlay.what")}</p>
-      <p>{t("landing.overlay.safe")}</p>
-      <p class="muted">{t("landing.overlay.setup")}</p>
-    </div>
+    <div class="shots-panels">{panels}</div>
     <div class="overlay-actions">
       <a class="btn-quiet" href="{SETUP_URL}">{t("landing.download")}</a>
+      <span class="muted">{t("landing.borderless")}</span>
       <a href="{REPO}">{t("landing.code")}</a>
     </div>
+  </section>
+  <section class="landing-show" aria-labelledby="after-title">
+    <div class="show-head">
+      <h2 id="after-title">{t("landing.after")}</h2>
+      <p>{t("landing.after.note")}</p>
+    </div>
+    {match}
+    <div class="shots-pair">{pair}</div>
+  </section>
+  <section class="landing-start" aria-labelledby="steps-title">
+    <h2 id="steps-title">{t("landing.steps")}</h2>
+    <ol>{steps}</ol>
+    <div class="landing-actions">{login}</div>
+    <p class="landing-need">{t("landing.public")}</p>
   </section>
 </main>
 <footer class="landing-foot">
