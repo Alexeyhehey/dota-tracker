@@ -6,6 +6,7 @@
 import json
 import os
 import platform
+import re
 import time
 import urllib.parse
 
@@ -25,16 +26,37 @@ def issue_url(version):
     return ISSUES_URL + "?" + urllib.parse.urlencode({"template": TEMPLATE, "title": "[%s] " % version})
 
 
-def redact(text, home=None, user=None):
-    """Путь домашней папки -> ~, имя пользователя Windows -> <user> (в любом написании слэшей и в JSON)."""
+SEP = r"[\\/]+"                      # любой слэш и любое их число: путь, repr (\\), repr в JSON (\\\\)
+SEGMENT = r"[^\\/\"'\s:*?<>|]+"      # одна папка пути
+
+
+def short_path(path):
+    """Короткое имя 8.3 (C:\\Users\\LESHA~1) — так Windows пишет TEMP при длинном или нелатинском имени."""
+    if os.name != "nt" or not path:
+        return ""
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(1024)
+        n = ctypes.windll.kernel32.GetShortPathNameW(path, buf, len(buf))
+        return buf.value if 0 < n < len(buf) else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def redact(text, home=None, user=None, short_home=None):
+    """Домашняя папка -> ~, любая папка после Users -> <user>, имя пользователя -> <user>. Без учёта регистра,
+    в длинном и коротком (8.3) написании, с любым числом и видом слэшей (путь, repr, repr внутри JSON)."""
     home = os.path.expanduser("~") if home is None else home
     user = os.environ.get("USERNAME", "") if user is None else user
-    if home and len(home) > 3:
-        for variant in {home, home.replace("\\", "/"), home.replace("\\", "\\\\")}:
-            text = text.replace(variant, "~")
-            text = text.replace(variant.lower(), "~")
-    if user and len(user) >= 3:
-        text = text.replace(user, "<user>")
+    short_home = short_path(home) if short_home is None else short_home
+    for path in sorted({home, short_home} - {""}, key=len, reverse=True):
+        parts = [p for p in re.split(SEP, path) if p]
+        if len(parts) >= 2:
+            text = re.sub(SEP.join(re.escape(p) for p in parts), "~", text, flags=re.I)
+    text = re.sub(r"(" + SEP + r"users" + SEP + r")" + SEGMENT, lambda m: m.group(1) + "<user>", text, flags=re.I)
+    names = {user, os.path.basename(home or ""), os.path.basename(short_home or "")}
+    for name in sorted((n for n in names if len(n) >= 3), key=len, reverse=True):
+        text = re.sub(re.escape(name), "<user>", text, flags=re.I)  # короткие имена — только в пути: «Al» есть в «Alt»
     return text
 
 

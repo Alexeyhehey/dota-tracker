@@ -227,6 +227,40 @@ class ReportTest(unittest.TestCase):
         with open(path, encoding="utf-8") as f:
             self.assertEqual(f.read(), text)
 
+    def test_redact_every_spelling(self):
+        """Рецензия w2, находка 2: регистр, имена 8.3, удвоенные и четверные слэши, прямые слэши."""
+        home, short = r"C:\Users\Lesha", r"C:\Users\LESHA~1"
+        err = json.dumps(str(OSError(2, "нет файла", r"C:\Users\Lesha\AppData\x.json")))  # repr + JSON
+        cases = {
+            "регистр имени": r"C:\Users\LESHA\AppData и lesha в тексте",
+            "8.3": r"C:\Users\LESHA~1\AppData\Local\Temp\a.tmp",
+            "8.3 в JSON": json.dumps(r"C:\Users\LESHA~1\AppData"),
+            "двойные слэши": json.dumps(r"C:\Users\Lesha\AppData"),
+            "четверные слэши": json.dumps({"error": err}),
+            "прямые слэши": "C:/Users/Lesha/AppData/Local",
+            "смешанные": r"c:\\users/lesha\\appdata",
+        }
+        self.assertIn("\\\\\\\\", cases["четверные слэши"])
+        for name, text in cases.items():
+            with self.subTest(name):
+                out = problem_report.redact(text, home=home, user="Lesha", short_home=short)
+                self.assertNotIn("lesha", out.lower(), out)
+                self.assertNotIn("~1", out, out)
+
+    def test_redact_short_and_unicode_names(self):
+        out = problem_report.redact(r"C:\Users\Al\AppData Alt+Tab", home=r"C:\Users\Al", user="Al", short_home="")
+        self.assertEqual(out, r"~\AppData Alt+Tab")   # короткое имя — только в пути, слово «Alt» цело
+        out = problem_report.redact(r"C:\Users\9F7E~1\Temp ЛЁША", home=r"C:\Users\Лёша", user="Лёша",
+                                    short_home=r"C:\Users\9F7E~1")
+        self.assertNotIn("ЛЁША", out)
+        self.assertNotIn("9F7E", out)
+        out = problem_report.redact(json.dumps(r"D:\Profiles\lesha\x"), home=r"D:\Profiles\lesha", user="lesha",
+                                    short_home="")
+        self.assertNotIn("lesha", out)
+        other = problem_report.redact(r"C:\Users\Public\Documents", home=r"C:\Users\Lesha", user="Lesha",
+                                      short_home="")
+        self.assertNotIn("Public", other)  # любой сегмент после Users может быть именем
+
     def test_issue_url(self):
         url = urllib.parse.urlsplit(problem_report.issue_url("0.1.13"))
         self.assertEqual((url.scheme, url.netloc), ("https", "github.com"))
