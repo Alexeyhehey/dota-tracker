@@ -148,6 +148,13 @@ class PanelViewTest(unittest.TestCase):
     def buttons(self, view):
         return {b["key"]: b for step in view["steps"] for b in step["buttons"]}
 
+    def test_fps_counter_over_the_hero_bar_gives_one_tip(self):
+        self.assertEqual(installed.panel_view(view_state())["overlay_note"], "")
+        tip = installed.panel_view(view_state(overlay_tip=True))["overlay_note"]
+        self.assertTrue(tip.startswith("Счётчик FPS поверх полосы героев"), tip)
+        # сообщение о сохранении настроек важнее совета
+        self.assertEqual(installed.panel_view(view_state(overlay_tip=True, notes={"overlay": "x"}))["overlay_note"], "x")
+
     def test_match_end_line_shows_under_the_linked_steam_step(self):
         text = installed.panel_view(view_state(profile=LINKED, matchend="Матч 5 ждёт сети"))["steps"][0]["text"]
         self.assertEqual(text, "Привязан · Игрок\nМатч 5 ждёт сети")

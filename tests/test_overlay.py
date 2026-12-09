@@ -401,8 +401,9 @@ class FakeScreenDraft:
         self.finished = 0
         self.resets = []
 
-    def start(self, match_id=None, own_team=None, *, pregame=False, deadline=None):
+    def start(self, match_id=None, own_team=None, *, pregame=False, deadline=None, own_hero=None):
         self.started.append((match_id, own_team))
+        self.own_hero = own_hero
         self.extended = getattr(self, "extended", 0) + int(pregame)
 
     def stop(self):
@@ -456,6 +457,17 @@ class ScreenDraftPanelTest(unittest.TestCase):
         st["player"]["team_name"] = "dire"
         m.handle(st)
         self.assertEqual(self.screen.finished, 1)
+
+    def test_enemy_portrait_covered_by_an_in_frame_overlay_is_named(self):
+        # 09.12: счётчик RTSS поверх полосы героев — игрок должен понять, почему врагов меньше пяти.
+        self.screen.data["occluded"] = {"radiant": [], "dire": [3, 4]}
+        m = self.model()
+        m.handle(draft_state(overlay.STRATEGY_TIME, [], hero="spectre"))
+        self.assertEqual(self.screen.own_hero, "spectre")  # свой герой сужает кандидатов закрытых слотов врага
+        self.assertIn(("ВРАГИ 3/5 · портрет закрыт оверлеем · Sven, Lion, Riki", overlay.MUTED), m.frame()["lines"])
+        self.screen.data["occluded"] = {"radiant": [4], "dire": []}  # закрыт свой слот — врагам это не мешает
+        m.handle(draft_state(overlay.STRATEGY_TIME, [], hero="spectre"))
+        self.assertIn(("ВРАГИ 3/5 · Sven, Lion, Riki", overlay.MUTED), m.frame()["lines"])
 
     def test_demo_map_detection(self):
         self.assertTrue(overlay.is_demo_map({"name": "hero_demo_frostivus"}))

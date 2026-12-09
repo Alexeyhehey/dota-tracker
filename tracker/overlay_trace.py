@@ -73,7 +73,9 @@ def changed(kind, key, **fields):
 
 # ---------- чтение ----------
 VERDICTS = {"ok": "распознан", "empty": "пусто", "dark": "тёмный, неуверенно", "far": "не похож ни на кого", "weak": "похож слабо, не принят",
-            "close": "два героя слишком близко", "out": "вне снимка", "dup": "повтор героя, отброшен"}
+            "close": "два героя слишком близко", "out": "вне снимка", "dup": "повтор героя, отброшен",
+            "covered": "закрыт оверлеем (видно меньше 35 %)",
+            "unlike": "видимая часть похожа, но весь слот — нет, не принят"}
 
 
 def default_path():
@@ -105,8 +107,10 @@ def read(path, since=None):
 
 def _slots(layout):
     out = []
-    for side, slot, verdict, best, distance, margin, deviation in layout.get("slots", []):
+    for side, slot, verdict, best, distance, margin, deviation, *rest in layout.get("slots", []):
         text = "%s%d %s" % ("R" if side == "radiant" else "D", slot + 1, VERDICTS.get(verdict, verdict))
+        if rest and rest[0] is not None:
+            text += " [видно %d %%]" % round(rest[0] * 100)
         if best and verdict not in ("empty", "out"):
             text += " (%s, расстояние %s, отрыв %s)" % (best, distance, margin)
         elif verdict == "empty":
@@ -139,7 +143,8 @@ def describe(event):
             json.dumps(event.get("picks"), ensure_ascii=False), _method(event),
             " · сквозь прозрачные окна: " + ", ".join(event["through"]) if event.get("through") else "")]
         for layout in event.get("layouts", []):
-            lines.append("    раскладка «%s»: %s" % (layout.get("name"), "; ".join(_slots(layout))))
+            band = " · плашка оверлея в строках %s–%s" % tuple(layout["band"]) if layout.get("band") else ""
+            lines.append("    раскладка «%s»%s: %s" % (layout.get("name"), band, "; ".join(_slots(layout))))
         return lines
     if kind == "frame":
         if not event.get("visible"):
