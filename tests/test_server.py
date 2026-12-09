@@ -13,6 +13,8 @@ import time
 import unittest
 import urllib.parse
 
+from unittest.mock import patch
+
 from server import app, db as dbm, devices, jobs, pipeline, steam
 
 STEAM_ID = 76561198000000042
@@ -395,6 +397,102 @@ class TestStatic(ServerCase):
         self.addCleanup(os.remove, os.path.join(sib, "s.txt"))
         status, _, data = self.req("/../docs-secret/s.txt")
         self.assertEqual(status, 404)
+
+
+class TestFileCache(ServerCase):
+    """Сжатое тело и ETag файла считаются один раз на версию файла; ответы — те же байты, что без кэша."""
+
+    def test_static_compressed_once_and_same_bytes(self):
+        with open(os.path.join(str(self.srv.cfg.site), "app.js"), "rb") as f:
+            source = f.read()
+        tag = 'W/"%s"' % __import__("hashlib").sha256(source).hexdigest()[:16]
+        real, calls = gzip.compress, []
+
+        def counted(data, level=9):
+            calls.append(len(data))
+            return real(data, level)
+        with patch.object(app.FileCache, "FRESH", 0), patch.object(app.gzip, "compress", counted):
+            for _ in range(3):
+                status, r, data = self.req("/app.js?v=1", headers={"Accept-Encoding": "gzip"})
+                self.assertEqual((status, gzip.decompress(data), r.getheader("ETag")), (200, source, tag))
+            self.assertEqual(data, real(source, 5))
+            self.assertEqual(self.req("/app.js", headers={"If-None-Match": tag})[0], 304)
+        self.assertEqual(calls.count(len(source)), 1)
+
+    def test_static_and_304_open_no_database(self):
+        opened = []
+        real = dbm.connect
+        with patch.object(app.dbm, "connect", lambda path: opened.append(path) or real(path)):
+            tag = self.req("/style.css")[1].getheader("ETag")
+            self.assertEqual(self.req("/style.css", headers={"If-None-Match": tag})[0], 304)
+            self.assertEqual(opened, [])
+            self.assertEqual(self.req("/healthz")[0], 200)
+            self.assertEqual(len(opened), 1)
+
+    def test_changed_file_is_reread(self):
+        path = os.path.join(self.tmp.name, "f.json")
+        cache = app.FileCache()
+        with open(path, "wb") as f:
+            f.write(b'{"a": 1}')
+        with patch.object(app.FileCache, "FRESH", 0):
+            first = cache.get(path)
+            self.assertIs(cache.get(path), first)
+            with open(path, "wb") as f:
+                f.write(b'{"a": 22}')
+            second = cache.get(path)
+        self.assertEqual((second.body, first.body), (b'{"a": 22}', b'{"a": 1}'))
+        self.assertNotEqual(second.etag, first.etag)
+        self.assertIsNot(cache.get(path), first)
+
+    def test_fresh_file_is_not_kept(self):
+        path = os.path.join(self.tmp.name, "f.json")
+        with open(path, "wb") as f:
+            f.write(b"{}")
+        cache = app.FileCache()
+        self.assertEqual(cache.get(path).body, b"{}")
+        self.assertEqual((len(cache.items), cache.size), (0, 0))  # только что записан: может меняться прямо сейчас
+
+    def test_limit(self):
+        cache = app.FileCache(limit=4000)
+        paths = []
+        for i in range(5):
+            paths.append(os.path.join(self.tmp.name, "%d.txt" % i))
+            with open(paths[-1], "wb") as f:
+                f.write(bytes([65 + i]) * 900)
+        big = os.path.join(self.tmp.name, "big.txt")
+        with open(big, "wb") as f:
+            f.write(b"x" * 1500)  # больше четверти потолка — не запоминается
+        with patch.object(app.FileCache, "FRESH", 0):
+            for p in paths:
+                cache.gzip(cache.get(p))
+            self.assertEqual(cache.get(big).body, b"x" * 1500)
+        self.assertNotIn(big, cache.items)
+        self.assertLessEqual(cache.size, 4000)
+        self.assertEqual(cache.size, sum(len(e.body) + len(e.gz or b"") for e in cache.items.values()))
+        self.assertNotIn(paths[0], cache.items)  # вытеснен первым
+        self.assertIn(paths[-1], cache.items)
+
+    def test_threads(self):
+        with open(os.path.join(str(self.srv.cfg.site), "app.js"), "rb") as f:
+            source = f.read()
+        out, errors = [], []
+
+        def worker():
+            try:
+                for _ in range(5):
+                    status, _, data = self.req("/app.js?v=2", headers={"Accept-Encoding": "gzip"})
+                    out.append((status, gzip.decompress(data) == source))
+            except Exception as e:  # noqa: BLE001
+                errors.append(e)
+        with patch.object(app.FileCache, "FRESH", 0):
+            threads = [threading.Thread(target=worker) for _ in range(6)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual((errors, set(out), len(out)), ([], {(200, True)}, 30))
+        files = self.srv.files
+        self.assertEqual(files.size, sum(len(e.body) + len(e.gz or b"") for e in files.items.values()))
 
 
 class TestJobs(unittest.TestCase):

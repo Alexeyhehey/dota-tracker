@@ -9,8 +9,10 @@ import os
 import re
 import secrets
 import socket
+import threading
 import time
 import urllib.parse
+from collections import OrderedDict
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -39,6 +41,86 @@ PAGE = ('<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="
         '<link rel="stylesheet" href="' + landing.STYLE + '"></head><body><header class="top"><a class="brand" href="/">DotaImprove</a>'
         + WHO + '</header><main><h1>DotaImprove</h1>%s</main></body></html>')
 SETUP_URL = landing.SETUP_URL
+GZIP_TYPES = ("text/", "application/json", "image/svg")
+
+
+class FileCache:
+    """Тело файла, его ETag и сжатое тело в памяти: без них каждый ответ 200 заново сжимал файл (app.js — 5 мс CPU,
+    снимок игрока — 5 мс), а каждый 304 читал и хэшировал его. Ключ — путь и (mtime_ns, размер, inode); файл,
+    изменённый меньше FRESH назад, не кэшируется (как «racy» файлы в git: две записи за один такт часов дали бы
+    тот же mtime). Потолок — limit байт (тела + сжатые), старые вытесняются первыми. Потоки HTTP — под замком."""
+    FRESH = 2 * 10 ** 9  # нс
+
+    class Entry:
+        __slots__ = ("path", "stamp", "body", "etag", "gz")
+
+        def __init__(self, path, stamp, body):
+            self.path, self.stamp, self.body, self.gz = path, stamp, body, None
+            self.etag = 'W/"%s"' % hashlib.sha256(body).hexdigest()[:16]
+
+    def __init__(self, limit=16 * 1024 * 1024):
+        self.limit, self.size, self.items, self.lock = limit, 0, OrderedDict(), threading.Lock()
+
+    def get(self, path):
+        """Entry файла; OSError — файла нет или он не читается."""
+        st = os.stat(path)
+        stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+        with self.lock:
+            hit = self.items.get(path)
+            if hit is not None and hit.stamp == stamp:
+                self.items.move_to_end(path)
+                return hit
+        with open(path, "rb") as f:
+            entry = self.Entry(path, stamp, f.read())
+        if len(entry.body) != st.st_size or time.time_ns() - st.st_mtime_ns < self.FRESH:
+            return entry  # файл меняется прямо сейчас: отдаём, но не запоминаем
+        with self.lock:
+            self._drop(path)
+            if len(entry.body) <= self.limit // 4:
+                self.items[path] = entry
+                self.size += len(entry.body)
+                self._trim()
+        return entry
+
+    def gzip(self, entry):
+        """Сжатое тело (тот же уровень 5, что и без кэша); считается один раз на версию файла."""
+        gz = entry.gz
+        if gz is None:
+            gz = gzip.compress(entry.body, 5)
+            with self.lock:
+                if entry.gz is None:
+                    entry.gz = gz
+                    if self.items.get(entry.path) is entry:  # вытесненный или незапомненный не считается
+                        self.size += len(gz)
+                        self._trim()
+        return gz
+
+    def _drop(self, path):
+        old = self.items.pop(path, None)
+        if old is not None:
+            self.size -= len(old.body) + len(old.gz or b"")
+
+    def _trim(self):
+        while self.size > self.limit and self.items:
+            _, old = self.items.popitem(last=False)
+            self.size -= len(old.body) + len(old.gz or b"")
+
+
+class LazyDB:
+    """Соединение с базой открывается при первом обращении: статике и 304 оно не нужно (connect — 0,6–2 мс)."""
+
+    def __init__(self, path):
+        self.path, self.db = path, None
+
+    def __getattr__(self, name):
+        if self.db is None:
+            self.db = dbm.connect(self.path)
+        return getattr(self.db, name)
+
+    def close(self):
+        if self.db is not None:
+            self.db.close()
+            self.db = None
 
 
 def page(lang, head, body):
@@ -194,11 +276,12 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         self.server.log(fmt % args)
 
-    def send(self, code, body=b"", ctype="text/plain; charset=utf-8", headers=()):
+    def send(self, code, body=b"", ctype="text/plain; charset=utf-8", headers=(), entry=None):
+        """Ответ; entry — запись FileCache с этим же телом: сжатое берётся из неё."""
         # Тексты сжимаем: снимок игрока 185 КБ уходит как 25 КБ, скрипт сайта — в четыре раза меньше.
         if (len(body) > 1024 and "gzip" in self.headers.get("Accept-Encoding", "")
-                and ctype.startswith(("text/", "application/json", "image/svg"))):
-            body = gzip.compress(body, 5)
+                and ctype.startswith(GZIP_TYPES)):
+            body = self.server.files.gzip(entry) if entry is not None else gzip.compress(body, 5)
             headers = [*headers, ("Content-Encoding", "gzip"), ("Vary", "Accept-Encoding")]
         self.send_response(code)
         headers = [*headers, *self.extra]
@@ -210,14 +293,14 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def send_file(self, body, ctype, cache="no-cache"):
+    def send_file(self, body, ctype, cache="no-cache", entry=None):
         """Файл с меткой содержимого: браузер с той же меткой получает 304 без тела. Метка слабая (W/): сжатый
         и несжатый ответ — одно содержимое в разной упаковке, и сравнение If-None-Match по стандарту слабое."""
-        etag = 'W/"%s"' % hashlib.sha256(body).hexdigest()[:16]
+        etag = entry.etag if entry is not None else 'W/"%s"' % hashlib.sha256(body).hexdigest()[:16]
         headers = [("Cache-Control", cache), ("ETag", etag)]
         if etag_matches(self.headers.get("If-None-Match", ""), etag):
             return self.send(304, headers=headers)
-        self.send(200, body, ctype, headers)
+        self.send(200, body, ctype, headers, entry)
 
     def cookie(self, name, value, max_age):
         c = f"{name}={value}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}"
@@ -240,7 +323,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.extra, self.cache_scope = (), ""
         url = urllib.parse.urlsplit(self.path)
-        db = dbm.connect(self.server.cfg.db)
+        db = LazyDB(self.server.cfg.db)
         try:
             if url.path == "/auth/steam":
                 state = secrets.token_urlsafe(16)
@@ -508,11 +591,11 @@ class Handler(BaseHTTPRequestHandler):
             path = os.path.join(folder, stem + ".json")
             if stem not in DATA_FILES + (own,) or not (os.path.isfile(path) or stem == "votes"):
                 return self.send(404, b"not found\n")
-            body = b"{}"
-            if os.path.isfile(path):
-                with open(path, "rb") as f:
-                    body = f.read()
-            return self.send_file(body, JSON, self.cache_scope + "no-cache")
+            try:
+                entry = self.server.files.get(path)
+            except OSError:  # votes.json ещё нет (или файл исчез между проверкой и чтением)
+                return self.send_file(b"{}", JSON, self.cache_scope + "no-cache")
+            return self.send_file(entry.body, JSON, self.cache_scope + "no-cache", entry)
         if rest in ("/", "/index.html") and not os.path.isfile(os.path.join(folder, own + ".json")):
             activity = status(db, account_id)
             error = activity["error"]
@@ -541,11 +624,14 @@ class Handler(BaseHTTPRequestHandler):
             inside = False
         if not inside:
             return self.send(404, b"not found\n")
-        with open(full, "rb") as f:
-            body = f.read()
+        try:
+            entry = self.server.files.get(full)
+        except OSError:
+            return self.send(404, b"not found\n")
+        body = entry.body
         # Адрес с номером версии (app.js?v=12) меняется при выкладке, такой файл браузер хранит долго.
         cache = "public, max-age=31536000, immutable" if "?v=" in self.path else "no-cache"
-        self.send_file(body, TYPES.get(os.path.splitext(full)[1].lower(), "application/octet-stream"), cache)
+        self.send_file(body, TYPES.get(os.path.splitext(full)[1].lower(), "application/octet-stream"), cache, entry)
 
     def do_POST(self):
         self.close_connection = True
@@ -687,5 +773,5 @@ def make_server(cfg, opener=None, log=print):
     db.close()
     srv = Server((getattr(cfg, "host", "127.0.0.1"), cfg.port), Handler)
     srv.daemon_threads = True
-    srv.cfg, srv.opener, srv.log = cfg, opener, log
+    srv.cfg, srv.opener, srv.log, srv.files = cfg, opener, log, FileCache()
     return srv
