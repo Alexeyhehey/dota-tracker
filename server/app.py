@@ -360,7 +360,13 @@ class Handler(BaseHTTPRequestHandler):
                                                                 ("X-Robots-Tag", "noindex")])
             elif url.path == "/healthz":
                 n = db.execute("SELECT COUNT(*) FROM jobs WHERE state='queued'").fetchone()[0]
-                self.send(200, f"ok queued={n}\n".encode())
+                body = f"ok queued={n}\n"
+                if url.query == "headers=1":
+                    # служебное: запросившему — только его собственные заголовки прокси (выбор правила адреса клиента)
+                    body += "".join(f"{k}: {self.headers.get(k, '-')}\n" for k in
+                                    ("X-Forwarded-For", "X-Real-IP", "Forwarded", "X-Forwarded-Proto"))
+                    body += f"peer: {self.client_address[0]}\naddr: {self.addr()}\n"
+                self.send(200, body.encode(), headers=[("Cache-Control", "no-store")])
             else:
                 self.static(url.path)
         finally:
