@@ -98,3 +98,12 @@
 - Вход по ссылке `/join/<code>`: код запоминается в сессии до входа Steam, после входа — место. Без места и без кода —
   аккаунт есть, `sync` не ставится, сайт показывает лист ожидания.
 - Согласие: `POST /api/me/consent {"version": "2026-12-09"}`; без согласия `sync` не ставится.
+
+## 6. Каталог для сборки клиента (di-server отдаёт, di-client забирает)
+
+- Сервер отдаёт неизменяемые версии каталога: `GET /catalog/<версия>/index.json` и
+  `GET /catalog/<версия>/heroes/<id>.json` из `data/_catalog/v<N>/` (публично, `Cache-Control: public, max-age=31536000,
+  immutable`; неизвестная версия или герой — 404). `GET /api/catalog` уже говорит текущую версию.
+- `tools/fetch_catalog.py <server> <папка>` (di-client) скачивает текущую версию целиком; `tools/build_client.py
+  --catalog <папка>` кладёт её в ZIP как `catalog/index.json` и `catalog/heroes/<id>.json`. Без `--catalog` сборка
+  берёт последний скачанный каталог из `dist/catalog/` или падает с понятной ошибкой — ZIP без каталога не выпускаем.
