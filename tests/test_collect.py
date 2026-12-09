@@ -1,4 +1,5 @@
 import io
+import os
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -33,7 +34,7 @@ class CollectTest(unittest.TestCase):
             if old is not None:
                 collect.save(path, {"matches": old})
 
-            def get(url):
+            def get(url, ttl=0):
                 if "/matches?" in url:
                     return rows
                 if url.startswith("matches/"):
@@ -91,7 +92,7 @@ class CollectTest(unittest.TestCase):
 
 
     def test_refetch_writes_successful_matches_even_when_another_detail_fails(self):
-        def get(path):
+        def get(path, ttl=0):
             if "/matches?" in path:
                 return [row(1), row(2)]
             if path == "matches/1":
@@ -108,6 +109,37 @@ class CollectTest(unittest.TestCase):
             matches = collect.load(Path(tmp) / "p1.json", {})["matches"]
         self.assertEqual({m["id"]: m.get("parsed") for m in matches}, {1: None, 2: True})
         self.assertEqual(out.getvalue().splitlines()[-1], "refetched: [2]")
+
+    def test_opendota_limit_stops_the_run_instead_of_skipping_every_match(self):
+        from tracker import od
+        seen = []
+
+        def get(path, ttl=0):
+            if "/matches?" in path:
+                return [row(n) for n in range(1, 6)]
+            seen.append(path)
+            raise od.OpenDotaLimit("лимит")
+
+        with TemporaryDirectory() as tmp, patch.object(collect, "DATA", tmp),                 patch.object(collect.od, "get", side_effect=get), redirect_stdout(io.StringIO()):
+            with self.assertRaises(od.OpenDotaLimit):
+                collect.collect_player(PLAYER, CFG, {}, {}, {}, {}, None)
+            self.assertFalse((Path(tmp) / "p1.json").exists())  # недокачанный снимок не пишется
+        self.assertEqual(1, len(seen))  # первая же деталь упёрлась в лимит, остальные четыре не пробовались
+
+    def test_main_exits_with_the_limit_message_and_no_traceback(self):
+        import subprocess
+        import sys
+        from tracker import od
+        with TemporaryDirectory() as tmp:
+            Path(tmp, od.COOLDOWN_FILE).write_text('{"until": 9999999999, "strikes": 1}', encoding="utf-8")
+            collect.save(Path(tmp) / "config.json", MAIN_CFG)
+            env = {**os.environ, "DOTA_OD_CACHE": tmp, "DOTA_DATA": tmp, "DOTA_CONFIG": str(Path(tmp) / "config.json"),
+                   "PYTHONIOENCODING": "utf-8"}
+            run = subprocess.run([sys.executable, os.path.join(collect.ROOT, "tracker", "collect.py")], env=env,
+                                 capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(1, run.returncode)
+        self.assertIn("лимит запросов исчерпан", run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
 
     def test_const_includes_all_heroes_even_without_matches(self):
         heroes = {"2": {"id": 2, "localized_name": "Axe", "name": "npc_dota_hero_axe", "img": "/axe.png?2"},

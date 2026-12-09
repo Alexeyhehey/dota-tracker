@@ -120,7 +120,6 @@ def bench_role_note(bench, hcfg, lang="ru"):
 # Флаги, которые на позициях 4–5 не выдаются: фарм, предметы и золото кора.
 CORE_ONLY = {"R-CS10", "R-CS20", "R-CS30", "R-CSTOTAL", "R-CORE", "R-BOOTS", "R-GPM", "R-CARRY", "R-GOLDSRC",
              "R-EVASION", "R-CONTROL"}
-SUPPORT_ONLY = {"R-KP", "R-WARDS", "R-STACKS"}
 
 
 def support_flags(m, norms, add, dur_min):

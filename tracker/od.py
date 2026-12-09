@@ -14,7 +14,65 @@ CACHE = os.environ.get("DOTA_OD_CACHE") or os.path.join(ROOT, ".cache")
 _last = [0.0]
 
 
+class OpenDotaLimit(RuntimeError):
+    """Лимит запросов OpenDota исчерпан: до конца паузы (файл od-cooldown.json в кэше) запросов нет."""
+
+
+COOLDOWN_FILE = "od-cooldown.json"
+LIMIT_RETRIES = 2            # повторов после первого 429: вдруг это минутный лимит
+LIMIT_PAUSE = 10             # секунд перед первым повтором, дальше вдвое дольше
+COOLDOWN_BASE = 15 * 60      # первая пауза после упрямого 429; каждый следующий подряд — вдвое дольше
+COOLDOWN_MAX = 4 * 3600
+
+
+def _cooldown_path():
+    return os.path.join(CACHE, COOLDOWN_FILE)
+
+
+def _read_cooldown():
+    try:
+        with open(_cooldown_path(), encoding="utf-8") as f:
+            data = json.load(f)
+        return float(data.get("until") or 0), int(data.get("strikes") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 0.0, 0
+
+
+def _check_cooldown():
+    until, _ = _read_cooldown()
+    if time.time() < until:
+        raise OpenDotaLimit("OpenDota: лимит запросов исчерпан, пауза до %s UTC, запросов не делаю"
+                            % time.strftime("%d.%m %H:%M", time.gmtime(until)))
+
+
+def _day_left(headers):
+    """Сколько запросов за сутки у OpenDota осталось по заголовку ответа; None — заголовка нет."""
+    try:
+        return int(headers.get("X-Rate-Limit-Remaining-Day"))
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def _start_cooldown(headers):
+    """Пауза после упрямого 429. Заголовок остатка за сутки равен нулю — до полуночи UTC (сброс суточного лимита),
+    иначе 15 минут, 30, 60… (не дольше четырёх часов), пока запрос не пройдёт."""
+    now = time.time()
+    _, strikes = _read_cooldown()
+    until = now + min(COOLDOWN_BASE * 2 ** strikes, COOLDOWN_MAX)
+    left = _day_left(headers)
+    if left is not None and left <= 0:
+        until = (now // 86400 + 1) * 86400 + 5
+    try:
+        atomic_write_json(_cooldown_path(), {"until": until, "strikes": strikes + 1})
+    except OSError:
+        pass
+    raise OpenDotaLimit("OpenDota: лимит запросов исчерпан (429), пауза до %s UTC"
+                        % time.strftime("%d.%m %H:%M", time.gmtime(until)))
+
+
 def _req(url, method="GET", timeout=60):
+    _check_cooldown()
+    limited = 0
     for attempt in range(4):
         wait = 1.05 - (time.time() - _last[0])
         if wait > 0:
@@ -23,9 +81,24 @@ def _req(url, method="GET", timeout=60):
         try:
             req = urllib.request.Request(url, method=method, headers=UA)
             with urllib.request.urlopen(req, timeout=timeout) as r:
-                return json.load(r)
+                data = json.load(r)
+            if os.path.exists(_cooldown_path()):  # запрос прошёл: счётчик упрямых 429 обнуляется
+                try:
+                    os.unlink(_cooldown_path())
+                except OSError:
+                    pass
+            return data
         except urllib.error.HTTPError as e:
-            if e.code == 429 or e.code >= 500:
+            if e.code == 429:
+                # Повторами лимит не обойти: после LIMIT_RETRIES неудач прогон останавливается одним исключением
+                # (раньше каждый из 150 матчей тратил по 4 вызова и минуте пауз), а следующие прогоны выходят сразу.
+                left = _day_left(e.headers)
+                if limited >= LIMIT_RETRIES or (left is not None and left <= 0):
+                    _start_cooldown(e.headers)
+                time.sleep(LIMIT_PAUSE * 2 ** limited)
+                limited += 1
+                continue
+            if e.code >= 500:
                 time.sleep(6 * (attempt + 1))
                 continue
             body = e.read()[:300].decode("utf-8", "replace")
@@ -44,7 +117,8 @@ def atomic_write_json(path, data, *, ensure_ascii=True, separators=None):
         with tempfile.NamedTemporaryFile(dir=directory, suffix=".tmp", mode="w", encoding="utf-8",
                                          delete=False) as file:
             tmp = file.name
-            json.dump(data, file, ensure_ascii=ensure_ascii, separators=separators)
+            # dumps, а не dump: dump идёт чистым Python-кодировщиком, dumps — быстрым C (в 2–3 раза), байты те же
+            file.write(json.dumps(data, ensure_ascii=ensure_ascii, separators=separators))
             file.flush()
             os.fsync(file.fileno())
         os.replace(tmp, path)

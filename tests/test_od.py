@@ -1,7 +1,10 @@
+import io
 import json
 import os
 import tempfile
+import time
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 from tracker import od
@@ -24,6 +27,19 @@ class AtomicWriteTest(unittest.TestCase):
         with open(self.path, encoding="utf-8") as f:
             self.assertEqual('{"a":"я"}', f.read())
         self.assertEqual(["data.json"], os.listdir(self.tmp.name))
+
+    def test_bytes_equal_to_json_dump_for_real_snapshot(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "docs", "data", "p149662075.json"), encoding="utf-8") as f:
+            data = json.load(f)
+        data["matches"][0]["name"] = "Ёж   😀 \"q\""  # не-ASCII, суррогатная пара, кавычки
+        for ascii_only, seps in ((True, None), (False, (",", ":")), (False, None)):
+            with self.subTest(ensure_ascii=ascii_only, separators=seps):
+                od.atomic_write_json(self.path, data, ensure_ascii=ascii_only, separators=seps)
+                reference = io.StringIO()
+                json.dump(data, reference, ensure_ascii=ascii_only, separators=seps)  # прежняя реализация
+                with open(self.path, "rb") as f:
+                    self.assertEqual(reference.getvalue().encode("utf-8"), f.read())
 
     def test_failure_keeps_old_content_and_leaves_no_tmp(self):
         od.atomic_write_json(self.path, {"old": 1})
@@ -61,6 +77,107 @@ class CacheTest(unittest.TestCase):
             with patch.object(od, "CACHE", tmp), patch.object(od, "_req", return_value=[1]):
                 self.assertEqual([1], od.get("players/1/recentMatches"))
             self.assertEqual([], os.listdir(tmp))
+
+
+def limit_error(url, left=None):
+    headers = {"X-Rate-Limit-Remaining-Day": str(left)} if left is not None else {}
+    return urllib.error.HTTPError(url, 429, "Too Many Requests", headers, io.BytesIO(b'{"error":"limit"}'))
+
+
+class LimitTest(unittest.TestCase):
+    """429: прогон останавливается одним исключением, а следующие запросы до конца паузы не доходят до сети."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        for patcher in (patch.object(od, "CACHE", self.tmp.name), patch.object(od.time, "sleep"),
+                        patch.object(od, "_last", [0.0])):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.cooldown = os.path.join(self.tmp.name, od.COOLDOWN_FILE)
+
+    def refuse(self, left=None):
+        return patch.object(od.urllib.request, "urlopen", side_effect=lambda req, timeout=0: (_ for _ in ()).throw(
+            limit_error(req.full_url, left)))
+
+    def test_stubborn_429_raises_once_and_starts_cooldown(self):
+        with self.refuse() as urlopen:
+            with self.assertRaises(od.OpenDotaLimit) as caught:
+                od._req(od.API + "matches/1")
+        self.assertEqual(1 + od.LIMIT_RETRIES, urlopen.call_count)
+        self.assertIn("лимит запросов исчерпан", str(caught.exception))
+        self.assertNotIn("не отвечает", str(caught.exception))  # tools/catalog.retry такие тексты повторяет
+        with open(self.cooldown, encoding="utf-8") as f:
+            data = json.load(f)
+        self.assertEqual(1, data["strikes"])
+        self.assertAlmostEqual(time.time() + od.COOLDOWN_BASE, data["until"], delta=5)
+
+    def test_next_calls_exit_without_network_until_cooldown_ends(self):
+        with self.refuse():
+            with self.assertRaises(od.OpenDotaLimit):
+                od._req(od.API + "matches/1")
+        with patch.object(od.urllib.request, "urlopen") as urlopen:
+            for url in ("matches/2", "players/1", "request/3"):
+                with self.assertRaises(od.OpenDotaLimit):
+                    od._req(od.API + url, "POST" if url.startswith("request") else "GET")
+            urlopen.assert_not_called()
+
+    def test_collect_style_loop_makes_one_burst_not_one_per_match(self):
+        with self.refuse() as urlopen:
+            for mid in range(150):
+                with self.assertRaises(od.OpenDotaLimit):
+                    od.get("matches/%d" % mid)
+        self.assertEqual(1 + od.LIMIT_RETRIES, urlopen.call_count)  # было 4 вызова на каждый из 150 матчей
+
+    def test_exhausted_day_header_sleeps_until_utc_midnight_without_retries(self):
+        with self.refuse(left=0) as urlopen:
+            with self.assertRaises(od.OpenDotaLimit):
+                od._req(od.API + "matches/1")
+        self.assertEqual(1, urlopen.call_count)
+        with open(self.cooldown, encoding="utf-8") as f:
+            until = json.load(f)["until"]
+        self.assertEqual(5, until % 86400)
+        self.assertTrue(time.time() < until <= time.time() + 86400 + 5)
+
+    def test_cooldown_ends_then_request_goes_through_and_resets_strikes(self):
+        od.atomic_write_json(self.cooldown, {"until": time.time() - 1, "strikes": 2})
+        with patch.object(od.urllib.request, "urlopen", return_value=io.BytesIO(b'{"ok":1}')):
+            self.assertEqual({"ok": 1}, od._req(od.API + "matches/1"))
+        self.assertFalse(os.path.exists(self.cooldown))
+
+    def test_repeated_refusals_double_the_pause_up_to_the_cap(self):
+        od.atomic_write_json(self.cooldown, {"until": time.time() - 1, "strikes": 2})
+        with self.refuse():
+            with self.assertRaises(od.OpenDotaLimit):
+                od._req(od.API + "matches/1")
+        with open(self.cooldown, encoding="utf-8") as f:
+            data = json.load(f)
+        self.assertEqual(3, data["strikes"])
+        self.assertAlmostEqual(time.time() + od.COOLDOWN_BASE * 4, data["until"], delta=5)
+        od.atomic_write_json(self.cooldown, {"until": time.time() - 1, "strikes": 20})
+        with self.refuse():
+            with self.assertRaises(od.OpenDotaLimit):
+                od._req(od.API + "matches/1")
+        with open(self.cooldown, encoding="utf-8") as f:
+            self.assertAlmostEqual(time.time() + od.COOLDOWN_MAX, json.load(f)["until"], delta=5)
+
+    def test_one_minute_limit_recovers_after_a_retry(self):
+        answers = [limit_error(od.API + "matches/1"), io.BytesIO(b'{"ok":2}')]
+
+        def urlopen(req, timeout=0):
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        with patch.object(od.urllib.request, "urlopen", side_effect=urlopen):
+            self.assertEqual({"ok": 2}, od._req(od.API + "matches/1"))
+        self.assertFalse(os.path.exists(self.cooldown))
+
+    def test_broken_cooldown_file_is_ignored(self):
+        with open(self.cooldown, "w", encoding="utf-8") as f:
+            f.write("{не json")
+        with patch.object(od.urllib.request, "urlopen", return_value=io.BytesIO(b'[1]')):
+            self.assertEqual([1], od._req(od.API + "matches/1"))
 
 
 if __name__ == "__main__":
