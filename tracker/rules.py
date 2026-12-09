@@ -5,9 +5,10 @@
 Меняешь правило — поднимай RULES_VERSION, чтобы A/B сравнивал честно.
 """
 
-RULES_VERSION = "r6"  # r2: R-CSTOTAL для неразобранных реплеев; r3: подписи «медиана профи / лучшая четверть профи»,
+RULES_VERSION = "r7"  # r2: R-CSTOTAL для неразобранных реплеев; r3: подписи «медиана профи / лучшая четверть профи»,
                       # ступенчатая цель по крипам (cs_goal); r4: R-GOLDSRC, R-CARRY, R-DISASSEMBLE (05.12)
                       # r6: фактическая роль и пропуски эталонов, оценка крипов после 30, равные тайминги
+                      # r7: позиции 4–5 — без кор-флагов, R-KP / R-WARDS / R-STACKS (09.12)
 # Внутренние имена героев OpenDota (npc_dota_hero_<имя>) — они не меняются при переименованиях.
 EVASION_HEROES = {"phantom_assassin", "windrunner", "brewmaster"}
 EVASION_ITEMS = {"butterfly"}
@@ -116,16 +117,75 @@ def bench_role_note(bench, hcfg, lang="ru"):
     return " (эталон: %s)" % ROLE_NAMES.get(bench["lane_role"], "роль неизвестна")
 
 
-def flags(m, hcfg, bench, baseline_gpm, hname, iname):
+# Флаги, которые на позициях 4–5 не выдаются: фарм, предметы и золото кора.
+CORE_ONLY = {"R-CS10", "R-CS20", "R-CS30", "R-CSTOTAL", "R-CORE", "R-BOOTS", "R-GPM", "R-CARRY", "R-GOLDSRC",
+             "R-EVASION", "R-CONTROL"}
+SUPPORT_ONLY = {"R-KP", "R-WARDS", "R-STACKS"}
+
+
+def support_flags(m, norms, add, dur_min):
+    """Флаги поддержки: участие в убийствах, варды, стаки — против личной нормы (norms: kp / wards / stacks)."""
+    kp, base = m.get("kp"), norms.get("kp")
+    if isinstance(kp, (int, float)):
+        if base is not None and kp <= base - 15:
+            add("R-KP", WARN, ("Участие в убийствах %d %% — ниже твоей нормы на этом герое (%s %%)." % (kp, fmt(base)),
+                               "Kill participation %d%% — below your usual on this hero (%s%%)." % (kp, fmt(base, "en"))),
+                kp=kp, baseline=base)
+        elif base is not None and kp >= base + 10 and kp >= 50:
+            add("R-KP", GOOD, ("Участие в убийствах %d %% — выше твоей нормы (%s %%)." % (kp, fmt(base)),
+                               "Kill participation %d%% — above your usual (%s%%)." % (kp, fmt(base, "en"))),
+                kp=kp, baseline=base)
+        elif base is None and kp < 35 and dur_min >= 20:
+            add("R-KP", WARN, ("Участие в убийствах всего %d %%: поддержка нужна в драках команды." % kp,
+                               "Kill participation only %d%%: your team needs its support in fights." % kp), kp=kp)
+    if not m.get("parsed"):
+        return
+    obs, sen = m.get("obs"), m.get("sen")
+    if isinstance(obs, (int, float)) or isinstance(sen, (int, float)):
+        wards, base = (obs or 0) + (sen or 0), norms.get("wards")
+        ev = {"wards": wards, "obs": obs, "sen": sen}
+        if base is not None:
+            ev["baseline"] = base
+        if (wards == 0 and dur_min >= 15) or (base is not None and wards <= base * 0.6):
+            tail = " (твоя норма %s)" % fmt(base) if base is not None else ""
+            tail_en = " (your usual: %s)" % fmt(base, "en") if base is not None else ""
+            add("R-WARDS", WARN, ("Вардов за игру: %d (обзор %s, сентри %s)%s." % (wards, obs or 0, sen or 0, tail),
+                                  "Wards placed: %d (observer %s, sentry %s)%s." % (wards, obs or 0, sen or 0, tail_en)),
+                **ev)
+        elif base is not None and wards >= base * 1.3 and wards >= 5:
+            add("R-WARDS", GOOD, ("Вардов за игру: %d — больше твоей нормы (%s)." % (wards, fmt(base)),
+                                  "Wards placed: %d — more than your usual (%s)." % (wards, fmt(base, "en"))), **ev)
+    stk, base = m.get("stk"), norms.get("stacks")
+    if isinstance(stk, (int, float)) and dur_min >= 20:
+        ev = {"stacks": stk}
+        if base is not None:
+            ev["baseline"] = base
+        if stk == 0:
+            add("R-STACKS", WARN, ("Ни одного стака за %d минут." % round(dur_min),
+                                   "No camps stacked in %d minutes." % round(dur_min)), **ev)
+        elif stk >= max(3, base or 0):
+            tail = " (твоя норма %s)" % fmt(base) if base is not None else ""
+            tail_en = " (your usual: %s)" % fmt(base, "en") if base is not None else ""
+            add("R-STACKS", GOOD, ("Стаков: %d%s." % (stk, tail), "Camps stacked: %d%s." % (stk, tail_en)), **ev)
+
+
+def flags(m, hcfg, bench, baseline_gpm, hname, iname, support=False, norms=None):
     """m — компактная запись матча; hcfg — настройки героя; bench — эталоны профи по герою (или None);
     baseline_gpm — медиана GPM прошлых игр на герое (или None); hname/iname — имена для текста.
+    support — матч сыгран на позиции 4–5: кор-флаги (CORE_ONLY) не выдаются, эталон кор-роли не применяется,
+    добавляются флаги поддержки против личной нормы norms ({kp, wards, stacks} или None).
     Текст флага — русский в text и английский в text_en (язык игрока выбирает сайт); старые данные без text_en
     показываются по-русски."""
     out = []
 
     def add(rid, sev, text, **ev):
+        if support and rid in CORE_ONLY:
+            return
         ru, en = text
         out.append({"id": rid, "sev": sev, "text": ru, "text_en": en, "ev": ev})
+
+    if support:
+        bench = None  # эталон кор-роли к поддержке не подходит: ни крипов, ни таймингов, ни смертей «у профи»
 
     mine = set(m.get("items") or []) | set((m.get("buys") or {}).keys())
     enemies = m.get("en_names") or []
@@ -289,6 +349,8 @@ def flags(m, hcfg, bench, baseline_gpm, hname, iname):
         add("R-HEAL", INFO, ("У врага сильное лечение (%s): против него Skadi, Spirit Vessel или Shiva's." % who,
                              "The enemy has strong healing (%s): build Skadi, Spirit Vessel or Shiva's." % who),
             threat=len(heal))
+    if support:
+        support_flags(m, norms or {}, add, dur_min)
     return out
 
 
@@ -333,6 +395,17 @@ PLAYBOOK = {
     "R-HEAL": {"*": ["Собери Skadi или Spirit Vessel против лечения"]},
     "R-PHYS": {"*": ["Собери Butterfly или Assault Cuirass против физического урона"]},
     "R-LINKEN": {"*": ["Собери Linken's Sphere против одиночного контроля"]},
+    "R-KP": {"*": ["После линии держись рядом с корами: на драку приходи первым, а не к её концу",
+                   "Смоук и ганк в соседнюю линию, когда своя линия стоит у вышки",
+                   "Перед дракой проверь, что у тебя есть мана на свой контроль"]},
+    "R-WARDS": {"*": ["Покупай варды каждый раз, когда они есть в лавке, и держи пару в слоте",
+                      "Ставь обзор на выходах из леса врага перед своими ходами по карте",
+                      "Сентри — у своих вардов и у мест, где враг ставит свои"]},
+    "R-STACKS": {"*": ["Стакай большой лагерь в x:53–x:55, пока линия спокойна",
+                       "Два стака подряд с одного лагеря — и отдай его кору"]},
+    "R-DEATHS:sup": {"*": ["Ставь варды, когда видишь врагов на карте, а не в одиночку в их лесу",
+                           "Держись за спиной своих коров: первым в драку не входи",
+                           "Купи Force Staff или Glimmer Cape, чтобы спасаться самому и спасать союзников"]},
 }
 
 # Английские советы: тот же набор правил, героев и порядок подсказок, что в PLAYBOOK (тест следит за формой).
@@ -375,9 +448,22 @@ PLAYBOOK_EN = {
     "R-HEAL": {"*": ["Build Skadi or Spirit Vessel against the healing"]},
     "R-PHYS": {"*": ["Build Butterfly or Assault Cuirass against physical damage"]},
     "R-LINKEN": {"*": ["Build Linken's Sphere against single-target control"]},
+    "R-KP": {"*": ["After the lane stay close to your cores: arrive at a fight first, not at its end",
+                   "Smoke and gank a nearby lane when your own lane sits at the tower",
+                   "Before a fight make sure you have mana for your disable"]},
+    "R-WARDS": {"*": ["Buy wards every time they are in stock and keep a couple in your slots",
+                      "Ward the exits of the enemy jungle before you move around the map",
+                      "Sentries go next to your observers and where the enemy places theirs"]},
+    "R-STACKS": {"*": ["Stack the big camp at x:53–x:55 while the lane is quiet",
+                       "Stack the same camp twice in a row, then leave it to your core"]},
+    "R-DEATHS:sup": {"*": ["Place wards while you can see enemies on the map, not alone in their jungle",
+                           "Stay behind your cores: don't be the first one into a fight",
+                           "Buy Force Staff or Glimmer Cape to save yourself and your allies"]},
 }
 
 
-def playbook(rule_id, hero_id, lang="ru"):
-    p = (PLAYBOOK_EN if lang == "en" else PLAYBOOK).get(rule_id) or {}
+def playbook(rule_id, hero_id, lang="ru", pos=None):
+    """Советы по правилу; на позициях 4–5 — вариант правила для поддержки (ключ «<id>:sup»), если он есть."""
+    book = PLAYBOOK_EN if lang == "en" else PLAYBOOK
+    p = (pos in (4, 5) and book.get(rule_id + ":sup")) or book.get(rule_id) or {}
     return p.get("*", []) + p.get(str(hero_id), [])

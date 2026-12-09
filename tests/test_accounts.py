@@ -146,13 +146,27 @@ class TestPool(DbCase):
         self.assertIsNone(accounts.manual_pool(self.db, self.user["id"]))
         index = {"heroes": {"1": {}, "2": {}, "67": {}}}
         self.assertIsNone(accounts.set_pool(self.db, self.user, [{"hero_id": 2, "role": 3}, {"hero_id": 1}], index))
-        self.assertEqual(accounts.manual_pool(self.db, self.user["id"]), [{"hero_id": 2, "role": 3}, {"hero_id": 1, "role": None}])
+        self.assertEqual(accounts.manual_pool(self.db, self.user["id"]),
+                         [{"hero_id": 2, "pos": 3, "role": 3}, {"hero_id": 1, "pos": None, "role": None}])
         accounts.save_auto_pool(self.cfg, self.db, AID)  # свой список авто не трогает
         self.assertEqual([p["hero_id"] for p in accounts.pool(self.db, self.user["id"])], [2, 1])
         self.assertIsNone(accounts.set_pool(self.db, self.user, [], index))
         self.assertEqual(accounts.pool(self.db, self.user["id"]), [])
         accounts.save_auto_pool(self.cfg, self.db, AID)  # пусто -> снова авто
         self.assertEqual(len(accounts.pool(self.db, self.user["id"])), 5)
+
+    def test_pool_positions(self):
+        """Позиции 1–5 в пуле: новое поле pos, старый role 1–3 читается как позиция."""
+        index = {"heroes": {"86": {}, "67": {}, "5": {}}}
+        self.assertIsNone(accounts.set_pool(self.db, self.user, [{"hero_id": 86, "pos": 5}, {"hero_id": 67, "role": 1},
+                                                                 {"hero_id": 5, "pos": 4, "role": None}], index))
+        self.assertEqual([(p["hero_id"], p["pos"], p["role"]) for p in accounts.pool(self.db, self.user["id"])],
+                         [(86, 5, 5), (67, 1, 1), (5, 4, 4)])
+        self.assertEqual(accounts.manual_pool(self.db, self.user["id"])[0], {"hero_id": 86, "pos": 5, "role": 5})
+        for bad in ([{"hero_id": 86, "pos": 6}], [{"hero_id": 86, "pos": 0}], [{"hero_id": 86, "pos": "5"}],
+                    [{"hero_id": 86, "pos": 5, "role": 1}], [{"hero_id": 86, "role": 5}], [{"hero_id": 86, "pos": True}]):
+            self.assertEqual(accounts.set_pool(self.db, self.user, bad, index), "bad heroes", bad)
+        self.assertEqual(accounts.pool(self.db, self.user["id"])[0]["pos"], 5)  # плохой список не записан
 
     def test_bad_manual_lists(self):
         index = {"heroes": {str(h): {} for h in range(1, 20)}}
@@ -412,7 +426,8 @@ class TestApi(ServerCase):
         self.assertEqual([p["hero_id"] for p in json.loads(body)["user"]["pool"]], [67, 2])
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM jobs WHERE kind='sync' AND state='queued'").fetchone()[0], 1)
         got = json.loads(self.req("/api/me/heroes", headers=self.h)[2])["heroes"]
-        self.assertEqual(got, [{"hero_id": 67, "role": 1, "source": "manual"}, {"hero_id": 2, "role": None, "source": "manual"}])
+        self.assertEqual(got, [{"hero_id": 67, "role": 1, "pos": 1, "source": "manual"},
+                               {"hero_id": 2, "role": None, "pos": None, "source": "manual"}])
         self.assertEqual(self.req("/api/me/heroes")[0], 401)
         client = json.loads(self.send("POST", "/api/v1/client/me", {}, self.device())[2])
         self.assertEqual([p["hero_id"] for p in client["heroes"]], [67, 2])

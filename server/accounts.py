@@ -13,7 +13,8 @@ from . import jobs
 
 VISIBILITY = ("public", "link", "private")
 LANGS = ("ru", "en")
-ROLES = (1, 2, 3)          # 1 керри, 2 мид, 3 хард
+ROLES = (1, 2, 3)          # lane_role каталога: 1 керри, 2 мид, 3 хард
+POSITIONS = (1, 2, 3, 4, 5)  # позиция героя в пуле: 4 частичная, 5 полная поддержка (в базе — столбец role)
 AUTO_POOL = 5              # столько героев набирает авто-пул
 PURGE_AFTER = 7 * 86400    # через столько после запроса данные стираются
 EXPORT_TTL = 86400         # столько живёт архив выгрузки
@@ -114,19 +115,21 @@ def catalog_index(cfg):
 
 
 def pool(db, user_id):
-    """Пул игрока по порядку: [{hero_id, role, source}]."""
-    return [dict(r) for r in db.execute(
+    """Пул игрока по порядку: [{hero_id, role, pos, source}]; pos — позиция 1–5, role — тот же номер для
+    старого сайта (столбец pos в таблице — порядок в списке, позиция героя лежит в role)."""
+    return [{**dict(r), "pos": r["role"]} for r in db.execute(
         "SELECT hero_id, role, source FROM user_heroes WHERE user_id=? ORDER BY pos", (user_id,))]
 
 
 def manual_pool(db, user_id):
     """Свой список для конфига игрока или None, если пул автоматический."""
     rows = [p for p in pool(db, user_id) if p["source"] == "manual"]
-    return [{"hero_id": p["hero_id"], "role": p["role"]} for p in rows] or None
+    return [{"hero_id": p["hero_id"], "pos": p["pos"], "role": p["role"]} for p in rows] or None
 
 
 def set_pool(db, user, items, index):
     """PUT /api/me/heroes: свой список (до pool_size героев каталога). Пустой список — снова авто.
+    Элемент — {hero_id, pos 1–5 | null}; старый {hero_id, role 1–3} читается как pos = role.
     Возвращает текст ошибки или None."""
     if not isinstance(items, list) or len(items) > entitlements(user)["pool_size"]:
         return "bad heroes"
@@ -134,13 +137,19 @@ def set_pool(db, user, items, index):
     for item in items:
         if not isinstance(item, dict):
             return "bad heroes"
-        hid, role = item.get("hero_id"), item.get("role")
-        if type(hid) is not int or hid in seen or (role is not None and role not in ROLES):
+        hid, pos, role = item.get("hero_id"), item.get("pos"), item.get("role")
+        if pos is not None and role is not None and pos != role:
+            return "bad heroes"
+        if pos is None and role is not None:
+            if type(role) is not int or role not in ROLES:
+                return "bad heroes"
+            pos = role
+        if type(hid) is not int or hid in seen or (pos is not None and (type(pos) is not int or pos not in POSITIONS)):
             return "bad heroes"
         if index is None or str(hid) not in index["heroes"]:
             return "hero not in catalog"
         seen.add(hid)
-        clean.append((hid, role))
+        clean.append((hid, pos))
     db.execute("BEGIN IMMEDIATE")
     try:
         db.execute("DELETE FROM user_heroes WHERE user_id=?", (user["id"],))

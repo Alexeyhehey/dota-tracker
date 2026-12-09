@@ -103,10 +103,10 @@ CALM_REQUEST = ("Исключение из правил 4 и 6: предупре
                 "Коротко: summaryRu до 160 символов, actionRu до 110, whyRu до 150.")
 
 
-ROLE_POS = {1: "pos1", 2: "pos2", 3: "pos3"}
+ROLE_POS = {1: "pos1", 2: "pos2", 3: "pos3", 4: "pos4", 5: "pos5"}
 
 
-def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False, lang="ru"):
+def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False, lang="ru", hero_pos=None):
     hn = lambda h: H.get(str(h), [str(h)])[0]
     inn = lambda k: I.get(k, [k])[0]
     core = hcfg["core"]
@@ -115,7 +115,9 @@ def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False, lang="ru
     deaths = avg(s.get("d") for s in prev)
     if deaths is not None:
         base["deaths_last10"] = deaths
-    f = {"match_id": m["id"], "hero": hn(m["hero"]), "role": ROLE_POS.get(hcfg.get("lane_role"), "pos?"),
+    pos = next((x for x in (m.get("pos"), hero_pos, hcfg.get("lane_role")) if x in ROLE_POS), None)
+    support = pos in (4, 5)
+    f = {"match_id": m["id"], "hero": hn(m["hero"]), "role": ROLE_POS.get(pos, "pos?"),
          "result": (EN["results"] if lang == "en" else {True: "победа", False: "поражение", None: "неизвестен"}).get(
              m.get("win"), "unknown" if lang == "en" else "неизвестен"),
          "minutes": round(m["dur"] / 60) if m.get("dur") is not None else None,
@@ -132,7 +134,11 @@ def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False, lang="ru
                     for e in m.get("en") or []]
     if base:
         f["baseline"] = base
-    if bench_h:
+    for key, field in (("kill_participation_pct", "kp"), ("observers_placed", "obs"), ("sentries_placed", "sen"),
+                       ("camps_stacked", "stk")):
+        if m.get(field) is not None:
+            f[key] = m[field]
+    if bench_h and not support:  # эталон кор-роли к поддержке не подходит
         f["pro"] = {"lh10": bench_h["lh"]["10"][:2], "lh20": bench_h["lh"]["20"][:2], "lh30": bench_h["lh"]["30"][:2],
                     "core_item": inn(core), "core_minute": bench_h["timing"].get(core),
                     "deaths_win": bench_h["deaths"]["win"], "deaths_loss": bench_h["deaths"]["loss"]}
@@ -145,8 +151,8 @@ def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False, lang="ru
         if f["allowed_rule_ids"]:
             f["request"] = EN["calm"] if lang == "en" else CALM_REQUEST
     if with_playbook:
-        f["playbook"] = {r: rules.playbook(r, m["hero"], lang) for r in f["allowed_rule_ids"]
-                         if rules.playbook(r, m["hero"], lang)}
+        f["playbook"] = {r: rules.playbook(r, m["hero"], lang, pos) for r in f["allowed_rule_ids"]
+                         if rules.playbook(r, m["hero"], lang, pos)}
     return f
 
 
@@ -351,7 +357,8 @@ def write_inputs(cfg, exp, prompts, const, bench, ai):
                 continue
             try:
                 out[str(m["id"])] = facts_for(m, cfg["heroes"][hid], bench.get(hid), pdata["heroes"][hid]["series"],
-                                              const.get("heroes", {}), const.get("items", {}), with_playbook=True)
+                                              const.get("heroes", {}), const.get("items", {}), with_playbook=True,
+                                              hero_pos=pdata["heroes"][hid].get("pos"))
             except (KeyError, TypeError, ValueError):
                 continue
     data = {"exp": exp["id"], "fallback": exp.get("fallback"), "limits": LIMITS,
@@ -419,7 +426,8 @@ def main():
                 break
             try:
                 facts = facts_for(m, cfg["heroes"][hid], bench.get(hid), pdata["heroes"][hid]["series"],
-                                  const.get("heroes", {}), const.get("items", {}), with_playbook=True, lang=lang)
+                                  const.get("heroes", {}), const.get("items", {}), with_playbook=True, lang=lang,
+                                  hero_pos=pdata["heroes"][hid].get("pos"))
             except (KeyError, TypeError, ValueError) as exc:
                 print("  %s: неполные данные для разбора: %s" % (m["id"], exc))
                 continue
