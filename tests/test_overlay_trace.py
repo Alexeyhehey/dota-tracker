@@ -107,6 +107,28 @@ class CaptureTraceTest(TraceCase):
         self.assertIn("раскладка «pick»: R1 распознан (hero00", text)
         self.assertIn("D5 пусто", text)
 
+    def test_shot_method_and_time_are_in_the_trace_and_now_block(self):
+        refs = overlay._bench_portraits(sd, n=20)
+        strip = overlay._bench_strip(sd, refs, ["hero%02d" % k for k in range(10)])
+
+        def capture(region=None):
+            sd._tls.info = {"client": [2560, 1440], "through": [], "method": "окно (PrintWindow)", "ms": 3.2}
+            return strip
+        self.screen(capture, refs).step()
+        shot = self.events("capture")[-1]
+        self.assertEqual((shot["method"], shot["ms"]), ("окно (PrintWindow)", 3.2))
+        now = self.text("--all").split("=== СЕЙЧАС")[1]
+        self.assertIn("способ: окно (PrintWindow), 3.2 мс", now)
+
+    def test_screen_fallback_says_why_the_window_was_not_used(self):
+        def capture(region=None):
+            return sd._fail("Dota 2 — не активное окно", method="экран (BitBlt)", ms=0.1,
+                            window_failed="окно отдало пустой кадр (исключительный полноэкранный режим?)", window_ms=4.0)
+        self.screen(capture, {}).step()
+        now = self.text("--all").split("=== СЕЙЧАС")[1]
+        self.assertIn("НЕ ПОЛУЧИЛСЯ — Dota 2 — не активное окно · способ: экран (BitBlt), 0.1 мс", now)
+        self.assertIn("само окно не снялось: окно отдало пустой кадр", now)
+
     def test_debug_keeps_the_strip_of_a_nearly_full_draft_with_an_unread_slot(self):
         refs = overlay._bench_portraits(sd, n=20)
         strip = overlay._bench_strip(sd, refs, ["hero%02d" % k for k in range(9)] + [None])
