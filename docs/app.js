@@ -202,6 +202,30 @@ function voteBlock(id, mine) {
   return box;
 }
 
+/* ---------- обезличенная статистика ---------- */
+// Только вид события и поля из белого списка сервера; браузер с «Не отслеживать» ничего не шлёт.
+const VISIT_EVERY = 30 * 60 * 1000;
+const VISIT_SECTIONS = ["home", "match", "hero", "draft", "account"];
+const goalsSent = new Set();
+const noTrack = () => globalThis.navigator?.doNotTrack === "1";
+function usage(kind, props) {
+  if (!S.server || noTrack()) return;
+  post("/api/usage", { kind, ...props }).catch(() => {});
+}
+function visit(route) {
+  if (!VISIT_SECTIONS.includes(route)) return;
+  const key = "dt_visit:" + route, now = Date.now(), last = Number(lsGet(key));
+  if (!S.server || noTrack() || (Number.isFinite(last) && now - last < VISIT_EVERY && now >= last)) return;
+  lsSet(key, String(now));
+  usage("visit", { section: route, mode: detailed() ? "detailed" : "simple" });
+}
+function goalShown(matchId, rule) {
+  const key = matchId + ":" + rule;
+  if (goalsSent.has(key) || !Number.isSafeInteger(Number(matchId))) return;
+  goalsSent.add(key);
+  usage("goal_shown", { match_id: Number(matchId), rule_id: rule });
+}
+
 /* ---------- линейный график (SVG) ---------- */
 const NS = "http://www.w3.org/2000/svg";
 function sv(tag, attrs, text) {
@@ -328,7 +352,7 @@ function viewHome() {
     root.append(add(h("section", "panel overview-latest"),
       add(h("div", "overview-latest-head"), add(h("div"), h("h2", null, "Последний матч"), summary),
         link("#/match/" + latest.id, "Открыть разбор", "btn")),
-      goalCard(reviewOf(latest).goal, "в этой игре")));
+      goalCard(reviewOf(latest).goal, "в этой игре", latest.id)));
   }
   const card = h("section", "panel");
   const top = h("div", "mmr");
@@ -867,21 +891,21 @@ function nextMatchGoal(m, concerns) {
     if (id === "R-DEATHS" && Number.isFinite(m.d) && m.d > 0) {
       const personal = S.p.heroes?.[m.hero]?.goals?.find((g) => g.key === "d")?.target;
       const target = Number.isInteger(personal) && personal >= 0 && personal < m.d ? personal : m.d - 1;
-      return { now: m.d, target, text: "Перед входом в драку проверь, какие станы враг уже потратил. "
+      return { rule: id, now: m.d, target, text: "Перед входом в драку проверь, какие станы враг уже потратил. "
         + `Закончи следующую игру с числом смертей не больше ${target}.` };
     }
     const minute = FARM_CHECKPOINT.exec(id)?.[1];
     if (minute && Number.isFinite(ev?.pro_p50)) {
       const target = Math.ceil(ev.pro_p50);
-      return { now: m.lh5?.[minute / 5 - 1], target, text: `Добей хотя бы ${target} крипов к ${minute}-й минуте.` };
+      return { rule: id, now: m.lh5?.[minute / 5 - 1], target, text: `Добей хотя бы ${target} крипов к ${minute}-й минуте.` };
     }
     if ((id === "R-CORE" || id === "R-BOOTS") && ev?.item && Number.isFinite(ev.pro_median)) {
-      return { now: m.buys?.[ev.item], target: ev.pro_median,
+      return { rule: id, now: m.buys?.[ev.item], target: ev.pro_median,
         text: `Попробуй собрать ${itemName(ev.item)} не позднее ${fmt(ev.pro_median)} мин.` };
     }
     if (id === "R-GPM" && Number.isFinite(ev?.baseline)) {
       const target = Math.ceil(ev.baseline);
-      return { now: m.gpm, target, text: `В следующей игре на этом герое попробуй вернуться к своей норме — ${target} GPM.` };
+      return { rule: id, now: m.gpm, target, text: `В следующей игре на этом герое попробуй вернуться к своей норме — ${target} GPM.` };
     }
   }
   if (Number.isFinite(m.d)) {
@@ -918,7 +942,8 @@ function reviewOf(m) {
 }
 
 // Знак продукта: одна цель, число «сейчас → цель» и полоска, насколько до неё близко.
-function goalCard(goal, nowLabel) {
+function goalCard(goal, nowLabel, matchId) {
+  if (goal.rule && matchId != null && own()) goalShown(matchId, goal.rule);
   const box = add(h("div", "match-next-goal"), h("h3", null, "Цель на следующую игру"), h("p", "goal-say", goal.text));
   if (Number.isFinite(goal.now) && Number.isFinite(goal.target) && goal.now !== goal.target) {
     box.append(add(h("div", "goal-pair num"),
@@ -931,7 +956,7 @@ function goalCard(goal, nowLabel) {
 
 function matchReview(section, m) {
   const { farm, purchases, observed, goal } = reviewOf(m);
-  section.append(goalCard(goal, "в этой игре"));
+  section.append(goalCard(goal, "в этой игре", m.id));
   if (observed.length) {
     section.append(add(h("ul", "review-observations"), ...observed.map((item) => h("li", null, item))));
     if (!farm || !purchases) {
@@ -1800,6 +1825,7 @@ function render(moveFocus = false, keepScroll = false) {
   }
   app.textContent = "";
   app.append(view);
+  visit(route);
   if (!keepScroll) window.scrollTo(0, 0);
   const name = S.p.profile?.name;
   document.title = "DotaImprove — " + (name ? name + " — " : "") + ({ hero: "герой", matches: "матчи", match: "матч",

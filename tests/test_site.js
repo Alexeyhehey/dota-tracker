@@ -966,3 +966,65 @@ test("Строки кабинета идут через t(ключ, текст)"
   const src = readFileSync(__dirname + "/../docs/app.js", "utf8");
   for (const key of ["vis.title", "pool.title", "data.title", "del.ask", "pool.max"]) assert.ok(src.includes('t("' + key + '"'), key);
 });
+
+/* ---------- этап 3: обезличенная статистика ---------- */
+function withNavigator(value, fn) {
+  const old = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { value, configurable: true, writable: true });
+  global.window = { scrollTo() {} };
+  return Promise.resolve().then(fn).finally(() => {
+    delete global.window;
+    if (old) Object.defineProperty(globalThis, "navigator", old); else delete globalThis.navigator;
+  });
+}
+const usageCalls = (t) => t.calls.filter((c) => c.url === "/api/usage").map((c) => c.body);
+
+test("Статистика — visit раз в 30 минут на раздел, с режимом; только поля белого списка", async () => {
+  await withNavigator({ doNotTrack: null }, async () => {
+    const t = await server(me);
+    t.location.hash = "#/hero/67";
+    t.render();
+    t.render();
+    t.location.hash = "#/matches";  // раздела нет в белом списке
+    t.render();
+    t.location.hash = "";
+    t.render();
+    assert.deepEqual(usageCalls(t), [{ kind: "visit", section: "hero", mode: "detailed" },
+      { kind: "visit", section: "home", mode: "detailed" }]);
+    t.stored.set("dt_visit:hero", String(Date.now() - 31 * 60 * 1000));
+    t.location.hash = "#/hero/67";
+    t.render();
+    assert.equal(usageCalls(t).length, 3);
+  });
+});
+
+test("Статистика — «Не отслеживать» и статический сайт: ни одного события", async () => {
+  await withNavigator({ doNotTrack: "1" }, async () => {
+    const t = await server(me);
+    t.render();
+    t.viewMatch("1");
+    assert.deepEqual(usageCalls(t), []);
+  });
+  await withNavigator({ doNotTrack: null }, async () => {
+    const t = setup();
+    await t.loadMe();
+    t.render();
+    assert.deepEqual(usageCalls(t), []);
+  });
+});
+
+test("Статистика — goal_shown один раз на свою цель; на чужой странице не шлётся", async () => {
+  await withNavigator({ doNotTrack: null }, async () => {
+    const t = await server(me);
+    Object.assign(t.S.p.matches[0], { d: 9, flags: [{ id: "R-DEATHS", sev: "bad", text: "9 смертей" }] });
+    t.viewMatch("1");
+    t.viewMatch("1");
+    t.viewHome();
+    assert.deepEqual(usageCalls(t), [{ kind: "goal_shown", match_id: 1, rule_id: "R-DEATHS" }]);
+    const other = await server(me);
+    other.S.player = { account_id: 8 };
+    Object.assign(other.S.p.matches[0], { d: 9, flags: [{ id: "R-DEATHS", sev: "bad", text: "9 смертей" }] });
+    other.viewMatch("1");
+    assert.deepEqual(usageCalls(other), []);
+  });
+});
