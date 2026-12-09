@@ -168,13 +168,15 @@ def support_flags(m, norms, add, dur_min):
             add("R-STACKS", GOOD, ("Стаков: %d%s." % (stk, tail), "Camps stacked: %d%s." % (stk, tail_en)), **ev)
 
 
-def flags(m, hcfg, bench, baseline_gpm, hname, iname, support=False, norms=None):
+def flags(m, hcfg, bench, baseline_gpm, hname, iname, support=False, norms=None, build=None):
     """m — компактная запись матча; hcfg — настройки героя; bench — эталоны профи по герою (или None);
     baseline_gpm — медиана GPM прошлых игр на герое (или None); hname/iname — имена для текста.
     support — матч сыгран на позиции 4–5: кор-флаги (CORE_ONLY) не выдаются, эталон кор-роли не применяется,
     добавляются флаги поддержки против личной нормы norms ({kp, wards, stacks} или None).
     Текст флага — русский в text и английский в text_en (язык игрока выбирает сайт); старые данные без text_en
-    показываются по-русски."""
+    показываются по-русски.
+    build — сборка игрока на герое ({core, timing, catalog}, collect.player_build): R-CORE сравнивает с её ядром и
+    таймингом; без неё (старые вызовы) — с core героя и медианой профи."""
     out = []
 
     def add(rid, sev, text, **ev):
@@ -240,21 +242,28 @@ def flags(m, hcfg, bench, baseline_gpm, hname, iname, support=False, norms=None)
 
         timing = bench.get("timing") or {}
         buys = m.get("buys") or {}
-        for rid, key in (("R-CORE", hcfg.get("core")), ("R-BOOTS", hcfg.get("boots"))):
-            t, med = buys.get(key), timing.get(key)
+        core_key, core_med, own = hcfg.get("core"), timing.get(hcfg.get("core")), False
+        if build and build.get("core"):  # сборка игрока: тайминг варианта каталога или, без профи, его собственный
+            core_key, core_med, own = build["core"], build.get("timing"), build.get("catalog") is False
+        for rid, key, med in (("R-CORE", core_key, core_med), ("R-BOOTS", hcfg.get("boots"), timing.get(hcfg.get("boots")))):
+            t = buys.get(key)
             if t is None or med is None:
                 continue
+            who, who_en = ("обычно у тебя", "you usually") if own and rid == "R-CORE" else ("у профи", "pros")
+            ev = {"item": key, "minute": t, "pro_median": med, **({"own": True} if own and rid == "R-CORE" else {})}
             if t > med + 2:
-                add(rid, WARN, ("%s на %s-й минуте (у профи %s)%s." % (iname(key), fmt(t), fmt(med), role),
-                                "%s at min %s (pros: %s)%s." % (iname(key), fmt(t, "en"), fmt(med, "en"), role_en)),
-                    item=key, minute=t, pro_median=med)
+                add(rid, WARN, ("%s на %s-й минуте (%s %s)%s." % (iname(key), fmt(t), who, fmt(med), role),
+                                "%s at min %s (%s: %s)%s." % (iname(key), fmt(t, "en"), who_en, fmt(med, "en"), role_en)),
+                    **ev)
             elif t <= med:
-                label = "быстрее профи" if t < med else "на уровне медианы профи"
-                label_en = "faster than pros" if t < med else "on the pro median"
+                label = ("быстрее " + ("обычного" if own and rid == "R-CORE" else "профи")) if t < med else (
+                    "на уровне " + ("твоей медианы" if own and rid == "R-CORE" else "медианы профи"))
+                label_en = ("faster than " + ("usual" if own and rid == "R-CORE" else "pros")) if t < med else (
+                    "on " + ("your median" if own and rid == "R-CORE" else "the pro median"))
                 add(rid, GOOD, ("%s на %s-й минуте — %s (%s)%s." % (iname(key), fmt(t), label, fmt(med), role),
                                 "%s at min %s — %s (%s)%s." % (iname(key), fmt(t, "en"), label_en, fmt(med, "en"),
                                                                role_en)),
-                    item=key, minute=t, pro_median=med)
+                    **ev)
 
     d = m.get("d")
     dw = ((bench or {}).get("deaths") or {})
