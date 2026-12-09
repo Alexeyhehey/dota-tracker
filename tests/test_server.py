@@ -495,6 +495,23 @@ class TestFileCache(ServerCase):
         self.assertEqual(files.size, sum(len(e.body) + len(e.gz or b"") for e in files.items.values()))
 
 
+class TestHead(ServerCase):
+    def test_head_is_get_without_body_for_pages_and_files(self):
+        for path, headers in (("/app.js?v=1", {"Accept-Encoding": "gzip"}), ("/", {}), ("/en", {}),
+                              ("/healthz", {}), ("/index.html", {})):
+            status, r, data = self.req(path, headers=headers)
+            hstatus, hr, hdata = self.req(path, "HEAD", headers=headers)
+            self.assertEqual((hstatus, hdata), (status, b""), path)
+            self.assertEqual(hr.getheader("Content-Length"), str(len(data)), path)
+            self.assertEqual(hr.getheader("ETag"), r.getheader("ETag"), path)
+
+    def test_head_not_for_api_and_login(self):
+        for path in ("/api/me", "/api/catalog", "/auth/steam", "/auth/steam/callback?state=x", "/link", "/admin"):
+            status, r, _ = self.req(path, "HEAD")
+            self.assertEqual(status, 405, path)
+        self.assertEqual(self.count("users"), 0)
+
+
 class TestJobs(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

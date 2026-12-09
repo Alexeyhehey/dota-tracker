@@ -280,7 +280,7 @@ class Handler(BaseHTTPRequestHandler):
         self.server.log(fmt % args)
 
     def send(self, code, body=b"", ctype="text/plain; charset=utf-8", headers=(), entry=None):
-        """Ответ; entry — запись FileCache с этим же телом: сжатое берётся из неё."""
+        """Ответ; entry — запись FileCache с этим же телом: сжатое берётся из неё. HEAD — те же заголовки без тела."""
         # Тексты сжимаем: снимок игрока 185 КБ уходит как 25 КБ, скрипт сайта — в четыре раза меньше.
         if (len(body) > 1024 and "gzip" in self.headers.get("Accept-Encoding", "")
                 and ctype.startswith(GZIP_TYPES)):
@@ -294,7 +294,8 @@ class Handler(BaseHTTPRequestHandler):
         for k, v in headers:
             self.send_header(k, v)
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def send_file(self, body, ctype, cache="no-cache", entry=None):
         """Файл с меткой содержимого: браузер с той же меткой получает 304 без тела. Метка слабая (W/): сжатый
@@ -761,9 +762,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, b'{"ok": true}', JSON)
 
     def other(self):
-        self.send(405, b"method not allowed\n", headers=[("Allow", "GET, POST, PUT")])
+        self.send(405, b"method not allowed\n", headers=[("Allow", "GET, HEAD, POST, PUT")])
 
-    do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = other
+    def do_HEAD(self):
+        """HEAD — как GET без тела (мониторы доступности, проверка ссылок), но только для страниц, статики и данных
+        игрока: /api/*, вход и служебные страницы с побочными действиями — 405, как раньше."""
+        path = urllib.parse.urlsplit(self.path).path
+        if path.startswith(("/api/", "/auth/")) or path in ("/link", "/admin"):
+            return self.other()
+        self.do_GET()
+
+    do_DELETE = do_PATCH = do_OPTIONS = other
 
 
 class Server(ThreadingHTTPServer):
