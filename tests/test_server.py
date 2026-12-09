@@ -620,7 +620,7 @@ class TestAccount(ServerCase):
 
     def test_pages_have_header_and_who(self):
         landing = self.req("/", headers={})[2].decode()
-        self.assertIn('<header class="top"><a class="brand" href="/">DotaImprove</a>', landing)
+        self.assertIn('<header class="top">\n  <a class="brand" href="/">DotaImprove</a>', landing)
         self.assertIn('class="btn" href="/auth/steam"', landing)
         self.assertIn('href="' + app.SETUP_URL + '"', landing)
         self.assertIn("общедоступную историю матчей", landing)
@@ -636,10 +636,10 @@ class TestAccount(ServerCase):
     def test_landing_language_follows_cookie_then_browser(self):
         ru = self.req("/", headers={})[2].decode()
         self.assertIn('<html lang="ru">', ru)
-        self.assertIn("Что улучшить в следующем матче", ru)
+        self.assertIn("Разбор каждой катки и одна цель на следующую", ru)
         en = self.req("/", headers={"Accept-Language": "en-US,en;q=0.9"})[2].decode()
         self.assertIn('<html lang="en">', en)
-        self.assertIn("What to improve in your next Dota 2 match?", en)
+        self.assertIn("One thing to fix in your next Dota 2 game", en)
         self.assertNotRegex(en, "[а-яё]")
         for accept in ("ru-RU,ru;q=0.9", "uk-UA", "be", "kk-KZ"):
             self.assertIn('<html lang="ru">', self.req("/", headers={"Accept-Language": accept})[2].decode(), accept)
@@ -649,6 +649,88 @@ class TestAccount(ServerCase):
         vary = ", ".join(self.req("/", headers={})[1].headers.get_all("Vary") or [])
         self.assertIn("Accept-Language", vary)  # язык главной зависит от заголовка и cookie
         self.assertIn("Cookie", vary)
+
+    def test_en_landing_for_search_and_link_previews(self):
+        # /en — английская без угадывания: поисковики и боты превью не шлют Accept-Language
+        status, r, body = self.req("/en", headers={"Accept-Language": "ru-RU", "Cookie": "lang=ru"})
+        en = body.decode()
+        self.assertEqual(status, 200)
+        self.assertIn('<html lang="en">', en)
+        self.assertNotRegex(en, "[а-яё]")
+        for rel in ('rel="canonical" href="%s/en"', 'hreflang="ru" href="%s/"', 'hreflang="en" href="%s/en"',
+                    'hreflang="x-default" href="%s/en"', 'property="og:url" content="%s/en"'):
+            self.assertIn(rel % self.base, en)
+        self.assertIn('property="og:locale" content="en_US"', en)
+        self.assertIn('property="og:image" content="%s/og-en.png"' % self.base, en)
+        for asset in ("/og-en.png", "/og-ru.png", "/favicon.svg"):  # превью ссылок и значок лежат в docs/
+            self.assertEqual(self.req(asset, headers={})[0], 200, asset)
+        self.assertIn('<a href="/en" hreflang="en" lang="en" aria-current="page">EN</a>', en)
+        # выбор языка — в cookie без HttpOnly: переключатель app.js перезаписывает её из document.cookie
+        cookie = r.getheader("Set-Cookie")
+        self.assertIn("lang=en;", cookie)
+        self.assertNotIn("HttpOnly", cookie)
+        ru = self.req("/", headers={})[2].decode()
+        self.assertIn('<html lang="ru">', ru)  # без заголовка «/» по-прежнему русская
+        self.assertIn('rel="canonical" href="%s/"' % self.base, ru)
+        self.assertIn('hreflang="x-default" href="%s/en"' % self.base, ru)
+        self.assertIn('property="og:locale" content="ru_RU"', ru)
+        self.assertIsNone(self.req("/", headers={})[1].getheader("Set-Cookie"))  # угаданный язык не запоминаем
+
+    def test_language_switch_on_landing(self):
+        status, r, body = self.req("/?lang=ru", headers={"Cookie": "lang=en", "Accept-Language": "en"})
+        self.assertIn('<html lang="ru">', body.decode())
+        self.assertIn("lang=ru;", r.getheader("Set-Cookie"))
+        self.assertIn('<html lang="en">', self.req("/?lang=en", headers={})[2].decode())
+        self.assertIn('<html lang="ru">', self.req("/?lang=xx", headers={})[2].decode())  # чужое значение — угадываем
+        self.assertIsNone(self.req("/en", headers={"Cookie": "lang=en"})[1].getheader("Set-Cookie"))
+
+    def test_sign_in_from_en_landing_creates_english_account(self):
+        self.db.execute("DELETE FROM users")
+        cookie = self.req("/en", headers={"Accept-Language": "ru-RU"})[1].getheader("Set-Cookie").split(";")[0]
+        q = urllib.parse.urlencode({**openid_params(self.base, **{"openid.response_nonce": nonce(tail="en")}),
+                                    "state": "s1"})
+        self.req("/auth/steam/callback?" + q, headers={"Cookie": "login_state=s1; " + cookie,
+                                                       "Accept-Language": "ru-RU"})
+        self.assertEqual(self.db.execute("SELECT lang FROM users").fetchone()[0], "en")
+
+    def test_signed_in_player_skips_en_landing(self):
+        status, r, _ = self.req("/en", headers=self.h)
+        self.assertEqual((status, r.getheader("Location")), (302, "/u/%d/" % self.aid))
+
+    def test_landing_example_is_a_real_match(self):
+        from server import landing
+        ex, aid = landing.EXAMPLE, landing.EXAMPLE["account_id"]
+        # те же числа, что карточка цели app.js выводит из файла игрока: lh5 на 10-й минуте → ceil(pro_p50)
+        with open(os.path.join(os.path.dirname(__file__), "..", "docs", "data", "p%d.json" % aid), encoding="utf-8") as f:
+            snap = json.load(f)
+        m = next(m for m in snap["matches"] if m["id"] == ex["match_id"])
+        self.assertEqual(landing.from_match(m, ex["rule"]), {"win": True, "k": 10, "d": 4, "a": 24, "dur": 3081,
+                                                             "minute": 10, "now": 39, "target": 48})
+        self.assertEqual(snap["account_id"], aid)
+        # нет файла игрока — снимок с живого сайта, а ссылки на разбор нет: профиля на этом сервере нет
+        page = self.req("/", headers={})[2].decode()
+        self.assertIn("<b>39</b>", page)
+        self.assertIn("<b>%d</b>" % landing.SNAPSHOT["target"], page)
+        self.assertNotIn("/#/match/", page)
+        # файл есть и профиль открыт — числа из файла и ссылка «Открыть этот разбор»
+        m["flags"] = [{**f, "ev": {**f["ev"], "pro_p50": 52.4}} if f["id"] == "R-CS10" else f for f in m["flags"]]
+        folder = pipeline.player_dir(self.srv.cfg, aid)
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "p%d.json" % aid), "w", encoding="utf-8") as f:
+            json.dump({"matches": [m]}, f)
+        self.db.execute("INSERT INTO users(steam_id, account_id, created, last_seen) VALUES (?, ?, 0, 0)",
+                        (76561197960265728 + aid, aid))
+        page = self.req("/", headers={})[2].decode()
+        self.assertIn("<b>53</b>", page)
+        self.assertIn('<rect width="74%"', page)  # 39 из 53
+        self.assertIn('href="/u/%d/#/match/%d"' % (aid, ex["match_id"]), page)
+        self.assertIn("Открыть этот разбор", page)
+        self.assertEqual(self.req("/u/%d/data/p%d.json" % (aid, aid), headers={})[0], 200)  # ссылка ведёт в открытое
+        # профиль закрыли — пример остаётся, ссылок на закрытое нет
+        self.db.execute("UPDATE users SET visibility='private' WHERE account_id=?", (aid,))
+        page = self.req("/en", headers={})[2].decode()
+        self.assertNotIn("/#/match/", page)
+        self.assertIn("Get at least 53 last hits by minute 10.", page)
 
     def test_server_pages_use_account_language(self):
         self.db.execute("UPDATE users SET lang='en'")
