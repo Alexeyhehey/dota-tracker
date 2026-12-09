@@ -243,6 +243,16 @@ def status(db, account_id):
             "followup": followup is not None, "error": error, "error_code": code, "retry": retry and code is not None}
 
 
+def gsi_ok(db, u):
+    """Время первого матча с оверлеем (событие gsi_ok, иначе первый overlay_match в сырой статистике) или None:
+    шаг «Dota настроена» в кабинете."""
+    t = db.execute("SELECT MIN(t) FROM events WHERE account_id=? AND kind='gsi_ok'", (u["account_id"],)).fetchone()[0]
+    if t is None:
+        day = db.execute("SELECT MIN(day) FROM usage WHERE user_id=? AND kind='overlay_match'", (u["id"],)).fetchone()[0]
+        t = day * usage.DAY if day is not None else None
+    return t
+
+
 def pool_view(cfg, db, u):
     """Пул для кабинета: элементы accounts.pool плюс build_auto — ядро, которое выбрал сбор (из снимка), если
     сборка героя не своя."""
@@ -298,8 +308,9 @@ def me(cfg, db, u, now):
     return {"account_id": u["account_id"], "steam_id": str(u["steam_id"]), "name": u["name"], "avatar": u["avatar"],
             "admin": u["role"] == "admin", "visibility": u["visibility"], "share": share, "lang": u["lang"],
             "email": u["email"], "plan": u["plan"], "limits": accounts.entitlements(u), "deleted": u["deleted"],
-            # heroes — то же, что pool (имя из builds-contract.md); build — своя сборка, build_auto — из сбора
-            "pool": pool, "heroes": pool, "export": accounts.export_state(cfg, db, u["account_id"], now),
+            # pool[i].build — своя сборка (null — авто), pool[i].build_auto — что выбрал сбор
+            "pool": pool, "export": accounts.export_state(cfg, db, u["account_id"], now),
+            "gsi_ok": gsi_ok(db, u),
             "consent": u["consent_version"], "consent_current": beta.CONSENT_VERSION, "beta": beta.state(db, u),
             "devices": [dict(r) for r in db.execute(
                 "SELECT rowid AS id, name, created FROM devices WHERE user_id=? AND revoked=0 "
@@ -477,6 +488,8 @@ class Handler(BaseHTTPRequestHandler):
                                                                 ("X-Robots-Tag", "noindex")])
             elif url.path == "/admin/health":
                 self.health(db)
+            elif url.path in ("/terms", "/privacy"):
+                self.static("/", absolute=True)  # условия и конфиденциальность рисует сайт (#/terms, #/privacy)
             elif JOIN_PATH.match(url.path):
                 self.join(db, JOIN_PATH.match(url.path).group(1))
             elif CATALOG_PATH.match(url.path):
@@ -510,7 +523,8 @@ class Handler(BaseHTTPRequestHandler):
                    **budget.health(db, now)})
 
     def join(self, db, code):
-        """Ссылка приглашения /join/<код>: вошедшему — место сразу, иначе код ждёт входа в cookie (7 дней)."""
+        """Ссылка приглашения /join/<код>: каркас сайта («Тебя пригласили»). Вошедшему — место сразу (и первый сбор,
+        если согласие уже есть), гостю — код ждёт входа через Steam в cookie (7 дней)."""
         now = int(time.time())
         u = user_of(db, self.token("sid"), now)
         if u is not None:
@@ -519,8 +533,9 @@ class Handler(BaseHTTPRequestHandler):
             if beta.can_sync(u) and not db.execute("SELECT 1 FROM events WHERE account_id=? AND kind='synced' "
                                                    "LIMIT 1", (u["account_id"],)).fetchone():
                 jobs.enqueue(db, "sync", str(u["account_id"]), now=now)
-            return self.redirect("/", [("Cache-Control", "no-store")])
-        self.redirect("/", [("Cache-Control", "no-store"), self.cookie("join", code, JOIN_TTL)])
+        else:
+            self.extra = [self.cookie("join", code, JOIN_TTL)]
+        self.static("/", absolute=True)
 
     def catalog_file(self, path):
         """Неизменяемая версия каталога для сборки клиента: /catalog/v<N>/index.json и /heroes/<id>.json."""
@@ -695,6 +710,9 @@ class Handler(BaseHTTPRequestHandler):
         if not ok:
             return self.too_often()
         usage.record(db, u["id"], kind, props, now)
+        if kind == "overlay_match" and not db.execute("SELECT 1 FROM events WHERE account_id=? AND kind='gsi_ok' "
+                                                      "LIMIT 1", (u["account_id"],)).fetchone():
+            pipeline.event(db, u["account_id"], "gsi_ok", now=now)  # первый матч с оверлеем: Dota настроена
         self.json({"ok": True})
 
     def site_usage(self, db, now):
@@ -735,8 +753,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(entry.body, JSON, self.cache_scope + "no-cache", entry)
         if rest in ("/", "/index.html") and not os.path.isfile(os.path.join(folder, own + ".json")):
             viewer = user_of(db, self.token("sid"), int(time.time()))
-            if viewer and viewer["id"] == owner["id"] and not beta.can_sync(owner):
-                # нет согласия или места: экран согласия и лист ожидания рисует сайт по GET /api/me
+            if viewer and viewer["id"] == owner["id"]:
+                # своему — каркас сайта: согласие, лист ожидания, «ищем матчи» и ошибку сбора он рисует по /api/me
+                # и /api/u/<id>/status; чужим — прежние серверные страницы
                 return self.static(rest, absolute=True)
             activity = status(db, account_id)
             error = activity["error"]

@@ -369,8 +369,9 @@ class TestBetaApi(ServerCase):
     def test_join_link_before_login_gives_seat(self):
         self.srv.cfg.admins = set()
         code = beta.create_invite(self.db, "друг")
-        status, r, _ = self.req("/join/" + code)
-        self.assertEqual((status, r.getheader("Location")), (302, "/"))
+        status, r, body = self.req("/join/" + code)
+        self.assertEqual(status, 200)
+        self.assertIn(b'src="/app.js?v=', body)  # каркас сайта: «Тебя пригласили»
         cookie = [v for k, v in r.getheaders() if k == "Set-Cookie" and v.startswith("join=")][0]
         self.assertIn("HttpOnly", cookie)
         self.assertIn("Max-Age=%d" % app.JOIN_TTL, cookie)
@@ -383,7 +384,9 @@ class TestBetaApi(ServerCase):
         sid = self.enter()
         self.req("/api/me/consent", "POST", self.h(sid), json.dumps({"version": beta.CONSENT_VERSION}))
         code = beta.create_invite(self.db, None)
-        self.assertEqual(self.req("/join/" + code, headers=self.h(sid))[0], 302)
+        status, r, _ = self.req("/join/" + code, headers=self.h(sid))
+        self.assertEqual(status, 200)
+        self.assertFalse([v for k, v in r.getheaders() if k == "Set-Cookie"])
         self.assertTrue(self.me(sid)["beta"]["seat"])
         self.assertEqual(self.syncs(), 1)  # место и согласие есть — первый сбор
 
@@ -402,6 +405,36 @@ class TestBetaApi(ServerCase):
         self.assertEqual(self.req("/admin/invites", "POST", form, "note=x")[0], 404)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM invites").fetchone()[0], 1)
         self.assertEqual(self.req("/admin/invites", "HEAD")[0], 405)
+
+    def test_terms_and_privacy_are_site_pages(self):
+        for path in ("/terms", "/privacy"):
+            status, r, body = self.req(path)
+            self.assertEqual((status, r.getheader("Cache-Control")), (200, "no-cache"))
+            self.assertIn(b'src="/app.js?v=', body)
+        self.assertIn('href="/terms"', self.req("/", headers={"Accept-Language": "en"})[2].decode())
+
+    def test_owner_without_snapshot_gets_site_even_with_consent(self):
+        sid = self.enter()
+        self.req("/api/me/consent", "POST", self.h(sid), json.dumps({"version": beta.CONSENT_VERSION}))
+        self.assertIn(b'src="/app.js?v=', self.req("/u/%d/" % AID, headers=self.h(sid))[2])
+        self.assertEqual(self.req("/u/%d/data/p%d.json" % (AID, AID), headers=self.h(sid))[0], 404)
+
+    def test_gsi_ok_after_first_overlay_match(self):
+        sid = self.enter()
+        self.assertIsNone(self.me(sid)["gsi_ok"])
+        uid = self.db.execute("SELECT id FROM users").fetchone()[0]
+        self.db.execute("INSERT INTO devices(token_hash, user_id, name, created) VALUES (?, ?, 'ПК', 1)",
+                        (devices._hash("tok"), uid))
+        auth = {"Authorization": "Bearer tok", "Content-Type": "application/json"}
+        for mid in (5, 6):
+            self.assertEqual(self.req("/api/v1/client/usage", "POST", auth,
+                                      json.dumps({"kind": "overlay_match", "match_id": mid}))[0], 200)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM events WHERE kind='gsi_ok'").fetchone()[0], 1)
+        self.assertTrue(abs(self.me(sid)["gsi_ok"] - time.time()) < 60)
+        # до этой версии было только сырое overlay_match: время — по его дню
+        self.db.execute("DELETE FROM events WHERE kind='gsi_ok'")
+        self.db.execute("UPDATE usage SET day=100")
+        self.assertEqual(self.me(sid)["gsi_ok"], 100 * DAY)
 
     def test_health(self):
         self.assertEqual(self.req("/admin/health")[0], 404)  # секрета нет в окружении
@@ -447,7 +480,7 @@ class TestBuildsAndCatalog(ServerCase):
             self.assertEqual(self.put([{"hero_id": 114, "build": bad}])[0], 400, bad)
         status, _, body = self.put([{"hero_id": 114, "pos": 1, "build": "radiance"}, {"hero_id": 67, "pos": 2}])
         self.assertEqual(status, 200)
-        heroes = json.loads(body)["user"]["heroes"]
+        heroes = json.loads(body)["user"]["pool"]
         self.assertEqual([(h["hero_id"], h["build"]) for h in heroes], [(114, "radiance"), (67, None)])
         user = self.db.execute("SELECT * FROM users").fetchone()
         with open(pipeline.write_config(self.srv.cfg, user, accounts.manual_pool(self.db, self.uid)),
@@ -465,8 +498,8 @@ class TestBuildsAndCatalog(ServerCase):
             "114": {"build": {"core": "radiance", "source": "auto", "n": 6, "catalog": True, "timing": 16.6}},
             "67": {"build": {"core": "radiance", "source": "manual"}}}})
         me = json.loads(self.req("/api/me", headers=self.h)[2])["user"]
-        self.assertEqual([(h["build"], h["build_auto"]) for h in me["heroes"]], [(None, "radiance"), (None, None)])
-        self.assertEqual(me["pool"], me["heroes"])
+        self.assertEqual([(h["build"], h["build_auto"]) for h in me["pool"]], [(None, "radiance"), (None, None)])
+        self.assertNotIn("heroes", me)
 
     def test_client_me(self):
         self.put([{"hero_id": 114, "pos": 1}, {"hero_id": 67, "pos": 2}, {"hero_id": 1}])
