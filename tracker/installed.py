@@ -1,5 +1,6 @@
 """Портативный клиент: профиль, привязка Steam и установка подписанных стабильных версий."""
 import json
+import os
 import queue
 import threading
 import time
@@ -211,7 +212,7 @@ def dota_checks(dota_ok, gsi_seen, files):
                     "windowed": "win.chk.window.framed"}.get(mode, "win.chk.window.unknown"))),
     ]
     for path in files.get("legacy") or []:
-        rows.append(row("legacy", "bad", i18n.t("win.chk.legacy", name=path),
+        rows.append(row("legacy", "bad", i18n.t("win.chk.legacy", name=os.path.basename(path)),
                         {"key": "legacy", "text": i18n.t("win.chk.legacy.btn"), "enabled": True, "primary": False}))
         break  # одна строка на все найденные: кнопка убирает их разом
     return rows
@@ -247,7 +248,11 @@ def panel_view(st):
     profile, notes, form = st["profile"], st["notes"], st["form"]
     name = (profile.get("name") or profile["account_id"]) if profile else None
     connected = st["gsi"].startswith(CONNECTED)
-    dota_done = connected or st["dota_ok"] is True
+    checks = (dota_checks(st["dota_ok"], st["gsi"] not in (i18n.t("gsi.first"), i18n.t("win.waiting")), st["files"])
+              if st.get("files") is not None and st["dota_ok"] is not None else [])
+    # красная строка про файл связи, флаг запуска или полноэкранный режим — Dota ещё не настроена (старый cfg — нет)
+    blocking = [c for c in checks if c["state"] == "bad" and c["key"] in ("cfg", "flag", "window")]
+    dota_done = connected or (st["dota_ok"] is True and not blocking)
     steps = [
         {"key": "steam", "title": "Steam", "done": bool(profile),
          "text": notes.get("steam") or (
@@ -260,18 +265,21 @@ def panel_view(st):
          "text": notes.get("dota") or (
              i18n.t("win.dota.ok") if dota_done
              else i18n.t("win.dota.none") if st["dota_ok"] is None
+             else i18n.t("win.dota.fix") if st["dota_ok"] and blocking
              else i18n.t("win.dota.todo")),
          "buttons": [{"key": "setup", "text": i18n.t("win.dota.again" if dota_done else "win.dota.setup"),
                       "enabled": True}],
-         "checks": (dota_checks(st["dota_ok"], st["gsi"] not in (i18n.t("gsi.first"), i18n.t("win.waiting")),
-                                st["files"])
-                    if st.get("files") is not None and st["dota_ok"] is not None else [])},
+         "checks": [] if all(c["state"] == "ok" for c in checks) else checks},  # всё зелёное — короткий вид
         {"key": "game", "title": i18n.t("win.game"), "done": connected, "text": st["gsi"], "buttons": []},
     ]
     todo = [step for step in steps[:2] if not step["done"]]
+    lead = next((c["button"] for c in blocking if c["button"]), None)  # золото — у действия первой красной строки
     for step in steps:
         for n, button in enumerate(step["buttons"]):
-            button["primary"] = bool(todo) and step is todo[0] and n == 0
+            button["primary"] = bool(todo) and step is todo[0] and n == 0 and not (step["key"] == "dota" and lead)
+    for check in checks:
+        if check["button"]:
+            check["button"]["primary"] = bool(todo) and todo[0]["key"] == "dota" and check["button"] is lead
     if todo:
         summary = i18n.t("win.todo", list=", ".join(step["title"] for step in todo))
     elif connected:
@@ -487,7 +495,7 @@ class Panel:
                 if not events:
                     note = i18n.t("win.report.empty")
                 else:
-                    note = i18n.t("win.report.saved", path=path)
+                    note = i18n.t("win.report.saved", name=os.path.basename(path))
                     if len(text) <= problem_report.CLIPBOARD_MAX:
                         try:
                             self.window.clipboard_clear()
@@ -716,9 +724,10 @@ class Panel:
     def draw_check(self, check, x, y, right):
         """Строка чек-листа: значок, текст (красный — надо исправить) и кнопка действия справа. Низ строки."""
         k, font = self.k, self.font(9)
-        mark, color = {"ok": ("✓", GOOD), "bad": ("✗", BAD)}.get(check["state"], ("•", DIM))
+        color = {"ok": GOOD, "bad": BAD}.get(check["state"], DIM)
         button_w = self.buttons_width([check["button"]]) + round(10 * k) if check["button"] else 0
-        self.text(x, y, mark, self.font(9, True), color)
+        r, cy = round(3.5 * k), y + self.line_h(font) / 2
+        self.canvas.create_oval(x + round(2 * k), cy - r, x + round(2 * k) + 2 * r, cy + r, fill=color, outline=color)
         indent = x + round(16 * k)
         bottom = self.canvas.bbox(self.text(indent, y, check["text"], font, BAD if check["state"] == "bad" else MUTED,
                                             width=right - indent - button_w))[3]

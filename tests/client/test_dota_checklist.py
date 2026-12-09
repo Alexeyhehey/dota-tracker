@@ -155,8 +155,9 @@ class ChecklistViewTest(unittest.TestCase):
     def checks(self, **changed):
         return {c["key"]: c for c in self.view(**changed)["steps"][1]["checks"]}
 
-    def test_all_green_after_first_packet(self):
-        checks = self.checks(gsi="Dota подключена · драфт")
+    def test_all_green_after_first_packet_is_short(self):
+        self.assertEqual(self.checks(gsi="Dota подключена · драфт"), {})
+        checks = {c["key"]: c for c in installed.dota_checks(True, True, {"flag": True, "mode": "borderless"})}
         self.assertEqual({k: c["state"] for k, c in checks.items()},
                          {"cfg": "ok", "flag": "ok", "gsi": "ok", "window": "ok"})
         self.assertTrue(all(c["button"] is None for c in checks.values()))
@@ -168,6 +169,20 @@ class ChecklistViewTest(unittest.TestCase):
         self.assertEqual(checks["legacy"]["button"]["key"], "legacy")
         self.assertIn("-gamestateintegration", checks["flag"]["text"])
         self.assertEqual(checks["gsi"]["state"], "wait")
+
+    def test_red_line_keeps_dota_step_open_and_gets_the_gold(self):
+        linked = {"account_id": 42, "name": "x"}
+        view = self.view(profile=linked, files={"flag": False, "mode": "borderless", "legacy": []})
+        self.assertFalse(view["steps"][1]["done"])
+        self.assertEqual(view["summary"], i18n.t("win.todo", list="Dota 2"))
+        flag = next(c for c in view["steps"][1]["checks"] if c["key"] == "flag")
+        self.assertTrue(flag["button"]["primary"])
+        self.assertFalse(view["steps"][1]["buttons"][0]["primary"])
+        legacy_only = self.view(profile=linked, files={"flag": True, "mode": "borderless", "legacy": ["x"]})
+        self.assertTrue(legacy_only["steps"][1]["done"])  # старый cfg — предложение, не помеха
+        playing = self.view(profile=linked, gsi="Dota подключена · в матче",
+                            files={"flag": False, "mode": "fullscreen", "legacy": []})
+        self.assertTrue(playing["steps"][1]["done"])      # данные идут — значит флаг на деле стоит
 
     def test_unknown_is_not_red(self):
         checks = self.checks(files={"flag": None, "mode": None, "legacy": []})
@@ -245,7 +260,7 @@ class ReportTest(unittest.TestCase):
         (path,), _ = shown.call_args
         self.assertTrue(path.startswith(os.path.join(self.tmp, "reports")))
         self.assertEqual(len(panel.window.clip), 1)
-        self.assertIn(path, panel.notes["report"])
+        self.assertIn(os.path.basename(path), panel.notes["report"])
 
 
 if __name__ == "__main__":

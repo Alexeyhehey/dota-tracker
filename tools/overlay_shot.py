@@ -6,7 +6,9 @@ Segoe UI из Windows, иконки — те же файлы с CDN Valve, чт�
     python tools/overlay_shot.py <папка> [--font 12] [--only часть-имени] [--lang ru|en|both]
 
 Оверлей: выбор героев, стратегия с пятью врагами, стратегия с портретами под счётчиком FPS, цель до горна, матч на 25-й минуте, плашка «нет выкупа», конец
-игры. Окно клиента: первый запуск, всё настроено, настройки изменены во время матча, совет про счётчик FPS.
+игры; Monkey King из каталога со сборкой через Radiance и целью из client/me (до горна и на 10-й минуте).
+Окно клиента: первый запуск, всё настроено, настройки изменены во время матча, совет про счётчик FPS, чек-лист Dota
+с красными строками и журналом для «Сообщить о проблеме», чек-лист без файлов Steam.
 Нет иконки или шрифта — скрипт падает: заглушки вместо настоящих картинок не рисуются.
 """
 import argparse
@@ -23,7 +25,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tracker"))
 
 import i18n as flat_i18n  # noqa: E402 — оверлей берёт модуль языка по короткому имени, окно — из пакета
-from tracker import i18n, installed, overlay, winprob  # noqa: E402
+from tracker import client_me, hero_catalog, i18n, installed, overlay, winprob  # noqa: E402
 
 FONT_FILES = {("Segoe UI", False): "segoeui.ttf", ("Segoe UI", True): "segoeuib.ttf",
               ("Segoe UI Semibold", False): "seguisb.ttf", ("Segoe UI Semibold", True): "seguisb.ttf"}
@@ -50,9 +52,28 @@ class Picks:
     stop = finish = reset = start
 
 
-def state(game_state, clock, **player):
+CATALOG = ROOT / "tests" / "fixtures" / "catalog_v1"  # каталог v1 сервера, ужатый до шести героев
+# Ответ client/me по контракту (design/builds-contract.md, раздел 4): Monkey King в пуле через Radiance.
+ME = {"account_id": 1, "heroes": [{"hero_id": 114, "pos": 1, "build": {"core": "radiance", "timing": 16.6, "catalog": True},
+                                   "goal": {"rule_id": "R-CORE", "text": "Radiance к 16:36"}}]}
+ME_EN = {**ME, "heroes": [{**ME["heroes"][0], "goal": {"rule_id": "R-CORE", "text": "Radiance by 16:36"}}]}
+MK_BUILDS = [{"core": "echo_sabre", "default": True, "n": 300, "share": 0.4, "timing": {"echo_sabre": 13.0},
+              "key_items": ["power_treads", "echo_sabre", "desolator", "black_king_bar"]},
+             {"core": "radiance", "n": 98, "share": 0.13, "timing": {"radiance": 16.6, "black_king_bar": 26.0},
+              "key_items": ["power_treads", "radiance", "black_king_bar"]}]
+
+
+def mk_catalog():
+    """Каталог v1 и варианты сборки MK по форме контракта (в v1 их ещё нет: числа из сухого прогона 09.12)."""
+    catalog = hero_catalog.load(str(CATALOG))
+    pack = catalog.pack(114)
+    pack["roles"]["1"]["builds"] = MK_BUILDS
+    return catalog
+
+
+def state(game_state, clock, hero_key="spectre", **player):
     items = player.pop("items", [])
-    hero = {"name": "npc_dota_hero_spectre", "alive": True, "buyback_cost": player.pop("buyback", 1242)}
+    hero = {"name": "npc_dota_hero_" + hero_key, "alive": True, "buyback_cost": player.pop("buyback", 1242)}
     base = {"team_name": "radiant", "last_hits": 0, "deaths": 0, "kills": 0, "assists": 0, "gold": 600}
     return {"map": {"matchid": "9127214273", "name": "start", "game_state": game_state, "clock_time": clock,
                     "game_time": clock + 90, "radiant_score": player.pop("radiant", 0), "dire_score": player.pop("dire", 0),
@@ -72,6 +93,10 @@ def scenes():
                                        state(overlay.IN_GAME, 1500, gold=2100, **live)]
     yield "5-нет-выкупа", Picks(), [state(overlay.IN_GAME, 1440, gold=1200, **live),
                                    state(overlay.IN_GAME, 1500, gold=1200, **dict(live, deaths=5))]
+    mk = dict(hero_key="monkey_king")
+    yield "6а-mk-radiance-до-горна", None, [state(overlay.PRE_GAME, -40, **mk)]
+    yield "6б-mk-radiance-10-минута", None, [state(overlay.IN_GAME, 600, items=["power_treads"], last_hits=62,
+                                                   gold_from_hero_kills=400, gold_from_creep_kills=3600, **mk)]
     yield "6-конец-игры", Picks(), [state(overlay.IN_GAME, 600, last_hits=53), state(overlay.IN_GAME, 1200, last_hits=129),
                                    state(overlay.IN_GAME, 1800, last_hits=233),
                                    state(overlay.POST_GAME, 2717, last_hits=384)]
@@ -158,7 +183,11 @@ def render(c, root, tkfont, folder, photos=(), backdrop=BACKDROP):
 
 def shoot(name, picks, states, font_size, out, folder):
     clock = [1000.0]
-    model = overlay.OverlayModel(screen_draft=picks, winprob_model=winprob.load(), clock=lambda: clock[0])
+    personal = "mk-" in name
+    model = overlay.OverlayModel(screen_draft=picks, winprob_model=winprob.load(), clock=lambda: clock[0],
+                                 catalog=mk_catalog() if personal else None)
+    if personal:
+        model.set_me(client_me.clean(ME_EN if i18n.lang() == "en" else ME))
     win = overlay.OverlayWindow(model, x=0, y=0, font_size=font_size)
     try:
         for st in states:
@@ -203,6 +232,16 @@ def panel_scenes(name):
                                      form={}, overlay_tip=True, client={"capture": True})
     yield "11-окно-монитор-steam", dict(dota_ok=True, profile=linked, gsi=i18n.t("gsi.connected"), idle=True,
                                        form={}, overlay_tip={"steam": "F1"}, client={"capture": True})
+    legacy = r"D:\GAMES\Steam\steamapps\common\dota 2 beta\game\dota\cfg\gamestate_integration\gamestate_integration_tracker.cfg"
+    report = os.path.join(os.environ.get("LOCALAPPDATA", r"C:\Users\<user>\AppData\Local"), "DotaImprove", "profile",
+                          "reports", "dotaimprove-0.1.13-20261209-213000.txt")
+    yield "12-окно-чек-лист-красный", dict(dota_ok=True, profile=linked, gsi=i18n.t("gsi.first"), idle=True, form={},
+                                          files={"flag": False, "mode": "fullscreen", "legacy": [legacy]},
+                                          report_log=True,
+                                          notes={"report": i18n.t("win.report.saved", name=os.path.basename(report))
+                                                 + i18n.t("win.report.copied")})
+    yield "13-окно-чек-лист-зелёный", dict(dota_ok=True, profile=linked, gsi=i18n.t("gsi.match"), idle=False, form={},
+                                          files={"flag": True, "mode": "borderless", "legacy": []})
 
 
 def shoot_panel(name, scene, out, folder):
@@ -212,8 +251,10 @@ def shoot_panel(name, scene, out, folder):
     try:
         installed.dota_configured = lambda *_a, **_k: scene["dota_ok"]
         installed.Panel.run_account = lambda self, action: None  # без сети: привязку задаёт сцена
+        installed.Panel.read_files = lambda self: None          # без файлов Steam: чек-лист задаёт сцена
         panel = installed.Panel(root, Client(**scene.get("client", {})), lambda: scene["idle"])
-        panel.profile, panel.gsi_text, panel.notes = scene["profile"], scene["gsi"], {}
+        panel.profile, panel.gsi_text, panel.notes = scene["profile"], scene["gsi"], dict(scene.get("notes", {}))
+        panel.files, panel.report_log = scene.get("files"), scene.get("report_log", False)
         panel.form.update(scene["form"])
         panel.overlay_tip = scene.get("overlay_tip", False)
         panel.refresh()
