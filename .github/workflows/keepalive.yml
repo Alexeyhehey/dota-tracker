@@ -1,0 +1,33 @@
+name: keepalive
+
+# Бесплатная площадка alwaysdata засыпает после 30 минут без запросов, а вместе с ней планировщик и очередь
+# (синхронизации, разбор после матча). Будильник будит сервер каждые 10 минут. Упавший прогон — сигнал о сбое:
+# GitHub пишет письмо тому, кто последним менял расписание в этом файле.
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: keepalive
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: healthz
+        run: |
+          server=https://dotaimprove.alwaysdata.net
+          # после сна площадка поднимает сервер первым запросом: даём до 4 попыток с паузой
+          for i in 1 2 3 4; do
+            body=$(curl -fsS -m 60 "$server/healthz" 2>&1) && case "$body" in ok*) echo "$body"; exit 0;; esac
+            echo "попытка $i: $body"
+            sleep 20
+          done
+          echo "::error::$server/healthz не отвечает ok"
+          exit 1
