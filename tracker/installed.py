@@ -121,6 +121,21 @@ def dota_configured(port, token, dirs=None):
         return False
 
 
+def explain(exc):
+    """Что игрок читает вместо текста исключения: по типу и признакам, на языке клиента. Текст самой ошибки
+    (он русский или от системы) остаётся в журнале, а не в окне."""
+    if isinstance(exc, FileExistsError):
+        return i18n.t("err.foreign", path=getattr(exc, "path", "") or str(getattr(exc, "filename", "") or ""))
+    text = str(exc)
+    if isinstance(exc, ValueError) and text.startswith("KeyValues"):  # i18n-ok: признак текста ошибки
+        return i18n.t("err.keyvalues")
+    if isinstance(exc, ValueError) and text.startswith("токен"):  # i18n-ok: признак текста ошибки
+        return i18n.t("err.token")
+    if isinstance(exc, OSError) and text.startswith("нет свободного порта"):  # i18n-ok: признак текста ошибки
+        return i18n.t("err.port")
+    return i18n.t("err.default")
+
+
 def stepped(key, value, direction):
     """Соседнее значение настройки на шаг вверх (+1) или вниз (−1), в границах STEPS."""
     low, high, step = STEPS[key]
@@ -327,7 +342,7 @@ class Panel:
             self.dota_ok = dota_configured(port, token, dirs)
             self.notes["dota"] = i18n.t("win.note.written")
         except (OSError, ValueError) as exc:
-            self.notes["dota"] = i18n.t("win.note.setup_fail", exc=exc)
+            self.notes["dota"] = i18n.t("win.note.setup_fail", exc=explain(exc))
 
     def set_lang(self, lang):
         """Выбор языка в окне: действует сразу (окно и оверлей — один процесс) и запоминается в settings.json."""

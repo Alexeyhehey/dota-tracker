@@ -666,6 +666,18 @@ class TestAccount(ServerCase):
         app.login(self.db, STEAM_ID, int(time.time()), lang="en")
         self.assertEqual(self.db.execute("SELECT lang FROM users").fetchone()[0], "ru")
 
+    def test_language_of_a_new_account_by_accept_language(self):
+        from server import texts
+        for header, lang in (("ru-RU,ru;q=0.9", "ru"), ("uk-UA", "ru"), ("be", "ru"), ("kk-KZ,ru", "ru"),
+                             ("en-US,en;q=0.9", "en"), ("de-DE", "en"), ("pl", "en"), ("", "ru"), (None, "ru")):
+            self.assertEqual(texts.from_header(header), lang, header)
+        for header, lang in (("uk-UA", "ru"), ("de-DE", "en")):
+            self.db.execute("DELETE FROM users")
+            q = urllib.parse.urlencode({**openid_params(self.base, **{"openid.response_nonce": nonce(tail="h" + header[:2])}),
+                                        "state": "s1"})
+            self.req("/auth/steam/callback?" + q, headers={"Cookie": "login_state=s1", "Accept-Language": header})
+            self.assertEqual(self.db.execute("SELECT lang FROM users").fetchone()[0], lang, header)
+
     def test_status_gives_error_code_for_the_site(self):
         self.db.execute("UPDATE jobs SET error='RuntimeError: OpenDota не отвечает', attempts=1")
         self.db.execute("UPDATE users SET lang='en'")

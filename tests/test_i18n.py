@@ -4,6 +4,7 @@ import os
 import re
 import sys
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tracker"))
@@ -12,12 +13,12 @@ import i18n  # noqa: E402
 
 CYR = re.compile("[А-Яа-яЁё]")
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
-GUARDED = ("overlay.py", "installed.py", "winprob.py", "draft_core.py", "matchend.py")
+GUARDED = ("overlay.py", "installed.py", "winprob.py", "draft_core.py", "matchend.py", "coach.py")
 # ключи, которые код собирает из кусков ("wp.%s.%s", "dc.why." + cat ...): проверяем каждый вариант отдельно
 DYNAMIC = ["wp.%s.%s" % (k, w) for k in ("tower", "barracks") for w in ("enemy", "own")] + \
           ["dc.why." + c for c in ("evasion", "invis", "control", "heal", "phys", "lock")] + \
           ["dc.fight." + h for h in ("67", "104", "44", "8")] + \
-          ["ov.draft." + n for n in ("build", "plan", "fights")]
+          ["ov.draft." + n for n in ("build", "plan", "fights")] +           ["coach.min.%d" % m for m in (5, 10, 15, 20, 25, 30)] + ["coach.pass.0", "coach.pass.1"] +           ["coach.item." + k for k in ("radiance", "bfury", "blink", "manta", "black_king_bar")]
 
 
 def russian_literals(path):
@@ -135,6 +136,90 @@ class EnglishPanelTest(unittest.TestCase):
         frame = self.overlay.stage_frame(stages, 10, set(), {}, {})
         self.assertEqual((frame["mode"], frame["goal"]), ("пассивно", "цель"))
         i18n_ru.set_lang("en")
+
+
+class ExplainErrorsTest(unittest.TestCase):
+    """Исключения, которые видит игрок в окне, объясняются через словарь, а не показываются сырым русским текстом."""
+
+    def setUp(self):
+        import gsi_setup
+        import installed
+        self.gsi_setup, self.installed = gsi_setup, installed
+
+    def tearDown(self):
+        i18n.set_lang("ru")
+
+    def test_foreign_cfg_names_the_path_in_both_languages(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self.gsi_setup.cfg_path(tmp)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "w", encoding="utf-8") as f:
+                f.write("чужой файл")
+            with self.assertRaises(FileExistsError) as caught:
+                self.gsi_setup.install([tmp], 3010, "token")
+        exc = caught.exception
+        for lang, word in (("ru", "уже есть"), ("en", "already exists")):
+            i18n.set_lang(lang)
+            text = self.installed.explain(exc)
+            self.assertIn(target, text)
+            self.assertIn(word, text)
+            self.assertEqual(bool(CYR.search(text.replace(target, ""))), lang == "ru")
+
+    def test_other_setup_errors(self):
+        i18n.set_lang("en")
+        for exc in (ValueError("KeyValues: файл оборван"), ValueError("токен: только буквы"),
+                    OSError("нет свободного порта 3010-3020"), OSError("[WinError 5] Access denied")):
+            self.assertFalse(CYR.search(self.installed.explain(exc)), exc)
+        self.assertEqual(self.installed.explain(OSError("нет свободного порта 3010-3020")),
+                         i18n.EN["err.port"])
+
+    def test_screen_trouble_is_translated(self):
+        import screen_draft
+        i18n.set_lang("en")
+        self.assertEqual(i18n.t("ov.trouble.window", name="OBS"), "the window “OBS” is in the way")
+        self.assertTrue(hasattr(screen_draft, "i18n"))
+
+
+class EnglishCoachTest(unittest.TestCase):
+    """Голосовой тренер: фразы на языке клиента, голос — под язык."""
+
+    def setUp(self):
+        i18n.set_lang("en")
+        import coach
+        self.coach = coach
+        self.phrases = []
+        self.c = coach.Coach(say=self.phrases.append, log_path=None, levels={67: {"10": 1}})
+
+    def tearDown(self):
+        i18n.set_lang("ru")
+
+    def state(self, minute, last_hits):
+        return {"map": {"clock_time": minute * 60, "game_state": "DOTA_GAMERULES_STATE_GAME_IN_PROGRESS", "matchid": "1"},
+                "hero": {"name": "npc_dota_hero_spectre"}, "player": {"last_hits": last_hits, "gold": 1000}, "items": {}}
+
+    def test_phrases_are_english(self):
+        self.c.handle(self.state(10, 45))
+        self.c.handle(self.state(20, 200))
+        self.c.handle(self.state(25, 200))
+        self.assertEqual(self.phrases[0], "Ten minutes. 45 last hits, target 57, pro top quarter.")
+        self.assertTrue(all(not CYR.search(p) for p in self.phrases), self.phrases)
+        self.assertTrue(any("Radiance is late" in p for p in self.phrases), self.phrases)
+
+    def test_passed_checkpoint_phrase(self):
+        self.c.handle(self.state(10, 80))
+        self.assertEqual(self.phrases, ["Ten minutes. 80 last hits, at the pro top-quarter level — keep it up."])
+
+    def test_voice_follows_language(self):
+        seen = []
+        with mock.patch.object(self.coach.subprocess, "run", side_effect=lambda *a, **k: seen.append(k["env"])):
+            self.coach.speak("hello")
+            i18n.set_lang("ru")
+            self.coach.speak("привет")
+        self.assertEqual([e["DOTA_COACH_LANG"] for e in seen], ["en", "ru"])
+        script = self.coach.POWERSHELL_SCRIPT
+        self.assertIn("en-US", script)
+        self.assertIn("Microsoft Irina", script)  # русский голос остался прежним
 
 
 class EnglishDraftTest(unittest.TestCase):
