@@ -246,6 +246,20 @@ class TestHandlers(PipelineCase):
         self.assertEqual(pipeline.schedule(self.db, now), 2)
         self.assertEqual(sorted(k for k, _ in self.queued("sync")), sorted([str(AID), "13"]))
 
+    def test_schedule_prunes_old_done_jobs_only(self):
+        """Планировщик удаляет done старше 7 дней; failed, свежие done и долгий running остаются как были."""
+        now = 10 ** 9
+        old = now - jobs.KEEP_DONE - 1
+        add = "INSERT INTO jobs(kind, key, state, run_at, created, started, finished) VALUES (?, ?, ?, 0, 0, ?, ?)"
+        self.db.executemany(add, [("analyze", "1", "done", old, old), ("analyze", "2", "done", now - 60, now - 60),
+                                  ("export", "3", "failed", old, old), ("catalog_refresh", "w", "running",
+                                                                        now - 3 * 3600, None)])
+        with patch.object(pipeline.accounts, "cleanup"):
+            pipeline.schedule(self.db, now, cfg=self.cfg)
+        left = {(r[0], r[1]) for r in self.db.execute("SELECT key, state FROM jobs WHERE kind != 'sync'")}
+        self.assertNotIn(("1", "done"), left)
+        self.assertLessEqual({("2", "done"), ("3", "failed"), ("w", "running")}, left)
+
 
 class TestRoutes(ServerCase):
     def setUp(self):

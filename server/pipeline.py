@@ -185,8 +185,8 @@ def handlers(cfg, run=run, run_catalog=run_catalog):
 
 def schedule(db, now=None, cfg=None):
     """Ставит sync игрокам, которые заходили за 7 дней и не собирались 3 часа; возвращает их число.
-    С cfg ещё ставит catalog_refresh, если каталога нет или ему больше 7 дней, чистит старые выгрузки
-    и ставит purge удалениям, у которых вышел срок."""
+    С cfg ещё ставит catalog_refresh, если каталога нет или ему больше 7 дней, чистит старые выгрузки и
+    done-задачи старше 7 дней и ставит purge удалениям, у которых вышел срок."""
     now = int(now or time.time())
     rows = db.execute(
         "SELECT account_id FROM users u WHERE last_seen > ? AND deleted IS NULL AND NOT EXISTS (SELECT 1 FROM events e "
@@ -196,6 +196,7 @@ def schedule(db, now=None, cfg=None):
         jobs.enqueue(db, "sync", str(account_id), now=now)
     if cfg is not None:
         accounts.cleanup(cfg, db, now)
+        jobs.prune(db, now)
         try:
             with open(os.path.join(cfg.data, "_catalog", "current.json"), encoding="utf-8") as f:
                 age = now - int(json.load(f)["built"])
