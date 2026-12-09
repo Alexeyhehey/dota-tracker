@@ -4,7 +4,7 @@ import json
 import statistics
 import time
 
-from . import backup
+from . import backup, beta, budget
 
 DAY = 86400
 WEEKS = 12
@@ -157,7 +157,26 @@ ROWS = [
 ]
 
 
-def page(db, now=None):
+def invites_section(db, base_url="", now=None):
+    """Места беты и приглашения: сколько занято, форма нового кода, последние коды (без того, кто погасил)."""
+    conf = beta.settings()
+    mode = "открытый набор (до %d новых в сутки)" % conf["new_per_day"] if conf["open"] else "только по приглашениям"
+    rows = "".join(
+        "<tr><td><code>%s</code></td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+            html.escape(base_url + "/join/" + r["code"]), html.escape(r["note"] or ""),
+            time.strftime("%d.%m %H:%M", time.gmtime(r["created"])),
+            time.strftime("погашено %d.%m %H:%M", time.gmtime(r["used_at"])) if r["used_at"] else "свободно")
+        for r in beta.invites(db))
+    return ('<section class="panel" style="margin-top:16px;overflow-x:auto"><h2>Места беты</h2>'
+            '<p>Занято %d из %d. Режим: %s. Запросов к OpenDota за сутки: %d из %d.</p>'
+            '<form method="post" action="/admin/invites"><input name="note" maxlength="200" placeholder="Кому">'
+            ' <button>Создать приглашение</button></form>'
+            '<table><thead><tr><th>Ссылка</th><th>Заметка</th><th>Создано</th><th>Состояние</th></tr></thead>'
+            '<tbody>%s</tbody></table></section>'
+            % (beta.seats_taken(db), conf["seats"], mode, budget.used(db, now), conf["opendota_day"], rows))
+
+
+def page(db, now=None, base_url=""):
     """HTML-тело страницы (вставляется в общий шаблон сервера)."""
     m = metrics(db, now)
     weeks = m["weeks"]
@@ -170,4 +189,5 @@ def page(db, now=None):
         parts.append('<section class="panel" style="margin-top:16px;overflow-x:auto"><h2>%s</h2>'
                      '<table><thead><tr><th></th>%s</tr></thead><tbody>%s</tbody></table></section>'
                      % (html.escape(title), head, body))
+    parts.append(invites_section(db, base_url, now))
     return "<h2>Оператор</h2>" + "".join(parts)

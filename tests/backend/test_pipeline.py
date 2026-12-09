@@ -8,7 +8,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from server import app, db as dbm, jobs, pipeline
+from server import app, beta, db as dbm, jobs, pipeline
 
 try:
     from backend.test_server import STEAM_ID, ServerCase, openid_params
@@ -37,6 +37,7 @@ class PipelineCase(unittest.TestCase):
         dbm.migrate(self.db)
         self.db.execute("INSERT INTO users(steam_id, account_id, created, last_seen) VALUES (?, ?, 500, 500)",
                         (STEAM_ID, AID))
+        self.db.execute("UPDATE users SET beta=created, consent_version=?", (beta.CONSENT_VERSION,))  # игрок беты с согласием
         self.calls, self.ids = [], [1, 2]
 
     def run_fake(self, cfg, account_id, script, args=(), timeout=0, keys=False):
@@ -228,7 +229,8 @@ class TestHandlers(PipelineCase):
 
     def test_handlers_run_through_worker_contract(self):
         handlers = pipeline.handlers(self.cfg, self.run_fake)
-        self.assertEqual(set(handlers), {"sync", "analyze", "followup", "catalog_refresh", "export", "purge", "goal_check", "usage_rollup", "backup"})
+        self.assertEqual(set(handlers), {"sync", "analyze", "followup", "catalog_refresh", "export", "purge", "goal_check", "usage_rollup", "backup",
+                                         "events_prune"})
         handlers["sync"]({"key": str(AID)})
         handlers["analyze"]({"key": str(AID)})
         handlers["followup"]({"key": "%d:1:4" % AID})
@@ -236,7 +238,8 @@ class TestHandlers(PipelineCase):
 
     def test_schedule(self):
         now = 10 ** 9
-        add = "INSERT INTO users(steam_id, account_id, created, last_seen) VALUES (?, ?, 0, ?)"
+        add = ("INSERT INTO users(steam_id, account_id, created, last_seen, beta, consent_version) "
+               "VALUES (?, ?, 0, ?, 0, 'v')")
         self.db.execute(add, (1, 11, now - 8 * 86400))  # давно не заходил
         self.db.execute(add, (2, 12, now - 60))         # собирался час назад
         self.db.execute(add, (3, 13, now - 60))         # собирался 4 часа назад

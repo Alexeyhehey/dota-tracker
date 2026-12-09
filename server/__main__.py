@@ -24,6 +24,11 @@ def main():
     cfg = app.config()
     os.makedirs(cfg.data, exist_ok=True)
     srv = app.make_server(cfg)
+    db = dbm.connect(cfg.db)
+    try:
+        pipeline.orphan_counts(cfg, db)  # счётчики OpenDota от задачи, прерванной прошлым остановом
+    finally:
+        db.close()
     stop = threading.Event()
     threads = [threading.Thread(target=jobs.worker, args=(cfg.db, pipeline.handlers(cfg), stop), name="worker"),
                threading.Thread(target=scheduler, args=(cfg, stop), name="scheduler")]

@@ -225,7 +225,9 @@ def page(lang, base, url, site):
 </main>
 <footer class="landing-foot">
   <p>{t("landing.foot")}</p>
-  <p><a href="{REPO}">GitHub</a> <span aria-hidden="true">·</span> {t("landing.valve")}</p>
+  <p><a href="{REPO}">GitHub</a> <span aria-hidden="true">·</span> <a href="/terms">{t("landing.terms")}</a>
+  <span aria-hidden="true">·</span> <a href="/privacy">{t("landing.privacy")}</a>
+  <span aria-hidden="true">·</span> {t("landing.valve")}</p>
 </footer>
 </body>
 </html>"""
