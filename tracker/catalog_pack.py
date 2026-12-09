@@ -35,15 +35,25 @@ def _bench(role):
     return {k: role[k] for k in ROLE_KEYS if k in role}
 
 
-def hero_config(pack, lane_role=None):
-    """(hcfg, bench_h): настройки героя для правил и эталон для роли; bench_h None, если ролей нет."""
+def stages_for(pack, core=None):
+    """Этапы авторского пакета для сборки с ядром core: свои у authored.builds[core], иначе общие; None без авторской части."""
+    auth = pack.get("authored")
+    if not auth:
+        return None
+    own = (auth.get("builds") or {}).get(core) or {}
+    return own.get("stages") or auth.get("stages") or []
+
+
+def hero_config(pack, lane_role=None, build_core=None):
+    """(hcfg, bench_h): настройки героя для правил и эталон для роли; bench_h None, если ролей нет.
+    build_core — ядро выбранной игроком сборки: у авторского героя этапы берутся её, если они там описаны."""
     roles = pack.get("roles") or {}
     auth = pack.get("authored")
     if auth:
         role = roles.get(str(auth.get("lane_role"))) or roles.get(str(pack.get("main_role")))
         hcfg = {k: auth.get(k) for k in ("name", "lane_role", "core", "boots")}
         hcfg["key_items"] = list(auth.get("key_items") or [])
-        hcfg["stages"] = auth.get("stages") or []
+        hcfg["stages"] = stages_for(pack, build_core)
         return hcfg, _bench(role) if role else None
     role = roles.get(str(lane_role)) or roles.get(str(pack.get("main_role")))
     if not role:
@@ -83,12 +93,15 @@ def match_core(buys, pool, I):
 
 
 def variant_of(bench_h, core, I):
-    """(вариант каталога с этим ядром или None). Без builds (каталог v1, прежние эталоны) вариант строится из
-    роли: ядро должно быть в пуле, тайминг — медиана роли."""
+    """Вариант каталога с этим ядром или None. Нет в builds (или каталог v1 без builds) — вариант строится из роли:
+    предмет купили ≥ 8 % игр роли и ≥ 30 игр (так профи его собирают, пусть он и компонент другого кандидата,
+    как Diffusal при Disperser у Slark), тайминг — медиана роли."""
     if not bench_h or not core:
         return None
-    if bench_h.get("builds") is not None:
-        return next((b for b in bench_h["builds"] if b.get("core") == core), None)
-    if core in candidate_pool(bench_h.get("n") or 0, bench_h.get("share"), I) and core in (bench_h.get("timing") or {}):
+    found = next((b for b in bench_h.get("builds") or [] if b.get("core") == core), None)
+    if found is not None:
+        return found
+    n, share = bench_h.get("n") or 0, (bench_h.get("share") or {}).get(core)
+    if _candidate(core, I) and share and share >= CAND_SHARE and share * n >= CAND_MIN and core in (bench_h.get("timing") or {}):
         return {"core": core, "timing": {core: bench_h["timing"][core]}}
     return None

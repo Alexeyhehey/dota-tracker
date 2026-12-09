@@ -74,6 +74,12 @@ class CoreRulesCase(unittest.TestCase):
         self.assertEqual(catalog_pack.variant_of(v1, "radiance", I), {"core": "radiance", "timing": {"radiance": 16.6}})
         self.assertIsNone(catalog_pack.variant_of(v1, "skadi", I))
         self.assertIsNone(catalog_pack.variant_of(None, "radiance", I))
+        # ядро не вариант, но профи его покупают (≥ 8 % и ≥ 30 игр): вариант из роли, как у Diffusal при Disperser
+        self.assertEqual(catalog_pack.variant_of(role, "desolator", I), {"core": "desolator", "timing": {"desolator": 18.0}})
+        self.assertEqual(catalog_pack.variant_of(role, "yasha", I)["timing"], {"yasha": 12.0})  # компонент Manta: тоже из роли
+        self.assertIsNone(catalog_pack.variant_of({**role, "n": 200}, "yasha", I))  # 0,10 · 200 = 20 игр < 30
+        self.assertIsNone(catalog_pack.variant_of(role, "power_treads", I))  # сапоги — не ядро
+
 
 
 class PlayerBuildCase(unittest.TestCase):

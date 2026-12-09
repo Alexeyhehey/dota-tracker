@@ -88,14 +88,17 @@ def bench_sql(ids, since, patches=None):
 
 
 def timing_sql(ids, keys, since, patches=None):
-    """SQL медианы минуты первой покупки предметов keys по героям ids и ролям."""
+    """SQL медианы минуты первой покупки предметов keys по героям ids и ролям. С патчами — ещё и ncur: в скольких
+    из этих матчей предмет куплен на текущем (первом) патче."""
     join, when = _window(since, patches)
-    return ("SELECT hero_id, lane_role, it, count(*) n, percentile_cont(0.5) within group (order by t) med FROM ("
-            "SELECT pm.hero_id, pm.lane_role, x->>'key' it, min((x->>'time')::int) t "
+    pt, ncur = (", mp.patch pt", ", count(*) FILTER (WHERE pt = '%s') ncur" % patches[0]) if patches else ("", "")
+    group = ", mp.patch" if patches else ""
+    return ("SELECT hero_id, lane_role, it, count(*) n%s, percentile_cont(0.5) within group (order by t) med FROM ("
+            "SELECT pm.hero_id, pm.lane_role, x->>'key' it, min((x->>'time')::int) t%s "
             "FROM matches m JOIN player_matches pm ON m.match_id = pm.match_id%s, unnest(pm.purchase_log) x "
             "WHERE pm.hero_id IN (%s) AND %s AND pm.lh_t IS NOT NULL AND x->>'key' IN (%s) "
-            "GROUP BY pm.match_id, pm.hero_id, pm.lane_role, x->>'key') s GROUP BY 1, 2, 3"
-            % (join, ids, when, ",".join("'%s'" % k for k in keys)))
+            "GROUP BY pm.match_id, pm.hero_id, pm.lane_role, x->>'key'%s) s GROUP BY 1, 2, 3"
+            % (ncur, pt, join, ids, when, ",".join("'%s'" % k for k in keys), group))
 
 
 def builds_sql(ids, keys, since, patches, pool):
@@ -878,11 +881,12 @@ def manual_pool(pool, folder, index, limit=8):
             continue
         pos = item.get("pos", item.get("role"))
         pos = pos if pos in (1, 2, 3, 4, 5) else None
-        heroes[str(hid)], bench_h = catalog_pack.hero_config(pack, pos if pos in (1, 2, 3) else None)
+        build = item.get("build") if isinstance(item.get("build"), str) and item["build"] else None
+        heroes[str(hid)], bench_h = catalog_pack.hero_config(pack, pos if pos in (1, 2, 3) else None, build)
         if pos is not None:
             heroes[str(hid)]["pos_manual"] = pos
-        if isinstance(item.get("build"), str) and item["build"]:
-            heroes[str(hid)]["build_manual"] = item["build"]
+        if build:
+            heroes[str(hid)]["build_manual"] = build
         if bench_h:
             bench[str(hid)] = bench_h
         if len(heroes) >= limit:
@@ -937,6 +941,16 @@ def main():
             hero_pos_of.setdefault(hid, (hb.get("pos"), hb.get("pos_source")))
             if hb.get("build"):
                 build_of.setdefault(hid, hb["build"])
+    if cat_root and build_of:  # у авторского героя со сборкой, описанной в пакете, этапы оверлея — её
+        folder = catalog_pack.load_current(cat_root)[0]
+        swapped = False
+        for hid, b in build_of.items():
+            stages = catalog_pack.stages_for(catalog_pack.load_hero(folder, hid) or {}, b["core"])
+            if stages is not None and cfg["heroes"][hid].get("stages") != stages:
+                cfg["heroes"][hid]["stages"] = stages
+                swapped = True
+        if swapped:
+            od.atomic_write_json(cfg_path, cfg, ensure_ascii=False)
     for hc in cfg["heroes"].values():
         used_i.update(hc["key_items"])
     used_i.update(b["core"] for b in build_of.values())

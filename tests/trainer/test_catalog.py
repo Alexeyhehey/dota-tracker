@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import shutil
 import tempfile
 import time
 import unittest
@@ -25,7 +26,8 @@ ITEMS = {"power_treads": {"id": 1, "cost": 1400}, "phase_boots": {"id": 2, "cost
          "radiance": {"id": 3, "cost": 4700, "components": ["x"]}, "manta": {"id": 4, "cost": 4600, "components": ["x"]},
          "skadi": {"id": 5, "cost": 5300, "components": ["x"]}, "black_king_bar": {"id": 6, "cost": 4050, "components": ["x"]},
          "abyssal_blade": {"id": 7, "cost": 6250, "components": ["x"]}, "blink": {"id": 8, "cost": 2250},
-         "cheap": {"id": 9, "cost": 500, "components": ["x"]}, "bfury": {"id": 10, "cost": 4100, "components": ["x"]}}
+         "cheap": {"id": 9, "cost": 500, "components": ["x"]}, "bfury": {"id": 10, "cost": 4100, "components": ["x"]},
+         "desolator": {"id": 12, "cost": 3500, "components": ["x"]}}
 
 
 PATCHES = [{"name": "7.41", "date": "2020-03-24T00:50:59.580Z", "id": 60},
@@ -42,12 +44,14 @@ def lh_cols(l10=(50, 58, 65)):
     return out
 
 
-def brow(hid, role, n, l10=(50, 58, 65)):
-    return {"hero_id": hid, "lane_role": role, "n": n, **lh_cols(l10), "g50": 500, "g75": 600, "dw": 3.25, "dl": 6.0}
+def brow(hid, role, n, l10=(50, 58, 65), ncur=None):
+    row = {"hero_id": hid, "lane_role": role, "n": n, **lh_cols(l10), "g50": 500, "g75": 600, "dw": 3.25, "dl": 6.0}
+    return row if ncur is None else {**row, "ncur": ncur}
 
 
-def trow(hid, role, item, n, minutes):
-    return {"hero_id": hid, "lane_role": role, "it": item, "n": n, "med": minutes * 60}
+def trow(hid, role, item, n, minutes, ncur=None):
+    row = {"hero_id": hid, "lane_role": role, "it": item, "n": n, "med": minutes * 60}
+    return row if ncur is None else {**row, "ncur": ncur}
 
 
 def brow2(hid, role, core, item, n, minutes, ncur=None):
@@ -105,7 +109,7 @@ class BuildBase(unittest.TestCase):
 
     def author(self, hid, **extra):
         data = {"hero_id": hid, "name": "Hero%d" % hid, "lane_role": 1, "core": "radiance", "boots": "power_treads",
-                "key_items": ["power_treads", "radiance"], "stages": [{"until": None, "mode": "x", "goal": "g",
+                "key_items": ["power_treads", "radiance"], "stages": [{"until": None, "mode": "x", "mode_en": "x", "goal": "g", "goal_en": "g",
                                                                       "items": ["radiance"]}], **extra}
         with open(os.path.join(self.authored, "%d.json" % hid), "w", encoding="utf-8") as f:
             json.dump(data, f)
@@ -275,8 +279,9 @@ class PatchesAndBuildsCase(BuildBase):
         timing = [trow(1, 1, "radiance", 150, 18.0), trow(1, 1, "manta", 90, 25.0), trow(1, 1, "bfury", 60, 12.0),
                   trow(1, 1, "abyssal_blade", 28, 14.0), trow(1, 1, "power_treads", 270, 7.0),
                   trow(1, 1, "skadi", 20, 30.0)]
-        builds = [brow2(1, 1, "radiance", "radiance", 150, 18.0, ncur=40), brow2(1, 1, "radiance", "manta", 70, 25.0),
-                  brow2(1, 1, "radiance", "power_treads", 140, 7.0), brow2(1, 1, "radiance", "bfury", 30, 12.0),
+        builds = [brow2(1, 1, "radiance", "radiance", 150, 18.0, ncur=40),
+                  brow2(1, 1, "radiance", "manta", 70, 25.0, ncur=20),
+                  brow2(1, 1, "radiance", "power_treads", 140, 7.0, ncur=36), brow2(1, 1, "radiance", "bfury", 30, 12.0, ncur=6),
                   brow2(1, 1, "bfury", "bfury", 60, 11.0), brow2(1, 1, "bfury", "skadi", 20, 20.0),
                   brow2(1, 1, "abyssal_blade", "abyssal_blade", 28, 14.0), brow2(1, 1, "manta", "manta", 40, 21.0)]
         fake = FakeOD([brow(1, 1, 300)], timing, builds=builds)
@@ -305,6 +310,43 @@ class PatchesAndBuildsCase(BuildBase):
         self.assertEqual(cores, ["radiance", "manta", "skadi", "black_king_bar"])  # не больше 4; abyssal 23/300 < 8 %
         self.build(FakeOD([brow(1, 1, 400)], timing, builds=[brow2(1, 1, "manta", "manta", 31, 20.0)]))
         self.assertEqual(self.pack()["roles"]["1"]["builds"], [])  # 31/400 < 8 %: вариантов нет, но поле есть
+
+    def test_fresh_patch_decides_role_core_and_default_variant(self):
+        # окно: Desolator 50 % игр, Radiance 22 %; на текущем патче (47 игр роли) Radiance — 45, Desolator — 2
+        bench = [brow(1, 1, 600, ncur=47)]
+        timing = [trow(1, 1, "desolator", 300, 18.0, ncur=2), trow(1, 1, "radiance", 130, 17.0, ncur=45),
+                  trow(1, 1, "power_treads", 540, 6.0, ncur=40), trow(1, 1, "skadi", 200, 37.0, ncur=30)]
+        builds = [brow2(1, 1, "desolator", "desolator", 247, 17.8, ncur=2), brow2(1, 1, "radiance", "radiance", 85, 16.9, ncur=45),
+                  brow2(1, 1, "radiance", "skadi", 60, 36.0, ncur=40), brow2(1, 1, "radiance", "black_king_bar", 30, 28.0, ncur=10)]
+        self.build(FakeOD(bench, timing, builds=builds))
+        role = self.pack()["roles"]["1"]
+        self.assertEqual((role["core"], role["n_cur"]), ("radiance", 47))
+        self.assertEqual(role["timing"]["radiance"], 17.0)  # тайминги — по всему окну
+        self.assertEqual(role["share"]["radiance"], 0.22)  # share тоже по окну: клиенты читают его как раньше
+        self.assertEqual([v["core"] for v in role["builds"] if v.get("default")], ["radiance"])
+        self.assertEqual(role["key_items"], ["power_treads", "radiance", "skadi"])  # desolator: 2 из 47 на текущем
+        # на текущем патче меньше CUR_MIN игр роли — как раньше, по смеси
+        self.build(FakeOD([brow(1, 1, 600, ncur=19)], timing, builds=builds))
+        self.assertEqual(self.pack()["roles"]["1"]["core"], "desolator")
+
+    def test_third_patch_is_added_when_two_are_not_enough(self):
+        three = ("7.42", "7.41", "7.40")
+        patches = [{"name": "7.40", "date": "2019-12-16T00:50:40Z", "id": 59}] + PATCHES[:2]
+        get = lambda path, ttl=0: {"constants/heroes": HEROES, "constants/items": ITEMS, "constants/patch": patches}[path]
+        fake = FakeOD({CUR: [brow(1, 1, 2), brow(2, 1, 300)], WIDE: [brow(1, 1, 198), brow(2, 1, 300)],
+                       three: [brow(1, 1, 260), brow(2, 1, 300)]}, [])
+        fake.get = get
+        self.build(fake)
+        pack = self.pack()
+        self.assertEqual((pack["patches"], pack["roles"]["1"]["patches"], pack["roles"]["1"]["n"]), (list(three),) * 2 + (260,))
+        self.assertIn("(+7.41, 7.40: мало игр)", pack["sources"]["bench"])
+        self.assertEqual(self.pack(2)["patches"], ["7.42"])
+        # дальше трёх патчей не идём: роль, которой не хватило и тремя, в пакет не попадает
+        fake = FakeOD({CUR: [brow(1, 1, 2), brow(2, 1, 300)], WIDE: [brow(1, 1, 100), brow(2, 1, 300)],
+                       three: [brow(1, 1, 199), brow(2, 1, 300)]}, [])
+        fake.get = get
+        self.build(fake)
+        self.assertEqual(list(read(os.path.join(self.root, self.current(), "index.json"))["heroes"]), ["2"])
 
     def test_core_not_among_variants_gives_no_default(self):
         timing = [trow(1, 1, "radiance", 200, 18.0), trow(1, 1, "manta", 100, 25.0)]
@@ -354,6 +396,127 @@ class PatchesAndBuildsCase(BuildBase):
             json.dump(pack, f)
         with self.assertRaises(ValueError):
             cat.check(folder, ITEMS, {})
+
+
+class LimitAndProgressCase(BuildBase):
+    """429 посреди сборки: понятная ошибка, сделанное сохранено, следующий запуск продолжает с места."""
+
+    def limited(self, fake, after):
+        real = fake.explorer
+        fake.sent = []
+
+        def explorer(sql):
+            if len(fake.sent) >= after:
+                raise od.OpenDotaLimit("OpenDota: лимит запросов исчерпан (429), пауза до 18:37 UTC")
+            fake.sent.append(sql)
+            return real(sql)
+        fake.explorer = explorer
+        return fake
+
+    def test_limit_stops_build_with_clear_error_and_next_run_continues(self):
+        bench = {CUR: [brow(1, 1, 300)], WIDE: [brow(1, 1, 300)], ("7.42", "7.41", "7.40"): [brow(1, 1, 300)]}
+        fake = self.limited(FakeOD(bench, [trow(1, 1, "radiance", 150, 18.0)]), after=2)
+        with self.assertRaises(od.OpenDotaLimit) as caught:
+            self.build(fake)
+        text = str(caught.exception)
+        self.assertIn("429", text)
+        self.assertIn("следующий запуск продолжит", text)
+        self.assertIn("запросов explorer: 2", text)
+        self.assertEqual(sorted(os.listdir(self.root)), ["_progress"])  # версии и current.json нет
+        self.assertEqual(len(os.listdir(os.path.join(self.root, "_progress"))), 2)
+        self.assertIsNone(cat.progress)
+        # второй запуск: два сделанных запроса не повторяются, остальные идут
+        second = self.limited(FakeOD(bench, [trow(1, 1, "radiance", 150, 18.0)]), after=99)
+        self.build(second)
+        self.assertEqual(self.current(), "v1")
+        self.assertTrue(second.sent)  # дальше нужное досчитано
+        self.assertTrue(set(second.sent).isdisjoint(fake.sent))
+        self.assertEqual(sorted(os.listdir(self.root)), ["current.json", "v1"])  # прогресс убран после успеха
+        # и итог тот же, что за один заход
+        whole = FakeOD(bench, [trow(1, 1, "radiance", 150, 18.0)])
+        other = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, other, True)
+        with whole:
+            cat.build(os.path.join(other, "_catalog"), authored_dir=self.authored)
+        mine = read(os.path.join(self.root, "v1", "heroes", "1.json"))
+        theirs = read(os.path.join(other, "_catalog", "v1", "heroes", "1.json"))
+        mine["sources"].pop("built"), theirs["sources"].pop("built")
+        self.assertEqual(mine, theirs)
+
+    def test_limit_in_constants_and_old_progress_is_ignored(self):
+        fake = FakeOD([brow(1, 1, 300)], [])
+        fake.get = lambda path, ttl=0: (_ for _ in ()).throw(od.OpenDotaLimit("пауза"))
+        with self.assertRaises(od.OpenDotaLimit):
+            self.build(fake)
+        self.assertEqual(os.listdir(self.root) if os.path.isdir(self.root) else [], [])
+        self.build(FakeOD([brow(1, 1, 300)], []))  # заполнит прогресс и уберёт его
+        rows = [brow(1, 1, 300)]
+        prog = cat.Progress(self.root)
+        prog.put("SELECT 1", rows)
+        self.assertEqual(prog.get("SELECT 1"), rows)
+        old = json.load(open(prog.path("SELECT 1"), encoding="utf-8"))
+        old["t"] -= cat.PROGRESS_TTL + 1
+        json.dump(old, open(prog.path("SELECT 1"), "w", encoding="utf-8"))
+        self.assertIsNone(prog.get("SELECT 1"))  # старше срока — запрос идёт заново
+
+    def test_main_exits_with_one_line_on_limit(self):
+        with patch.object(cat, "build", side_effect=od.OpenDotaLimit("пауза до 18:37")):
+            with self.assertRaises(SystemExit) as caught:
+                cat.main(["build", "--root", self.root])
+        self.assertEqual(str(caught.exception), "пауза до 18:37")
+
+
+class AuthoredChecksCase(unittest.TestCase):
+    SOURCES = {"S1": {"url": "https://example.org/a", "note": "n"}}
+
+    def auth(self, **extra):
+        return {"hero_id": 1, "stages": [
+            {"until": 15, "mode": "пассивно", "mode_en": "passive", "goal": "Фарм", "goal_en": "Farm", "items": ["radiance|manta"]},
+            {"until": None, "mode": "агрессивно", "mode_en": "aggressive", "goal": "Драки", "goal_en": "Fights",
+             "items": ["skadi"], "src": ["S1"]}],
+            "tips": [{"ru": "Совет", "en": "Tip", "src": ["S1"]}], "sources": self.SOURCES, **extra}
+
+    def test_valid_part_passes_and_numbers_come_only_from_generated_part(self):
+        cat.check_authored(self.auth(), ITEMS)
+        with self.assertRaises(ValueError):
+            cat.check_authored(self.auth(tips=[{"ru": "Radiance к 17-й", "en": "Radiance by 17", "src": ["S1"]}]), ITEMS)
+        nums = cat.role_numbers({"1": {"n": 300, "timing": {"radiance": 17.0}, "lh": {"10": [50, 58, 65]}, "share": {"radiance": 0.5}}})
+        cat.check_authored(self.auth(tips=[{"ru": "Radiance к 17-й", "en": "Radiance by 17", "src": ["S1"]}]), ITEMS, nums)
+        with self.assertRaises(ValueError):  # доля share не число для текста
+            cat.check_authored(self.auth(tips=[{"ru": "в 0.5 игр", "en": "x", "src": ["S1"]}]), ITEMS, nums)
+
+    def test_structure_errors(self):
+        bad = [self.auth(tips=[{"ru": "Совет", "en": "Tip", "src": []}]),                      # нет источника
+               self.auth(tips=[{"ru": "Совет", "en": "Tip", "src": ["S9"]}]),                   # источника нет в sources
+               self.auth(tips=[{"ru": "Совет", "en": "", "src": ["S1"]}]),                      # нет en
+               self.auth(tips=[{"ru": "я" * 161, "en": "Tip", "src": ["S1"]}]),                 # длиннее оверлея
+               self.auth(sources={"S1": {"url": "http://x"}}),                                  # не https
+               self.auth(builds={"no_such": {"stages": []}}),                                   # неизвестное ядро
+               self.auth(builds={"manta": {"stages": [{"until": 10, "mode": "a", "mode_en": "a", "goal": "g", "goal_en": "g",
+                                                       "items": ["no_such"]}]}})]               # неизвестный предмет
+        for auth in bad:
+            with self.assertRaises(ValueError):
+                cat.check_authored(auth, ITEMS)
+        auth = self.auth()
+        auth["stages"][0]["until"] = 40  # минуты этапов не растут: 40, потом до конца — нормально; а вот 40, 30 — нет
+        auth["stages"].insert(1, {**auth["stages"][0], "until": 30})
+        with self.assertRaises(ValueError):
+            cat.check_authored(auth, ITEMS)
+
+    def test_real_authored_files_pass_without_any_numbers(self):
+        for hid, auth in cat.load_authored().items():
+            cat.check_authored(auth, None, frozenset(), "герой %d" % hid)
+
+    def test_stages_follow_the_build_when_the_pack_describes_it(self):
+        pack = {"authored": {"stages": [{"until": None, "goal": "общие"}],
+                             "builds": {"desolator": {"stages": [{"until": None, "goal": "своя"}]}}}}
+        self.assertEqual(catalog_pack.stages_for(pack, "desolator")[0]["goal"], "своя")
+        self.assertEqual(catalog_pack.stages_for(pack, "radiance")[0]["goal"], "общие")
+        self.assertEqual(catalog_pack.stages_for(pack, None)[0]["goal"], "общие")
+        self.assertIsNone(catalog_pack.stages_for({"roles": {}}, "radiance"))
+        hcfg, _ = catalog_pack.hero_config({**pack_for(authored={"lane_role": 1, "core": "radiance", **pack["authored"]})},
+                                           1, "desolator")
+        self.assertEqual(hcfg["stages"][0]["goal"], "своя")
 
 
 def pack_for(role_n=300, authored=None, roles=None):
@@ -523,6 +686,22 @@ class PoolCase(unittest.TestCase):
         self.assertIn("skadi", const["items"])
         self.assertEqual(const["costs"]["skadi"], 5300)
 
+    def test_authored_stages_follow_the_build_in_config(self):
+        auth = {"hero_id": 3, "name": "H3", "lane_role": 1, "core": "radiance", "boots": "power_treads",
+                "key_items": ["radiance"], "stages": [{"until": None, "goal": "общие"}],
+                "builds": {"manta": {"stages": [{"until": None, "goal": "манта"}]}}}
+        pack = pack_for(authored=auth)
+        pack["hero_id"] = 3
+        cat.write_json(os.path.join(self.root, "v3", "heroes", "3.json"), pack)
+        self.cfg["pool"] = [{"hero_id": 3, "role": 1, "build": "manta"}]
+        cat.write_json(self.cfg_path, self.cfg)
+        self.run_main(self.games({3: [1] * 2}))
+        self.assertEqual(read(self.cfg_path)["heroes"]["3"]["stages"][0]["goal"], "манта")  # из ручного выбора
+        self.cfg["pool"] = [{"hero_id": 3, "role": 1}]  # ручного выбора нет, авто даёт ядро по умолчанию — общие этапы
+        cat.write_json(self.cfg_path, self.cfg)
+        self.run_main(self.games({3: [1] * 2}))
+        self.assertEqual(read(self.cfg_path)["heroes"]["3"]["stages"][0]["goal"], "общие")
+
     def test_manual_pool_all_gone_from_catalog_falls_back_to_auto(self):
         self.cfg["pool"] = [{"hero_id": 7}, {"hero_id": 99}]
         cat.write_json(self.cfg_path, self.cfg)
@@ -560,7 +739,8 @@ class EqualFlagsCase(unittest.TestCase):
         trows = [{"hero_id": 67, "lane_role": r["lane_role"], "it": k, "med": v * 60,
                   "n": round(bench_old["share"][k] * r["n"])} for k, v in bench_old["timing"].items()]
         items = {k: {"id": i, "cost": 3000, "components": ["x"]} for i, k in enumerate(
-            set(hc["key_items"]) | set(bench_old["timing"]), 1)}
+            set(hc["key_items"]) | set(bench_old["timing"]) | {k for st in hc["stages"] for spec in st["items"]
+                                                               for k in spec.split("|")}, 1)}
         items.update(power_treads={"id": 900, "cost": 1400})
         heroes = {"67": {"id": 67, "localized_name": "Spectre", "name": "npc_dota_hero_spectre"}}
         with tempfile.TemporaryDirectory() as tmp:
