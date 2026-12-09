@@ -236,6 +236,43 @@ class PersonalOverlayTest(unittest.TestCase):
         self.assertEqual(len(asked), 2)   # тот же драфт — второй раз не спрашиваем
 
 
+class BetaNoticeTest(unittest.TestCase):
+    """Волна 2: client/me сообщает о согласии и месте в бете; старый сервер полей не шлёт — молчим."""
+
+    def setUp(self):
+        i18n.set_lang("ru")
+        self.catalog = hero_catalog.load(FIXTURE)
+
+    def frame(self, me, minute=-0.5):
+        m, clock = model(self.catalog, config={"heroes": {}, "goals": {}}, bench={"heroes": {}})
+        m.set_me(client_me.clean(me))
+        return frames(m, clock, "monkey_king", ((minute, 0, None),))[-1]
+
+    def test_clean_keeps_beta_fields_only_when_sent(self):
+        self.assertNotIn("consent_needed", client_me.clean(ME))
+        data = client_me.clean({**ME, "consent_needed": True, "seat": False, "queue": 7})
+        self.assertEqual((data["consent_needed"], data["seat"], data["queue"]), (True, False, 7))
+        bad = client_me.clean({**ME, "consent_needed": "yes", "seat": 1, "queue": -3})
+        self.assertFalse({"consent_needed", "seat", "queue"} & set(bad))
+
+    def test_notice(self):
+        self.assertIsNone(client_me.notice(client_me.clean(ME)))
+        self.assertIsNone(client_me.notice({**ME, "consent_needed": False, "seat": True, "queue": None}))
+        self.assertEqual(client_me.notice({**ME, "consent_needed": True, "seat": False}), {"kind": "consent"})
+        self.assertEqual(client_me.notice({**ME, "seat": False, "queue": 4}), {"kind": "queue", "n": 4})
+        self.assertEqual(client_me.notice_text({"kind": "queue", "n": 4}), "Бета по приглашениям: ты в очереди №4")
+        self.assertEqual(client_me.notice_text({"kind": "queue", "n": None}), i18n.t("acc.queue.none"))
+
+    def test_overlay_before_horn(self):
+        f = self.frame({**ME, "consent_needed": True, "seat": True, "queue": None})
+        self.assertEqual(f["note"]["kind"], "account")
+        self.assertEqual(f["note"]["text"], "Прими условия на сайте — без этого разбор не идёт")
+        self.assertEqual(self.frame({**ME, "seat": False, "queue": 12})["note"]["text"],
+                         "Бета по приглашениям: ты в очереди №12")
+        self.assertIsNone(self.frame({**ME, "consent_needed": True}, minute=5)["note"])  # после горна — нет
+        self.assertEqual(self.frame(ME)["note"]["kind"], "goal")  # старый сервер: цель, как раньше
+
+
 class FakeClock:
     def __init__(self):
         self.t = 0.0

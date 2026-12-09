@@ -184,6 +184,18 @@ class ChecklistViewTest(unittest.TestCase):
                             files={"flag": False, "mode": "fullscreen", "legacy": []})
         self.assertTrue(playing["steps"][1]["done"])      # данные идут — значит флаг на деле стоит
 
+    def test_beta_notice_in_steam_step(self):
+        linked = {"account_id": 42, "name": "x"}
+        me = {"account_id": 42, "heroes": [], "consent_needed": True, "seat": True, "queue": None}
+        view = self.view(profile=linked, gsi="Dota подключена", me=me)
+        row = view["steps"][0]["checks"][0]
+        self.assertEqual((row["state"], row["button"]["key"]), ("bad", "consent"))
+        self.assertTrue(row["button"]["primary"])  # подключение готово — условия следующий шаг
+        queue = self.view(profile=linked, me={**me, "consent_needed": False, "seat": False, "queue": 3})
+        self.assertEqual(queue["steps"][0]["checks"][0]["text"], "Бета по приглашениям: ты в очереди №3")
+        self.assertEqual(self.view(profile=linked, me={"account_id": 42, "heroes": []})["steps"][0]["checks"], [])
+        self.assertEqual(self.view(profile=None, me=me)["steps"][0]["checks"], [])  # отвязан — не показываем
+
     def test_unknown_is_not_red(self):
         checks = self.checks(files={"flag": None, "mode": None, "legacy": []})
         self.assertEqual((checks["flag"]["state"], checks["window"]["state"]), ("wait", "wait"))

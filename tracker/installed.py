@@ -253,8 +253,14 @@ def panel_view(st):
     # красная строка про файл связи, флаг запуска или полноэкранный режим — Dota ещё не настроена (старый cfg — нет)
     blocking = [c for c in checks if c["state"] == "bad" and c["key"] in ("cfg", "flag", "window")]
     dota_done = connected or (st["dota_ok"] is True and not blocking)
+    note = client_me.notice(st.get("me")) if profile else None
+    account_rows = [] if not note else [
+        {"key": "consent", "state": "bad", "text": client_me.notice_text(note),
+         "button": {"key": "consent", "text": i18n.t("acc.consent.btn"), "enabled": True, "primary": False}}
+        if note["kind"] == "consent" else
+        {"key": "queue", "state": "wait", "text": client_me.notice_text(note), "button": None}]
     steps = [
-        {"key": "steam", "title": "Steam", "done": bool(profile),
+        {"key": "steam", "title": "Steam", "done": bool(profile), "checks": account_rows,
          "text": notes.get("steam") or (
              i18n.t("win.steam.linked", name=name) + ("\n" + st["matchend"] if st.get("matchend") else "") if profile
              else i18n.t("win.steam.login")),
@@ -280,6 +286,9 @@ def panel_view(st):
     for check in checks:
         if check["button"]:
             check["button"]["primary"] = bool(todo) and todo[0]["key"] == "dota" and check["button"] is lead
+    for row in account_rows:
+        if row["button"]:
+            row["button"]["primary"] = not todo  # условия — следующий шаг, когда подключение готово
     if todo:
         summary = i18n.t("win.todo", list=", ".join(step["title"] for step in todo))
     elif connected:
@@ -399,7 +408,8 @@ class Panel:
                 "idle": self.idle(), "checking": self.client.checking, "pending": self.client.pending,
                 "version": VERSION, "matchend": self.matchend.status() if self.matchend else None,
                 "lang": i18n.lang(), "overlay_tip": getattr(self, "overlay_tip", False),
-                "files": getattr(self, "files", None), "report_log": getattr(self, "report_log", False)}
+                "files": getattr(self, "files", None), "report_log": getattr(self, "report_log", False),
+                "me": getattr(getattr(self.client, "me", None), "data", None)}
 
     def refresh(self):
         view = panel_view(self.state())
@@ -469,6 +479,10 @@ class Panel:
             messages.put(("files", files))
 
         threading.Thread(target=work, daemon=True, name="dota-files").start()
+
+    def open_site(self):
+        """Условия беты принимаются на сайте (кабинет игрока)."""
+        webbrowser.open(self.client.server + "/")
 
     def open_steam_properties(self):
         webbrowser.open(STEAM_PROPERTIES)
@@ -579,7 +593,7 @@ class Panel:
         simple = {"link": self.sign_in, "unlink": self.sign_out, "dashboard": self.open_dashboard,
                   "setup": self.setup_dota, "restart": self.restart, "check": self.check_now,
                   "steamprops": self.open_steam_properties, "legacy": self.remove_legacy,
-                  "report": self.report_problem}
+                  "report": self.report_problem, "consent": self.open_site}
         if action in simple:
             simple[action]()
         elif action == "toggle:report_log":

@@ -347,10 +347,12 @@ class OverlayModel:
     def set_me(self, data):
         """Ответ client/me (или None после отвязки): сборки и позиции героев пула, цель на следующую игру."""
         heroes, goals = client_me.personal(data)
+        note = client_me.notice(data)
         with self.lock:
             if self.book is not None:
                 self.book.set_personal(heroes)
             self.last_goals = goals
+            self.account_note = note  # нет согласия или места: до горна вместо цели — что сделать
             self.version += 1  # кадр пересоберётся с новой целью
         overlay_trace.emit("me", heroes=sorted(heroes), goals=sorted(goals),
                            builds={str(h): (v.get("build") or {}).get("core") for h, v in heroes.items()})
@@ -845,7 +847,10 @@ class OverlayModel:
             elif game_state in DRAFT_STATES:
                 f["chance"] = self._draft_chance(st, hero_raw)
         goal = self.last_goals.get(hero_id)
-        if goal and minute < 1 and not enemies:
+        account = client_me.notice_text(getattr(self, "account_note", None))
+        if account and minute < 1 and not enemies:
+            f["note"] = {"kind": "account", "label": i18n.t("ov.account"), "text": account}
+        elif goal and minute < 1 and not enemies:
             f["note"] = {"kind": "goal", "label": i18n.t("ov.goal"), "text": goal}
         f["lines"] = frame_lines(f)
         return f
@@ -1105,7 +1110,8 @@ def frame_lines(f):
         lines.append(("» " + f["toast"], WARN))
     n = f["note"]
     if n:
-        lines.append(("%s: %s" % (n["label"], n["text"]), TEXT if n["kind"] == "goal" else MUTED))
+        lines.append(("%s: %s" % (n["label"], n["text"]),
+                      TEXT if n["kind"] == "goal" else WARN if n["kind"] == "account" else MUTED))
     dr = f["draft"]
     if dr and dr["known"]:
         lines.append((dr["status"] + " · " + ", ".join(e["name"] for e in dr["enemies"]), MUTED))
@@ -1594,7 +1600,8 @@ class OverlayWindow:
             self._hair(y - round(6 * s), pad)
             self._text(pad, y, n["label"].upper(), label_f, DIM)
             y += self.line_h(label_f) + round(2 * s)
-            return c.bbox(self._text(pad, y, n["text"], self.font(9), COLORS[MUTED], width=W - 2 * pad))[3]
+            ink = COLORS[WARN] if n["kind"] == "account" else COLORS[MUTED]
+            return c.bbox(self._text(pad, y, n["text"], self.font(9), ink, width=W - 2 * pad))[3]
         px, py, bar = round(12 * s), round(9 * s), max(3, round(4 * s))
         x = pad + bar + px
         self._text(x, y + py, n["label"].upper(), label_f, GOLD)

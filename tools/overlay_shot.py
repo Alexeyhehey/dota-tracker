@@ -95,6 +95,7 @@ def scenes():
                                    state(overlay.IN_GAME, 1500, gold=1200, **dict(live, deaths=5))]
     mk = dict(hero_key="monkey_king")
     yield "6а-mk-radiance-до-горна", None, [state(overlay.PRE_GAME, -40, **mk)]
+    yield "6в-mk-условия-до-горна", None, [state(overlay.PRE_GAME, -40, **mk)]
     yield "6б-mk-radiance-10-минута", None, [state(overlay.IN_GAME, 600, items=["power_treads"], last_hits=62,
                                                    gold_from_hero_kills=400, gold_from_creep_kills=3600, **mk)]
     yield "6-конец-игры", Picks(), [state(overlay.IN_GAME, 600, last_hits=53), state(overlay.IN_GAME, 1200, last_hits=129),
@@ -187,7 +188,8 @@ def shoot(name, picks, states, font_size, out, folder):
     model = overlay.OverlayModel(screen_draft=picks, winprob_model=winprob.load(), clock=lambda: clock[0],
                                  catalog=mk_catalog() if personal else None)
     if personal:
-        model.set_me(client_me.clean(ME_EN if i18n.lang() == "en" else ME))
+        me = ME_EN if i18n.lang() == "en" else ME
+        model.set_me(client_me.clean({**me, "consent_needed": True} if "условия" in name else me))
     win = overlay.OverlayWindow(model, x=0, y=0, font_size=font_size)
     try:
         for st in states:
@@ -240,6 +242,12 @@ def panel_scenes(name):
                                           report_log=True,
                                           notes={"report": i18n.t("win.report.saved", name=os.path.basename(report))
                                                  + i18n.t("win.report.copied")})
+    yield "14-окно-условия", dict(dota_ok=True, profile=linked, gsi=i18n.t("gsi.connected"), idle=True, form={},
+                                 files={"flag": True, "mode": "borderless", "legacy": []},
+                                 me={"account_id": 0, "heroes": [], "consent_needed": True, "seat": True})
+    yield "15-окно-очередь", dict(dota_ok=True, profile=linked, gsi=i18n.t("gsi.first"), idle=True, form={},
+                                 files={"flag": True, "mode": "borderless", "legacy": []},
+                                 me={"account_id": 0, "heroes": [], "consent_needed": False, "seat": False, "queue": 7})
     yield "13-окно-чек-лист-зелёный", dict(dota_ok=True, profile=linked, gsi=i18n.t("gsi.match"), idle=False, form={},
                                           files={"flag": True, "mode": "borderless", "legacy": []})
 
@@ -252,7 +260,9 @@ def shoot_panel(name, scene, out, folder):
         installed.dota_configured = lambda *_a, **_k: scene["dota_ok"]
         installed.Panel.run_account = lambda self, action: None  # без сети: привязку задаёт сцена
         installed.Panel.read_files = lambda self: None          # без файлов Steam: чек-лист задаёт сцена
-        panel = installed.Panel(root, Client(**scene.get("client", {})), lambda: scene["idle"])
+        client = Client(**scene.get("client", {}))
+        client.me = type("Me", (), {"data": scene.get("me")})()
+        panel = installed.Panel(root, client, lambda: scene["idle"])
         panel.profile, panel.gsi_text, panel.notes = scene["profile"], scene["gsi"], dict(scene.get("notes", {}))
         panel.files, panel.report_log = scene.get("files"), scene.get("report_log", False)
         panel.form.update(scene["form"])

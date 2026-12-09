@@ -10,9 +10,10 @@ import threading
 import time
 
 if __package__:
-    from . import account
+    from . import account, i18n
 else:
     import account
+    import i18n
 
 MIN_GAP = 120
 ITEM_RE = re.compile(r"[a-z0-9_]{1,64}")
@@ -48,7 +49,34 @@ def clean(data):
     for key in ("name", "lang", "catalog_version"):
         if isinstance(data.get(key), str):
             out[key] = data[key][:MAX_TEXT]
+    # Бета (сервер волны 2): согласие с условиями и место. Старый сервер полей не шлёт — их и нет в кэше.
+    for key in ("consent_needed", "seat"):
+        if type(data.get(key)) is bool:
+            out[key] = data[key]
+    queue = data.get("queue")
+    if "queue" in data and (queue is None or (type(queue) is int and 0 < queue < 10 ** 6)):
+        out["queue"] = queue
     return out
+
+
+def notice(data):
+    """Что сказать игроку об аккаунте: {"kind": "consent"} — не принял условия (разбора нет), {"kind": "queue",
+    "n": номер|None} — нет места в бете; None — всё хорошо или сервер про это не знает."""
+    if not data:
+        return None
+    if data.get("consent_needed") is True:
+        return {"kind": "consent"}
+    if data.get("seat") is False:
+        return {"kind": "queue", "n": data.get("queue")}
+    return None
+
+
+def notice_text(note):
+    if not note:
+        return None
+    if note["kind"] == "consent":
+        return i18n.t("acc.consent")
+    return i18n.t("acc.queue", n=note["n"]) if note.get("n") else i18n.t("acc.queue.none")
 
 
 def personal(data):
