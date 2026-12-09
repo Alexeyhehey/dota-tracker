@@ -95,6 +95,11 @@ class TestConfigAndRun(PipelineCase):
             base = json.load(f)
         self.assertEqual(conf["players"], [{"account_id": AID, "name": "Игрок", "anchor_time": 500}])
         self.assertEqual(conf["heroes"], base["heroes"])
+        self.assertEqual(conf["lang"], "ru")
+        self.db.execute("UPDATE users SET lang='en'")
+        with open(pipeline.write_config(self.cfg, self.db.execute("SELECT * FROM users").fetchone()), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["lang"], "en")
+        self.db.execute("UPDATE users SET lang='ru'")
         self.db.execute("UPDATE users SET name='Вася', config_json=?",
                         (json.dumps({"mmr_anchor": 3000, "anchor_time": 9, "secret": 1}),))
         user = self.db.execute("SELECT * FROM users").fetchone()

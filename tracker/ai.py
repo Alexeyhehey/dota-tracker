@@ -36,6 +36,27 @@ METRICS = {"deaths": r"смерт[а-яё]*", "kills": r"(?:убийств|ки�
            "assists": r"(?:ассист|помощ)[а-яё]*", "gpm": "gpm", "last_hits": r"крип[а-яё]*"}
 
 
+# Английская версия: язык разбора — язык игрока (users.lang -> config.json "lang"). Ключи JSON остаются *Ru (их читает сайт),
+# по-английски пишутся значения. Русские слова в проверках выше не трогаем: старые разборы и их хэши остаются прежними.
+EN = {
+    "blame": ("terrible", "awful", "disgrace", "noob", "stupid", "played badly", "bad player", "useless", "trash"),
+    "vague": ("be careful", "play safer", "improve farm", "improve your farm", "farm more", "try harder", "be more active",
+              "more efficiently", "pay more attention", "reduce deaths", "improve your"),
+    "anchors": ("wave", "camp", "stack", "tower", "courier", "deny", "last hit", "map", "ult", "fight", "control", "slot",
+                "minute", "min ", "x:"),
+    "metrics": {"deaths": r"deaths?", "kills": r"kills?", "assists": r"assists?", "gpm": "gpm",
+                "last_hits": r"(?:last hits?|creeps?|cs)"},
+    "win": r"\bwin\b|\bwon\b|\bvictory\b", "loss": r"\bloss\b|\blost\b|\bdefeat\b",
+    "results": {True: "win", False: "loss", None: "unknown"},
+    "calm": ("Exception to rules 4 and 6: there are no warnings in this match, the player asked for the review. "
+             "Give exactly one goal for the first ruleId from allowed_rule_ids, abstain: false. "
+             "Put no numeric targets in actionRu: only the action and the moment - a minute, a camp, a wave or an item. "
+             "Put numbers only in whyRu and only those that are verbatim in the facts: do not compute differences, sums "
+             "or percentages - give both numbers as they are. "
+             "Keep it short: summaryRu up to 160 characters, actionRu up to 110, whyRu up to 150."),
+}
+
+
 def open_authorized(req, timeout):
     redirect = urllib.request.HTTPRedirectHandler()
     redirect.redirect_request = lambda *args: None
@@ -85,7 +106,7 @@ CALM_REQUEST = ("Исключение из правил 4 и 6: предупре
 ROLE_POS = {1: "pos1", 2: "pos2", 3: "pos3"}
 
 
-def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False):
+def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False, lang="ru"):
     hn = lambda h: H.get(str(h), [str(h)])[0]
     inn = lambda k: I.get(k, [k])[0]
     core = hcfg["core"]
@@ -95,7 +116,8 @@ def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False):
     if deaths is not None:
         base["deaths_last10"] = deaths
     f = {"match_id": m["id"], "hero": hn(m["hero"]), "role": ROLE_POS.get(hcfg.get("lane_role"), "pos?"),
-         "result": {True: "победа", False: "поражение"}.get(m.get("win"), "неизвестен"),
+         "result": (EN["results"] if lang == "en" else {True: "победа", False: "поражение", None: "неизвестен"}).get(
+             m.get("win"), "unknown" if lang == "en" else "неизвестен"),
          "minutes": round(m["dur"] / 60) if m.get("dur") is not None else None,
          "kills": m["k"], "deaths": m["d"], "assists": m["a"], "gpm": m["gpm"], "last_hits": m["lh"],
          "replay_parsed": bool(m.get("parsed"))}
@@ -114,15 +136,17 @@ def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False):
         f["pro"] = {"lh10": bench_h["lh"]["10"][:2], "lh20": bench_h["lh"]["20"][:2], "lh30": bench_h["lh"]["30"][:2],
                     "core_item": inn(core), "core_minute": bench_h["timing"].get(core),
                     "deaths_win": bench_h["deaths"]["win"], "deaths_loss": bench_h["deaths"]["loss"]}
-    f["flags"] = [{"id": x["id"], "sev": x["sev"], "text": x["text"], "ev": x.get("ev", {})}
+    f["flags"] = [{"id": x["id"], "sev": x["sev"], "text": (x.get("text_en") if lang == "en" else None) or x["text"],
+                   "ev": x.get("ev", {})}
                   for x in m.get("flags") or []]
     f["allowed_rule_ids"] = sorted({x["id"] for x in f["flags"] if x["sev"] in ("bad", "warn")})
     if not f["allowed_rule_ids"]:  # спокойная катка, разбор по просьбе: опираемся на справочные отметки
         f["allowed_rule_ids"] = sorted({x["id"] for x in f["flags"] if x["sev"] == "info" and x["id"] not in CALM_SKIP})
         if f["allowed_rule_ids"]:
-            f["request"] = CALM_REQUEST
+            f["request"] = EN["calm"] if lang == "en" else CALM_REQUEST
     if with_playbook:
-        f["playbook"] = {r: rules.playbook(r, m["hero"]) for r in f["allowed_rule_ids"] if rules.playbook(r, m["hero"])}
+        f["playbook"] = {r: rules.playbook(r, m["hero"], lang) for r in f["allowed_rule_ids"]
+                         if rules.playbook(r, m["hero"], lang)}
     return f
 
 
@@ -143,7 +167,7 @@ def numbers_in(obj, acc):
     return acc
 
 
-def valid_numbers(texts, facts):
+def valid_numbers(texts, facts, lang="ru"):
     known = numbers_in(facts, {5, 10, 15, 20, 25, 30})
     if any(round(float(n.replace(",", ".")), 1) not in known for t in texts for n in NUM_RE.findall(t)):
         return False
@@ -158,7 +182,7 @@ def valid_numbers(texts, facts):
               "last_hits": [*(facts.get(k) for k in creep_keys), *(n for k in creep_keys for n in pro.get(k, [])),
                             evidence.get("R-CARRY", {}).get("enemy_lh"), creeps.get("pro_p50"), creeps.get("pro_p75")]}
     # У явно названной метрики проверяем и число рядом с её названием.
-    for key, word in METRICS.items():
+    for key, word in (EN["metrics"] if lang == "en" else METRICS).items():
         before = rf"({NUM_RE.pattern})\s+{word}(?![a-zа-яё])"
         after = rf"(?<![a-zа-яё]){word}\s*[:=]?\s*({NUM_RE.pattern})"
         valid = numbers_in([facts.get(key), *values.get(key, [])], set())
@@ -168,7 +192,7 @@ def valid_numbers(texts, facts):
     return True
 
 
-def validate(raw, facts):
+def validate(raw, facts, lang="ru"):
     """Проверки кодом. Возвращает (checks, out)."""
     c = {k: 0 for k in ("json", "schema", "rule_ids", "numbers", "length", "tone", "priority", "no_copy",
                         "concrete", "no_vague", "result", "why_number")}
@@ -192,13 +216,16 @@ def validate(raw, facts):
     ids = [g["ruleId"] for g in goals]
     c["rule_ids"] = int(all(i in allowed for i in ids) and len(ids) == len(set(ids)))
     texts = [out["summaryRu"]] + [g[k] for g in goals for k in ("actionRu", "whyRu")]
-    c["numbers"] = int(valid_numbers(texts, facts))
+    c["numbers"] = int(valid_numbers(texts, facts, lang))
     c["length"] = int(len(out["summaryRu"]) <= LIMITS["summaryRu"] and
                       all(len(g["actionRu"]) <= LIMITS["actionRu"] and len(g["whyRu"]) <= LIMITS["whyRu"] for g in goals))
     joined = " ".join(texts).lower()
     letters = [ch for ch in joined if ch.isalpha()]
     cyr = sum(1 for ch in letters if "а" <= ch <= "я" or ch == "ё")
-    c["tone"] = int(not any(b in joined for b in BLAME) and bool(letters) and cyr / len(letters) > 0.6)
+    if lang == "en":  # английский ответ: почти без кириллицы
+        c["tone"] = int(not any(b in joined for b in EN["blame"]) and bool(letters) and cyr / len(letters) < 0.1)
+    else:
+        c["tone"] = int(not any(b in joined for b in BLAME) and bool(letters) and cyr / len(letters) > 0.6)
     bad = {f["id"] for f in facts["flags"] if f["sev"] == "bad"}
     c["priority"] = int(not bad or bool(ids and ids[0] in bad))
     flag_texts = {x["text"].lower() for x in facts["flags"]}
@@ -206,19 +233,21 @@ def validate(raw, facts):
     names = {x.lower() for x in facts.get("final_items", [])} | {x.lower() for x in facts.get("buys_minute", {})}
     names |= {facts["hero"].lower()} | {e["hero"].lower() for e in facts.get("enemies", [])}
     names |= {"bkb", "dust", "gem", "monkey king bar", "radiance", "manta", "battle fury", "blink", "skadi", "haunt", "duel"}
-    concrete = lambda t: bool(NUM_RE.search(t)) or any(a in t for a in ANCHORS) or any(n in t for n in names if len(n) > 2)
+    anchors = EN["anchors"] if lang == "en" else ANCHORS
+    concrete = lambda t: bool(NUM_RE.search(t)) or any(a in t for a in anchors) or any(n in t for n in names if len(n) > 2)
     c["concrete"] = int(all(concrete(g["actionRu"].lower()) for g in goals))
-    c["no_vague"] = int(not any(v in g["actionRu"].lower() for g in goals for v in VAGUE))
+    c["no_vague"] = int(not any(v in g["actionRu"].lower() for g in goals for v in (EN["vague"] if lang == "en" else VAGUE)))
     summary = out["summaryRu"].lower()
-    win = re.search(r"побед|выигр", summary)
-    loss = re.search(r"поражени|проигр", summary)
-    right, wrong = {"победа": (win, loss), "поражение": (loss, win)}.get(facts["result"], (None, win or loss))
+    win = re.search(EN["win"] if lang == "en" else r"побед|выигр", summary)
+    loss = re.search(EN["loss"] if lang == "en" else r"поражени|проигр", summary)
+    right, wrong = {"победа": (win, loss), "поражение": (loss, win), "win": (win, loss), "loss": (loss, win)}.get(
+        facts["result"], (None, win or loss))
     c["result"] = int(not wrong or bool(right and right.start() < wrong.start()))
     c["why_number"] = int(all(NUM_RE.search(g["whyRu"]) for g in goals))
     return c, out
 
 
-def run_arm(arm, exp, facts, prompts):
+def run_arm(arm, exp, facts, prompts, lang="ru"):
     if not arm.get("playbook"):
         facts = {k: v for k, v in facts.items() if k != "playbook"}
     spec = arm["model"]
@@ -233,7 +262,7 @@ def run_arm(arm, exp, facts, prompts):
         print("  основная модель не ответила (%s), запасная" % e)
         spec = exp["fallback"]
         raw, model = call(spec, system, user)
-    checks, out = validate(raw, facts)
+    checks, out = validate(raw, facts, lang)
     score = round(sum(checks.values()) / len(checks), 3)
     ok = all(checks[k] for k in CRITICAL)
     return {"ok": ok, "score": score, "checks": checks, "out": out if ok else None,
@@ -255,7 +284,7 @@ def pair_id(result):
     return result.get("_pair") if model and model == model_of(result.get("B")) else None
 
 
-def analyze_match(match, exp, facts, prompts, published, pending, *, force=False):
+def analyze_match(match, exp, facts, prompts, published, pending, *, force=False, lang="ru"):
     """Дополняет варианты одного входа. Старую полную пару заменяет только готовая новая."""
     tag = {"exp": exp["id"], "rv": match.get("rv"), "parsed": bool(match.get("parsed"))}
     version = digest([tag, exp["arms"], exp.get("fallback"), prompts, facts])
@@ -277,11 +306,11 @@ def analyze_match(match, exp, facts, prompts, published, pending, *, force=False
             continue
         try:
             if other and (name == "B" or not previous.get("ok")):
-                reply = run_arm({**arm, "model": other[0]}, {**exp, "fallback": None}, facts, prompts)
+                reply = run_arm({**arm, "model": other[0]}, {**exp, "fallback": None}, facts, prompts, lang)
                 if reply["ok"] and model_of(reply) != other:
                     reply = {"ok": False}
             else:
-                reply = run_arm(arm, exp, facts, prompts)
+                reply = run_arm(arm, exp, facts, prompts, lang)
         except Exception as exc:  # провайдер может быть временно недоступен
             print("  %s %s: ошибка %s" % (match["id"], name, exc))
             if attempted:
@@ -343,6 +372,11 @@ def main():
     exp = load(os.path.join(ROOT, "prompts", "experiment.json"), None)
     prompts = {a["prompt"]: open(os.path.join(ROOT, "prompts", a["prompt"] + ".md"), encoding="utf-8").read()
                for a in exp["arms"].values()}
+    # язык разбора — язык игрока из его config.json (write_config кладёт users.lang); сайту для разбора в браузере
+    # (ai_inputs.json) по-прежнему отдаются русские промпты и факты: английскую инструкцию он добавляет сам
+    lang = cfg.get("lang") if cfg.get("lang") in ("ru", "en") else "ru"
+    ask = prompts if lang == "ru" else {a["prompt"]: open(os.path.join(ROOT, "prompts", a["prompt"] + ".en.md"),
+                                                          encoding="utf-8").read() for a in exp["arms"].values()}
     const = load(os.path.join(DATA, "const.json"), {})
     bench = load(os.path.join(DATA, "bench.json"), {}).get("heroes", {})
     path = os.path.join(DATA, "ai.json")
@@ -372,12 +406,12 @@ def main():
                 break
             try:
                 facts = facts_for(m, cfg["heroes"][hid], bench.get(hid), pdata["heroes"][hid]["series"],
-                                  const.get("heroes", {}), const.get("items", {}), with_playbook=True)
+                                  const.get("heroes", {}), const.get("items", {}), with_playbook=True, lang=lang)
             except (KeyError, TypeError, ValueError) as exc:
                 print("  %s: неполные данные для разбора: %s" % (m["id"], exc))
                 continue
             visible, waiting, attempted, provider_error = analyze_match(
-                m, exp, facts, prompts, cur, pending.get(key, {}), force=force)
+                m, exp, facts, ask, cur, pending.get(key, {}), force=force, lang=lang)
             if waiting:
                 pending[key] = waiting
             else:
