@@ -98,6 +98,7 @@ def role_block(r, trow, I):
     n_cur = int(r["ncur"]) if r.get("ncur") is not None else 0
     pick = {k: round(c / n_cur, 2) for k, c in cur.items()} if n_cur >= CUR_MIN else None
     h["core"], h["boots"], h["key_items"] = pick_keys(h["timing"], h["share"], I, pick_share=pick)
+    h["_pick"] = pick  # для settle_core; в пакет не попадает
     return h
 
 
@@ -137,8 +138,7 @@ def build_variants(blk, brows, I):
         pick = ({k: round(int(b["ncur"]) / n_cur, 2) for k, b in items.items() if b["med"] is not None and b.get("ncur") is not None}
                 if n_cur >= CUR_MIN else None)
         _core, _boots, key = pick_keys(timing, share, I, keep=core, pick_share=pick)
-        if core not in key:
-            key = sorted(set(key[:5]) | {core}, key=lambda k: (timing[k], k))
+        key = with_core(key, core, timing)
         v = {"core": core, "n": n, "share": round(n / blk["n"], 2),
              "timing": {k: timing[k] for k in key if k in timing}, "key_items": key}
         if own.get("ncur") is not None:
@@ -146,10 +146,28 @@ def build_variants(blk, brows, I):
         out.append(v)
     out.sort(key=lambda v: (-v["n"], v["core"]))
     out = out[:catalog_pack.MAX_BUILDS]
-    for v in out:
-        if v["core"] == blk.get("core"):
-            v["default"] = True
     return out
+
+
+def with_core(key, core, timing):
+    """key_items, в которых обязательно есть core (он мог выпасть как компонент позднего предмета), по минуте."""
+    return key if core in key else sorted(set(key[:5]) | {core}, key=lambda k: (timing.get(k, 0), k))
+
+
+def settle_core(blk, variants, I):
+    """Ядро роли и вариант по умолчанию — одно и то же: самое частое ядро матча (первый купленный кандидат) на текущем
+    патче, если роль сыграна на нём не меньше CUR_MIN раз, иначе по всему окну. Нет вариантов — ядро по ключевым предметам.
+    Правило компонента действует только на key_items: ядро роли остаётся в них, даже если оно компонент позднего предмета."""
+    pick = blk.pop("_pick", None)
+    if not variants:
+        return
+    fresh = blk.get("n_cur", 0) >= CUR_MIN and all("n_cur" in v for v in variants)
+    best = max(variants, key=lambda v: (v["n_cur"] if fresh else 0, v["n"]))
+    for v in variants:
+        v.pop("default", None)
+    best["default"] = True
+    _core, blk["boots"], key = pick_keys(blk["timing"], blk["share"], I, keep=best["core"], pick_share=pick)
+    blk["core"], blk["key_items"] = best["core"], with_core(key, best["core"], blk["timing"])
 
 
 def pick_role_rows(rows_by_window, min_games, authored):
@@ -193,6 +211,8 @@ def hero_pack(hid, H, windows, I, min_games, authored, version, built):
             if r.get("ncur") is not None:
                 block["n_cur"] = int(r["ncur"])
             block["builds"] = build_variants(block, [b for b in win["brow"] if b["lane_role"] == r["lane_role"]], I)
+            settle_core(block, block["builds"], I)
+            block.pop("_pick", None)
             roles[str(r["lane_role"])] = block
     if not roles:
         return None

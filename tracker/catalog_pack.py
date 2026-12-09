@@ -71,11 +71,10 @@ def _candidate(k, I):
 
 def candidate_pool(n, share, I):
     """Предметы-кандидаты в ядро для героя на роли: покупали не меньше 8 % игр роли и не меньше 30 игр
-    (иначе вариантом они стать не могут), без компонентов других кандидатов (Yasha при Manta).
+    (иначе вариантом они стать не могут). Компоненты других кандидатов остаются: Diffusal, купленный первым, —
+    ядро, даже если потом из него соберут Disperser; правило компонента касается только key_items.
     n — игр роли, share — {предмет: доля игр роли, где его купили}."""
-    pool = {k for k, v in (share or {}).items() if _candidate(k, I) and v >= CAND_SHARE and v * n >= CAND_MIN}
-    parts = {c for k in pool for c in (I[k].get("components") or [])}
-    return sorted(k for k in pool if k not in parts)
+    return sorted(k for k, v in (share or {}).items() if _candidate(k, I) and v >= CAND_SHARE and v * n >= CAND_MIN)
 
 
 def match_core(buys, pool, I):
@@ -84,12 +83,7 @@ def match_core(buys, pool, I):
     def first(keys):
         got = [(buys[k], k) for k in keys if isinstance(buys.get(k), (int, float))]
         return min(got)[1] if got else None
-    core = first(pool)
-    if core:
-        return core
-    other = {k for k in buys if _candidate(k, I)}
-    parts = {c for k in other for c in (I[k].get("components") or [])}
-    return first(sorted(other - parts))
+    return first(pool) or first(sorted(k for k in buys if _candidate(k, I)))
 
 
 def variant_of(bench_h, core, I):

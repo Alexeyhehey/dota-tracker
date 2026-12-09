@@ -42,13 +42,13 @@ def match(i, buys, **kw):
 
 
 class CoreRulesCase(unittest.TestCase):
-    def test_pool_needs_share_and_games_and_drops_components(self):
+    def test_pool_needs_share_and_games_and_keeps_components(self):
         share = {"echo_sabre": 0.4, "desolator": 0.54, "radiance": 0.13, "yasha": 0.1, "manta": 0.1,
                  "skadi": 0.07, "blink": 0.5, "cheap": 0.9, "power_treads": 0.9, "harpoon": 0.09}
         pool = catalog_pack.candidate_pool(600, share, I)
-        # skadi < 8 %, cheap и сапоги не кандидаты, yasha — компонент manta, echo — компонент harpoon;
-        # blink без рецепта кандидат: правило — стоимость от 2000, а не наличие сборки
-        self.assertEqual(pool, ["blink", "desolator", "harpoon", "manta", "radiance"])
+        # skadi < 8 %, cheap и сапоги не кандидаты; компоненты остаются (Yasha при Manta, Echo при Harpoon): первым купленный
+        # готовый предмет — ядро, даже если из него потом собрали другой; blink без рецепта кандидат: стоимость от 2000
+        self.assertEqual(pool, ["blink", "desolator", "echo_sabre", "harpoon", "manta", "radiance", "yasha"])
         self.assertEqual(catalog_pack.candidate_pool(300, {"radiance": 0.09}, I), [])  # 27 игр < 30
         self.assertEqual(catalog_pack.candidate_pool(0, None, I), [])
 
@@ -60,10 +60,10 @@ class CoreRulesCase(unittest.TestCase):
         self.assertEqual(catalog_pack.match_core({"blink": 8.0}, pool, I), "blink")  # вне пула, но кандидат
         self.assertIsNone(catalog_pack.match_core({"cheap": 8.0, "power_treads": 5.0}, pool, I))
 
-    def test_core_outside_pool_is_first_other_candidate_without_its_components(self):
+    def test_core_outside_pool_is_the_first_other_candidate(self):
         pool = ["radiance"]
         buys = {"yasha": 11.0, "manta": 20.0, "skadi": 25.0, "power_treads": 5.0, "cheap": 4.0}
-        self.assertEqual(catalog_pack.match_core(buys, pool, I), "manta")  # yasha — часть manta, skadi позже
+        self.assertEqual(catalog_pack.match_core(buys, pool, I), "yasha")  # первым куплен — ядро, хоть из него собрана manta
         self.assertIsNone(catalog_pack.match_core({"power_treads": 5.0}, pool, I))
 
     def test_variant_of_v2_and_v1(self):

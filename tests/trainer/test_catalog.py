@@ -357,12 +357,44 @@ class PatchesAndBuildsCase(BuildBase):
         self.assertEqual(list(pack["authored"]["builds"]), ["manta"])
         self.assertEqual([v["core"] for v in pack["roles"]["1"]["builds"]], ["manta"])
 
-    def test_core_not_among_variants_gives_no_default(self):
+    def test_core_is_the_default_variant_and_no_variants_means_no_default(self):
         timing = [trow(1, 1, "radiance", 200, 18.0), trow(1, 1, "manta", 100, 25.0)]
         self.build(FakeOD([brow(1, 1, 300)], timing, builds=[brow2(1, 1, "manta", "manta", 100, 25.0)]))
-        builds = self.pack()["roles"]["1"]["builds"]
-        self.assertEqual([v["core"] for v in builds], ["manta"])
-        self.assertFalse(any(v.get("default") for v in builds))
+        role = self.pack()["roles"]["1"]
+        self.assertEqual((role["core"], [v["core"] for v in role["builds"] if v.get("default")]), ("manta", ["manta"]))
+        self.build(FakeOD([brow(1, 1, 300)], timing, builds=[]))  # вариантов нет: ядро по ключевым предметам, default нет
+        role = self.pack()["roles"]["1"]
+        self.assertEqual((role["core"], role["builds"]), ("radiance", []))
+
+    def test_core_that_is_a_component_of_a_later_item_stays_core_and_key_item(self):
+        # Slark: Diffusal покупают первым, потом из него собирают Disperser. Ядро — Diffusal, в key_items оба предмета
+        items = dict(ITEMS, diffusal_blade={"id": 20, "cost": 3150, "components": ["x"]},
+                     disperser={"id": 21, "cost": 5650, "components": ["diffusal_blade", "x"]})
+        timing = [trow(1, 1, "diffusal_blade", 280, 14.0, ncur=33), trow(1, 1, "disperser", 105, 38.0, ncur=15),
+                  trow(1, 1, "manta", 60, 25.0, ncur=4), trow(1, 1, "power_treads", 270, 7.0, ncur=30)]
+        builds = [brow2(1, 1, "diffusal_blade", "diffusal_blade", 200, 14.0, ncur=30),
+                  brow2(1, 1, "diffusal_blade", "disperser", 90, 38.0, ncur=14),
+                  brow2(1, 1, "diffusal_blade", "power_treads", 190, 7.0, ncur=28),
+                  brow2(1, 1, "manta", "manta", 60, 25.0, ncur=5)]
+        fake = FakeOD([brow(1, 1, 300, ncur=35)], timing, builds=builds)
+        fake.get = lambda path, ttl=0: {"constants/heroes": HEROES, "constants/items": items, "constants/patch": PATCHES}[path]
+        self.build(fake)
+        role = self.pack()["roles"]["1"]
+        self.assertEqual(role["core"], "diffusal_blade")
+        self.assertEqual([v["core"] for v in role["builds"] if v.get("default")], ["diffusal_blade"])
+        self.assertIn("diffusal_blade", role["key_items"])
+        self.assertIn("disperser", role["key_items"])
+        variant = next(v for v in role["builds"] if v["core"] == "diffusal_blade")
+        self.assertEqual(variant["key_items"], ["power_treads", "diffusal_blade", "disperser"])  # у варианта тоже оба
+        self.assertIn("'1:1:diffusal_blade,disperser,manta'", next(s for s in fake.sqls if "WITH pool" in s))
+
+    def test_most_frequent_core_on_the_current_patch_decides_when_enough_games(self):
+        timing = [trow(1, 1, "radiance", 200, 18.0), trow(1, 1, "manta", 100, 25.0)]
+        builds = [brow2(1, 1, "radiance", "radiance", 200, 18.0, ncur=5), brow2(1, 1, "manta", "manta", 100, 25.0, ncur=30)]
+        self.build(FakeOD([brow(1, 1, 300, ncur=40)], timing, builds=builds))
+        self.assertEqual(self.pack()["roles"]["1"]["core"], "manta")  # на текущем патче манта чаще: 30 против 5
+        self.build(FakeOD([brow(1, 1, 300, ncur=19)], timing, builds=builds))
+        self.assertEqual(self.pack()["roles"]["1"]["core"], "radiance")  # меньше 20 игр на патче — по окну: 200 против 100
 
     def test_sql_without_patches_is_the_old_one_and_with_patches_filters_by_them(self):
         old = collect.bench_sql("1,2", 5)
