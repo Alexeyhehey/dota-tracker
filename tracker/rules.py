@@ -244,7 +244,8 @@ def flags(m, hcfg, bench, baseline_gpm, hname, iname, support=False, norms=None,
         buys = m.get("buys") or {}
         core_key, core_med, own = hcfg.get("core"), timing.get(hcfg.get("core")), False
         if build and build.get("core"):  # сборка игрока: тайминг варианта каталога или, без профи, его собственный
-            core_key, core_med, own = build["core"], build.get("timing"), build.get("catalog") is False
+            core_key, core_med = build["core"], build.get("timing")
+            own = build.get("catalog") is False and build.get("timing_from") != "role"
         for rid, key, med in (("R-CORE", core_key, core_med), ("R-BOOTS", hcfg.get("boots"), timing.get(hcfg.get("boots")))):
             t = buys.get(key)
             if t is None or med is None:

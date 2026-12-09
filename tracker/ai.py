@@ -143,7 +143,7 @@ def facts_for(m, hcfg, bench_h, hero_series, H, I, with_playbook=False, lang="ru
         f["pro"] = {"lh10": bench_h["lh"]["10"][:2], "lh20": bench_h["lh"]["20"][:2], "lh30": bench_h["lh"]["30"][:2],
                     "core_item": inn(core), "core_minute": minute,
                     "deaths_win": bench_h["deaths"]["win"], "deaths_loss": bench_h["deaths"]["loss"]}
-        if build and build.get("catalog") is False:  # мало игр профи: «минута профи» тут своя, как и в цели
+        if build and build.get("catalog") is False and build.get("timing_from") != "role":  # мало игр профи: «минута профи» тут своя, как и в цели
             f["pro"]["core_minute_is_own"] = True
     f["flags"] = [{"id": x["id"], "sev": x["sev"], "text": (x.get("text_en") if lang == "en" else None) or x["text"],
                    "ev": x.get("ev", {})}

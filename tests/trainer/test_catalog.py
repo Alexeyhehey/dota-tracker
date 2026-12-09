@@ -166,6 +166,18 @@ class BuildCase(BuildBase):
         self.assertEqual(sorted(pack["roles"]), ["1", "3"])
         self.assertEqual(pack["authored"]["lane_role"], 3)
 
+    def test_authored_part_waiting_for_human_goes_as_auto_until_approved(self):
+        bench = [brow(2, 3, 50, l10=(20, 25, 30)), brow(2, 1, 400)]
+        for review, level, roles in (({"status": "waits_for_human"}, "auto", ["1"]), ({"status": "approved"}, "authored", ["1", "3"]),
+                                     (None, "authored", ["1", "3"])):
+            self.setUp()
+            self.author(2, lane_role=3, **({"review": review} if review else {}))
+            self.build(FakeOD(bench, []))
+            pack = read(os.path.join(self.root, "v1", "heroes", "2.json"))
+            self.assertEqual((pack["level"], pack["authored"], sorted(pack["roles"])) if level == "auto" else
+                             (pack["level"], sorted(pack["roles"])),
+                             (level, None, roles) if level == "auto" else (level, roles), review)
+
     def test_authored_falls_back_to_biggest_row(self):
         self.author(2, lane_role=2)
         self.build(FakeOD([brow(2, 1, 40, l10=(10, 12, 15)), brow(2, 3, 90, l10=(10, 12, 15))], []))
@@ -544,16 +556,23 @@ class AuthoredChecksCase(unittest.TestCase):
         with self.assertRaises(ValueError):
             cat.check_authored(auth, ITEMS)
 
+    def test_unverified_authored_part_is_not_released(self):
+        auth = {"lane_role": 1, "core": "radiance", "stages": [{"until": None, "goal": "г"}]}
+        self.assertIsNone(cat.released({**auth, "review": {"status": "waits_for_human"}}))
+        self.assertEqual(cat.released({**auth, "review": {"status": "approved"}}), {**auth, "review": {"status": "approved"}})
+        self.assertEqual(cat.released(auth), auth)  # старые пакеты без review
+
     def test_real_authored_files_pass_without_any_numbers(self):
         for hid, auth in cat.load_authored().items():
             cat.check_authored(auth, None, frozenset(), "герой %d" % hid)
 
     def test_stages_follow_the_build_when_the_pack_describes_it(self):
-        pack = {"authored": {"stages": [{"until": None, "goal": "общие"}],
+        pack = {"authored": {"core": "radiance", "stages": [{"until": None, "goal": "общие"}],
                              "builds": {"desolator": {"stages": [{"until": None, "goal": "своя"}]}}}}
         self.assertEqual(catalog_pack.stages_for(pack, "desolator")[0]["goal"], "своя")
         self.assertEqual(catalog_pack.stages_for(pack, "radiance")[0]["goal"], "общие")
         self.assertEqual(catalog_pack.stages_for(pack, None)[0]["goal"], "общие")
+        self.assertEqual(catalog_pack.stages_for(pack, "manta"), [])  # чужое ядро без своего описания: общие этапы не про него
         self.assertIsNone(catalog_pack.stages_for({"roles": {}}, "radiance"))
         hcfg, _ = catalog_pack.hero_config({**pack_for(authored={"lane_role": 1, "core": "radiance", **pack["authored"]})},
                                            1, "desolator")
@@ -788,7 +807,7 @@ class EqualFlagsCase(unittest.TestCase):
             authored_dir = os.path.join(tmp, "a")
             os.makedirs(authored_dir)
             with open(os.path.join(authored_dir, "67.json"), "w", encoding="utf-8") as f:
-                json.dump(auth, f)
+                json.dump({**auth, "review": {"status": "approved"}}, f)  # настоящий файл ждёт человека, гейт его бы не взял
 
             def get(path, ttl=0):
                 return {"constants/heroes": heroes, "constants/items": items, "constants/patch": PATCHES}[path]

@@ -36,12 +36,15 @@ def _bench(role):
 
 
 def stages_for(pack, core=None):
-    """Этапы авторского пакета для сборки с ядром core: свои у authored.builds[core], иначе общие; None без авторской части."""
+    """Этапы авторского пакета для сборки с ядром core: свои — у authored.builds[core]; общие — когда ядро игрока совпадает с
+    ядром героя (или не названо); для чужого ядра этапов нет ([]), общие написаны под другую сборку. None без авторской части."""
     auth = pack.get("authored")
     if not auth:
         return None
     own = (auth.get("builds") or {}).get(core) or {}
-    return own.get("stages") or auth.get("stages") or []
+    if own.get("stages"):
+        return own["stages"]
+    return (auth.get("stages") or []) if core is None or core == auth.get("core") else []
 
 
 def hero_config(pack, lane_role=None, build_core=None):

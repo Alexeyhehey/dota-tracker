@@ -551,12 +551,16 @@ def player_build(hc, bench_h, ms, I):
         return None
     variant = catalog_pack.variant_of(bench_h, core, I)
     own = [m["buys"][core] for m in window if isinstance((m.get("buys") or {}).get(core), (int, float))]
+    timing_from = None
     if variant is not None:
         timing = (variant.get("timing") or {}).get(core)
-    else:
-        timing = round(statistics.median(own), 1) if own else None
+    elif own:
+        timing = round(statistics.median(own), 1)
+    else:  # своих покупок нет и варианта нет: медиана профи по роли, если она есть (профи мало, но не ноль)
+        timing = ((bench_h or {}).get("timing") or {}).get(core)
+        timing_from = "role" if timing is not None else None
     return {"core": core, "source": source, "n": counts.get(core, 0), "catalog": variant is not None,
-            "timing": timing}
+            "timing": timing, **({"timing_from": timing_from} if timing_from else {})}
 
 
 def hero_block(hid, hc, ms, bench_h, I, deaths_max=4, hpos=None, hpos_source=None, hpos_counts=None, build=None):
@@ -634,12 +638,13 @@ def hero_block(hid, hc, ms, bench_h, I, deaths_max=4, hpos=None, hpos_source=Non
         med = build["timing"] if build else bench_h["timing"].get(hc["core"])
         if med:
             pro = not build or build["catalog"]
+            by_role = build and build.get("timing_from") == "role"  # своих покупок нет: медиана профи по роли
+            note = ("медиана профи" + role) if pro else                 ("мало игр профи по этой сборке — медиана роли" if by_role else "мало игр профи — сравниваем с твоими играми")
+            note_en = ("pro median" + role_en) if pro else                 ("few pro games for this build — role median" if by_role else "few pro games — comparing with your own games")
             goals.append({"key": "core", "label": "%s, минута" % I.get(core_key, {}).get("dname", core_key),
-                          "target": med, "target_note": ("медиана профи" + role) if pro else
-                          "мало игр профи — сравниваем с твоими играми", "norm": None,
+                          "target": med, "target_note": note, "norm": None,
                           "label_en": "%s, minute" % I.get(core_key, {}).get("dname", core_key),
-                          "target_note_en": ("pro median" + role_en) if pro else
-                          "few pro games — comparing with your own games",
+                          "target_note_en": note_en,
                           "value": avg([s["core"] for s in last5_all]), "more": False})
     goals.insert(0 if support else len(goals), {"key": "d", "label": "Смертей за игру", "target": deaths_max, "target_note": "личная цель",
                   "label_en": "Deaths per game", "target_note_en": "personal goal",

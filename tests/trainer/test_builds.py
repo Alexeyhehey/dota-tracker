@@ -167,6 +167,21 @@ class GoalAndFlagCase(unittest.TestCase):
         self.assertEqual((self.core_goal(old)["label"], self.core_goal(old)["target"]), ("Echo Sabre, минута", 13.0))
         self.assertNotIn("build", old)
 
+    def test_goal_without_own_purchases_takes_role_timing_of_pros_not_null(self):
+        pb = lambda ms, bench, **kw: collect.player_build({**HC, **kw}, bench, ms, I)
+        bench = {**bench_v2(BUILDS), "n": 200}  # yasha: 0,10 · 200 = 20 игр — варианта нет, но медиана роли есть
+        ms = [match(1, {"power_treads": 5.0})]
+        build = pb(ms, bench, build_manual="yasha")
+        self.assertEqual((build["catalog"], build["timing"], build["timing_from"]), (False, 12.0, "role"))
+        goal = self.core_goal(self.block(ms, build, bench=bench))
+        self.assertEqual(goal["target"], 12.0)
+        self.assertEqual(goal["target_note"], "мало игр профи по этой сборке — медиана роли")
+        own = pb([match(i, {"yasha": 14.0}) for i in range(1, 4)], bench, build_manual="yasha")
+        self.assertEqual((own["timing"], "timing_from" in own), (14.0, False))  # свои покупки главнее медианы роли
+        flag = next(f for f in rules.flags(match(9, {"yasha": 20.0}), HC, bench, 500, lambda k: k, lambda k: I[k]["dname"],
+                                           build=build) if f["id"] == "R-CORE")
+        self.assertIn("у профи 12", flag["text"])  # медиана профи, а не «обычно у тебя»
+
     def test_flag_compares_with_build_core_and_own_median_without_pros(self):
         hn = lambda k: k
         iname = lambda k: I[k]["dname"]

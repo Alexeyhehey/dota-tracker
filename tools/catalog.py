@@ -64,6 +64,12 @@ def load_authored(directory=AUTHORED):
     return out
 
 
+def released(auth):
+    """Авторская часть, которую можно отдавать игрокам: без review (старые пакеты) или со статусом approved — целиком;
+    waits_for_human — ничего: герой идёт как auto по данным, пока человек не вычитал тексты."""
+    return None if (auth.get("review") or {}).get("status") == "waits_for_human" else auth
+
+
 def timing_keys(I, authored):
     keys = {k for k, v in I.items() if (v.get("cost") or 0) >= 2000 and v.get("components")}
     keys.update(BOOTS)
@@ -452,7 +458,7 @@ def _build(root, min_games, only, authored_dir, now):
     unknown = [h for h in ids if h not in H]
     if unknown:
         raise ValueError("неизвестные герои: %s" % unknown)
-    authored = {h: a for h, a in load_authored(authored_dir).items() if h in ids}
+    authored = {h: r for h, a in load_authored(authored_dir).items() if h in ids for r in [released(a)] if r}
     keys = timing_keys(I, authored)
     patch_sets, since = patch_windows(now)
     data = {hid: [{"patches": ps, "rows": [], "trow": [], "brow": []} for ps in patch_sets] for hid in ids}
