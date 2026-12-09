@@ -374,10 +374,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def addr(self):
         """Адрес клиента — только как ключ счётчика частоты."""
+        # Прокси alwaysdata (проверено 09.12.2026 через /healthz?headers=1) кладёт настоящий адрес в X-Real-IP и
+        # перезаписывает присланный клиентом; X-Forwarded-For он не ставит и пропускает как есть — ему не верим.
         if self.server.cfg.trust_proxy:
-            forwarded = self.headers.get("X-Forwarded-For", "").split(",")[-1].strip()
-            if forwarded:
-                return forwarded
+            real = self.headers.get("X-Real-IP", "").strip()
+            if real:
+                return real
         return self.client_address[0]
 
     def too_often(self):
