@@ -1,6 +1,6 @@
 # Карта знаний: клиент DotaImprove
 
-Обновлено: 09.12.2026 (клиент 0.1.10 в канале stable; ветка claude/perf-client — замеры и ускорения). Сверяйся с кодом.
+Обновлено: 09.12.2026 (ветка claude/beta-client — 0.1.13: каталог, client/me, чек-лист). Сверяйся с кодом.
 
 ## Устройство
 - Установка: `%LOCALAPPDATA%\DotaImprove` — `launcher.py` (сторож: выбирает версию из `versions\<v>`, запускает
@@ -26,6 +26,45 @@
   ротация (2 МБ ≈ час игры) между закрытием и открытием, держит файл читатель — пишем дальше в тот же. В тестах
   модуль загружен под двумя именами — два дескриптора на один файл.
 - `client_files.py` — какие файлы `tracker/` входят в клиент. Новый модуль клиента без записи здесь не соберётся.
+
+## Каталог героев и client/me (0.1.13)
+- ZIP (`build_client --beta-payload`) несёт `catalog/index.json` + `catalog/heroes/<id>.json` рядом с прежними
+  `config.json`, `docs/data/*`; папка каталога — `--catalog` (index.json или корень с current.json, как
+  `data/_catalog` сервера) или `dist/catalog` из `tools/fetch_catalog.py <сервер>`. Нет каталога — сборка падает;
+  `release_sign` требует `catalog/index.json`. ZIP ~117 файлов при 83 героях (лимит распаковки 2000).
+- `paths.CATALOG_DIR` = `<версия>/catalog`; в git-клоне `catalog/` — авторские части без index.json →
+  `hero_catalog.load` даёт None и оверлей живёт на config.json/bench.json как раньше (тесты и `--demo` тоже).
+- `hero_catalog.HeroBook` подменяет `config["heroes"]`/`bench["heroes"]` у модели и Coach видом с `.get(str(id))`:
+  пакет каталога, иначе прежние файлы. `hero_setup`: authored (этапы), если позиция игрока не задана или равна
+  `authored.lane_role`; сборка игрока ≠ authored.core → `authored.builds.<core>` или без этапов; тайминги —
+  вариант `roles.<r>.builds` с этим ядром, минута цели — `build.timing`.
+- Каталог v1 сервера (09.12) собран до `mode_en/goal_en` в `catalog/authored`: этапы четырёх героев Лёши на
+  английском — русским текстом. По-русски кадры 0.1.12 и каталога совпадают (кроме чисел профи) — тест
+  `test_hero_catalog.LeshaHeroesTest`, фикстура `tests/fixtures/catalog_v1` (6 героев).
+- `client_me.ClientMe` живёт в `Installed.me`: окно при старте спрашивает профиль через `me.request()` (тот же
+  POST `/api/v1/client/me`), ответ чистится (`clean`), пишется в `profile/client_me.json`, зовёт
+  `model.set_me`. Модель просит `me.refresh()` на POST_GAME и при входе в HERO_SELECTION; не чаще 120 с, в
+  потоке. Unlinked → кэш удаляется. Цель — `goal.text` в заметке «Цель на игру» до 1-й минуты.
+- Отвязка во время фонового запроса: `forget()` увеличивает поколение, `store(reply, gen)` выбрасывает ответ
+  старого поколения (сверка, запись и on_update — под одним замком `_write` с forget).
+- Бета: `consent_needed`, `seat`, `queue` в client/me (сервер волны 2; старый их не шлёт — ничего не показываем).
+  `client_me.notice`: нет согласия → красная строка с «Открыть сайт» в шаге Steam и заметка `kind: account`
+  до горна вместо цели; нет места → «очередь №N». `match_end` `{"queued": false, "reason"}` не читаем: client/me
+  и так спрашивается на POST_GAME.
+
+## Окно: чек-лист и «Сообщить о проблеме»
+- Steam на этом ПК: параметры запуска — `userdata/<acc>/config/localconfig.vdf` → UserLocalConfigStore/Software/
+  Valve/Steam/apps/570/LaunchOptions (регистр ключей разный); режим окна — `userdata/<acc>/570/local/cfg/video.txt`
+  (`setting.fullscreen` 1 → весь экран, 0 + `nowindowborder` 1 → без рамки). В `game/dota/cfg/` video.txt нет.
+  Чтение 10–30 мс, в потоке раз в 30 с вне матча. Аккаунта сайта нет в userdata — берётся самый свежий.
+- Красные строки `cfg`/`flag`/`window` не дают шагу Dota стать готовым (если GSI ещё не шёл); старый
+  `gamestate_integration_tracker.cfg` (маркер или порт 3010) — только предложение, кнопка переименовывает в
+  `.disabled`. Всё зелёное — список скрыт.
+- Отчёт: форма GitHub issues с `.github/ISSUE_TEMPLATE/client-problem.md`; по галке — `profile/reports/*.txt`
+  с overlay-trace за 15 мин (домашняя папка в длинном и 8.3 виде → `~`, любая папка после Users и имя без
+  учёта регистра → `<user>`, любое число и вид слэшей: repr внутри JSON даёт четыре), Проводник с выделенным файлом,
+  буфер обмена до 60 000 знаков. Ничего не отправляется само.
+- В overlay_shot ✓ и ✗ шрифтом окна вышли квадратами — значки окна рисовать фигурами. Файлы Steam проверены на ПК Реми, не на rx.
 
 ## Съёмка драфта
 - Основной путь: `PrintWindow(hwnd, PW_CLIENTONLY|PW_RENDERFULLCONTENT)` в DIB-секцию размером только с полосу →

@@ -140,6 +140,9 @@ def view_state(**changed):
 
 
 LINKED = {"account_id": "42", "name": "Игрок"}
+FILES_BAD = {"flag": False, "mode": "fullscreen",
+             "legacy": [r"D:\SteamLibrary\steamapps\common\dota 2 beta\game\dota\cfg\gamestate_integration"
+                        r"\gamestate_integration_tracker.cfg"]}
 
 
 class PanelViewTest(unittest.TestCase):
@@ -263,6 +266,7 @@ class PanelWindowTest(unittest.TestCase):
         self.tk_root.withdraw()
         self.addCleanup(self.destroy)
         for target, name, value in ((installed, "dota_configured", lambda *a, **k: False),
+                                    (installed, "read_dota_files", lambda *a, **k: FILES_BAD),
                                     (installed.Panel, "run_account", lambda panel, action: self.actions.append(action))):
             patcher = unittest.mock.patch.object(target, name, value)
             patcher.start()
@@ -289,7 +293,13 @@ class PanelWindowTest(unittest.TestCase):
                        gsi_text="Ожидаем первый сигнал. Dota передаёт данные при входе в матч.",
                        notes={"steam": "Код ABCD-1234. Сверь его в браузере и подтверди привязку.",
                               "dota": "Не удалось настроить связь. Файл уже есть и не наш; не перезаписываю",
-                              "update": "версия 9.9.9 готова, установится между матчами"})]
+                              "update": "версия 9.9.9 готова, установится между матчами"}),
+                  dict(profile=LINKED, gsi_text="Dota подключена", dota_ok=False, files=FILES_BAD, report_log=True,
+                       notes={"report": r"Журнал сохранён в C:\Users\игрок\AppData\Local\DotaImprove\profile"
+                                        r"\reports\dotaimprove-0.1.13-20261209-120000.txt — перетащи файл в форму."
+                                        " Он же в буфере обмена."}),
+                  dict(profile=LINKED, gsi_text=installed.WAITING, dota_ok=True,
+                       files={"flag": None, "mode": None, "legacy": []})]
         c = self.panel.canvas
         for n, attrs in enumerate(states):
             with self.subTest(state=n):

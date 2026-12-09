@@ -34,7 +34,7 @@ def copy_runtime(source, target):
     (target / (python_dlls[0].stem + "._pth")).write_text(".\nDLLs\nLib\n", encoding="ascii")
 
 
-def build(out, runtime, config):
+def build(out, runtime, config, catalog=None):
     out = Path(out).resolve()
     with tempfile.TemporaryDirectory(prefix="dota-beta-build-") as directory:
         root = Path(directory) / "client"
@@ -50,7 +50,7 @@ def build(out, runtime, config):
             "Стабильные обновления загружаются в фоне и применяются между матчами.\n",
             encoding="utf-8")
         payload = Path(directory) / "payload.zip"
-        build_client.build(str(ROOT), payload, beta_payload=True)
+        build_client.build(str(ROOT), payload, beta_payload=True, catalog=catalog)
         dest = root / "versions" / build_client.version(ROOT)
         with zipfile.ZipFile(payload) as archive:
             archive.extractall(dest)
@@ -88,8 +88,10 @@ def main():
     ap.add_argument("--public-key", action="append", metavar="ID:HEX", help="вместо ключей из --config")
     ap.add_argument("--runtime", type=Path, default=Path(sys.executable).parent)
     ap.add_argument("--out", type=Path, default=ROOT / "dist" / "Dota-Tracker-Beta-Windows.zip")
+    ap.add_argument("--catalog", help="папка каталога героев; по умолчанию dist/catalog (tools/fetch_catalog.py)")
     args = ap.parse_args()
-    out = build(args.out, args.runtime, client_config(args.config, args.server, args.manifest, args.public_key))
+    out = build(args.out, args.runtime, client_config(args.config, args.server, args.manifest, args.public_key),
+                args.catalog)
     # Установщик качает ZIP по адресу с номером версии: прежние установщики работают и после новых выпусков.
     version = build_client.version(ROOT)
     url = json.loads(args.config.read_text(encoding="utf-8"))["zip_url"].format(version=version)

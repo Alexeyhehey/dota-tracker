@@ -176,7 +176,8 @@ def main(argv=None, mutex=None):
     profile = os.path.join(root, "profile")
     log = os.path.join(profile, "logs", "launcher.log")
     env = dict(os.environ)
-    for name in ("TRACKER_CONFIG", "TRACKER_DATA_DIR", "TRACKER_CACHE_DIR", "TRACKER_LOG_DIR", "DOTA_DATA"):
+    for name in ("TRACKER_CONFIG", "TRACKER_DATA_DIR", "TRACKER_CACHE_DIR", "TRACKER_LOG_DIR", "TRACKER_CATALOG_DIR",
+                 "DOTA_DATA"):
         env.pop(name, None)
     env.update(TRACKER_CACHE_DIR=os.path.join(profile, "cache"), TRACKER_LOG_DIR=os.path.dirname(log))
     if "--self-test" in argv:
