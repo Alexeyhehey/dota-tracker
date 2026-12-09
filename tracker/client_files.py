@@ -1,8 +1,8 @@
 """Какие файлы tracker/ входят в клиент (собирает tools/build_client.py)."""
 
 FILES = (
-    "account.py", "client_files.py", "coach.py", "dpapi.py", "draft_core.py", "ed25519.py", "gsi_setup.py",
-    "i18n.py", "icons.py", "installed.py", "launcher.py", "matchend.py", "outbox.py", "overlay.py", "overlay_trace.py", "paths.py", "release.py", "release_keys.py", "rules.py",
+    "account.py", "client_files.py", "client_me.py", "coach.py", "dpapi.py", "draft_core.py", "ed25519.py", "gsi_setup.py",
+    "hero_catalog.py", "i18n.py", "icons.py", "installed.py", "launcher.py", "matchend.py", "outbox.py", "overlay.py", "overlay_trace.py", "paths.py", "problem_report.py", "release.py", "release_keys.py", "rules.py",
     "screen_draft.py", "settings.py", "stats.py", "updater.py", "version.py", "winprob.py",
 )
 # Можно не найти при сборке (файл пишется отдельным шагом).

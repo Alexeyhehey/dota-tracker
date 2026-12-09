@@ -21,7 +21,8 @@ def sign(payload, url, key_id, private_key, seq, min_version, now=None):
     payload = Path(payload)
     with zipfile.ZipFile(payload) as archive:
         names = set(archive.namelist())
-        required = {"tracker/overlay.py", "tracker/installed.py", "config.json", "docs/data/const.json"}
+        required = {"tracker/overlay.py", "tracker/installed.py", "config.json", "docs/data/const.json",
+                    "catalog/index.json"}
         if not required <= names:
             raise ValueError("Нужен полный пакет обновления из build_client.py --beta-payload")
         match = VERSION_LINE.fullmatch(archive.read("tracker/version.py").decode("utf-8"))

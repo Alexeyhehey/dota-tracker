@@ -9,7 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 
 if __package__:
-    from . import account, client_me, gsi_setup, i18n, launcher, settings, updater
+    from . import account, client_me, gsi_setup, i18n, launcher, problem_report, settings, updater
     from .version import VERSION
 else:
     import account
@@ -17,6 +17,7 @@ else:
     import gsi_setup
     import i18n
     import launcher
+    import problem_report
     import settings
     import updater
     from version import VERSION
@@ -29,6 +30,9 @@ FIRST_CHECK = 30
 BG, CARD, RAISED, LINE = "#0e1217", "#141920", "#1b212a", "#28303b"
 TEXT, MUTED, DIM = "#e8ecf1", "#8f9bab", "#66717f"
 GOLD, ON_GOLD, GOOD = "#e6b450", "#14110a", "#57c98c"
+BAD = "#ff6b6b"   # красная строка чек-листа: её надо исправить
+FILES_EVERY = 30  # раз в столько секунд вне матча перечитываем параметры запуска, режим окна и старые cfg
+STEAM_PROPERTIES = "steam://gameproperties/570"
 WIDTH = 480
 WAITING = i18n.RU["win.waiting"]       # русский текст-образец; на экране — i18n.t("win.waiting")
 CONNECTED = (i18n.RU["gsi.connected"], i18n.EN["gsi.connected"])   # так начинается строка состояния, когда пакеты GSI идут
@@ -177,6 +181,42 @@ def dota_configured(port, token, dirs=None):
         return False
 
 
+def read_dota_files(account=None, roots=None, dirs=None):
+    """Чтение для чек-листа (в фоне): параметры запуска, режим окна, старые файлы связи. Только чтение."""
+    roots = gsi_setup.steam_roots() if roots is None else roots
+    try:
+        dirs = gsi_setup.dota_dirs(roots) if dirs is None else dirs
+    except (OSError, ValueError):
+        dirs = []
+    options = gsi_setup.launch_options(account, roots)
+    return {"flag": None if options is None else gsi_setup.has_gsi_flag(options),
+            "mode": gsi_setup.video_mode(account, roots), "legacy": gsi_setup.legacy_cfgs(dirs)}
+
+
+def dota_checks(dota_ok, gsi_seen, files):
+    """Чек-лист «Dota настроена»: [{key, state ok|bad|wait, text, button}]. Красная строка (bad) — что сделать."""
+    def row(key, state, text, button=None):
+        return {"key": key, "state": state, "text": text, "button": button}
+
+    flag, mode = files.get("flag"), files.get("mode")
+    rows = [
+        row("cfg", "ok" if dota_ok else "bad", i18n.t("win.chk.cfg.ok" if dota_ok else "win.chk.cfg.bad")),
+        row("flag", "ok" if flag else "bad" if flag is False else "wait",
+            i18n.t("win.chk.flag.ok" if flag else "win.chk.flag.bad" if flag is False else "win.chk.flag.unknown"),
+            None if flag else {"key": "steamprops", "text": i18n.t("win.chk.flag.btn"), "enabled": True,
+                               "primary": False}),
+        row("gsi", "ok" if gsi_seen else "wait", i18n.t("win.chk.gsi.ok" if gsi_seen else "win.chk.gsi.wait")),
+        row("window", {"borderless": "ok", None: "wait"}.get(mode, "bad"),
+            i18n.t({"borderless": "win.chk.window.ok", "fullscreen": "win.chk.window.full",
+                    "windowed": "win.chk.window.framed"}.get(mode, "win.chk.window.unknown"))),
+    ]
+    for path in files.get("legacy") or []:
+        rows.append(row("legacy", "bad", i18n.t("win.chk.legacy", name=path),
+                        {"key": "legacy", "text": i18n.t("win.chk.legacy.btn"), "enabled": True, "primary": False}))
+        break  # одна строка на все найденные: кнопка убирает их разом
+    return rows
+
+
 def explain(exc):
     """Что игрок читает вместо текста исключения: по типу и признакам, на языке клиента. Текст самой ошибки
     (он русский или от системы) остаётся в журнале, а не в окне."""
@@ -222,7 +262,10 @@ def panel_view(st):
              else i18n.t("win.dota.none") if st["dota_ok"] is None
              else i18n.t("win.dota.todo")),
          "buttons": [{"key": "setup", "text": i18n.t("win.dota.again" if dota_done else "win.dota.setup"),
-                      "enabled": True}]},
+                      "enabled": True}],
+         "checks": (dota_checks(st["dota_ok"], st["gsi"] not in (i18n.t("gsi.first"), i18n.t("win.waiting")),
+                                st["files"])
+                    if st.get("files") is not None and st["dota_ok"] is not None else [])},
         {"key": "game", "title": i18n.t("win.game"), "done": connected, "text": st["gsi"], "buttons": []},
     ]
     todo = [step for step in steps[:2] if not step["done"]]
@@ -256,7 +299,10 @@ def panel_view(st):
         ready = st["idle"] and not st["busy"] and not st["checking"]
         restart = {"key": "restart", "text": i18n.t("win.restart" if ready else "win.restart.later"), "enabled": ready,
                    "primary": False}
-    return {"summary": summary, "ready": not todo, "steps": steps, "rows": rows,
+    report = {"attach": bool(st.get("report_log")), "note": notes.get("report") or "",
+              "toggle": {"key": "report_log", "title": i18n.t("win.report.attach")},
+              "button": {"key": "report", "text": i18n.t("win.report"), "enabled": True, "primary": False}}
+    return {"summary": summary, "ready": not todo, "steps": steps, "rows": rows, "report": report,
             "overlay_note": notes.get("overlay") or (i18n.t("win.restart_note") if st["restart"] else "")
             or overlay_tip_text(st.get("overlay_tip")),
             "restart": restart,
@@ -305,6 +351,10 @@ class Panel:
         self.notes = {"steam": i18n.t("win.note.steam")}
         self.gsi_text = i18n.t("win.waiting")
         self.dota_ok = dota_configured(client.settings["gsi_port"], client.gsi_token)
+        self.files = None          # чек-лист: параметры запуска, режим окна, старые cfg (читается в фоне)
+        self.files_at = None
+        self.reading_files = False
+        self.report_log = False    # галка «приложить журнал»: только для этого нажатия, не настройка
         self.form = {key: client.settings[key] for key in ("capture", "winprob", "usage", "font", "alpha")}
         self.at_start = dict(self.form)
         self.window = tk.Toplevel(root)
@@ -326,6 +376,7 @@ class Panel:
         self.hits = []      # [(x0, y0, x1, y1, действие)] — области нажатия последней отрисовки
         self.drawn = None   # panel_view последней отрисовки
         self.run_account("profile")
+        self.read_files()
         self.refresh()
         self.window.update_idletasks()
         dark_title(self.window)
@@ -339,7 +390,8 @@ class Panel:
                 "restart": any(self.form[k] != self.at_start[k] for k in self.form if k != "usage"),  # usage — сразу
                 "idle": self.idle(), "checking": self.client.checking, "pending": self.client.pending,
                 "version": VERSION, "matchend": self.matchend.status() if self.matchend else None,
-                "lang": i18n.lang(), "overlay_tip": getattr(self, "overlay_tip", False)}
+                "lang": i18n.lang(), "overlay_tip": getattr(self, "overlay_tip", False),
+                "files": getattr(self, "files", None), "report_log": getattr(self, "report_log", False)}
 
     def refresh(self):
         view = panel_view(self.state())
@@ -392,6 +444,63 @@ class Panel:
     def sign_out(self):
         self.run_account("unlink")
 
+    def read_files(self):
+        """Чек-лист: прочитать настройки Steam и Dota в фоне (файлы до сотен КБ), ответ — через messages."""
+        if getattr(self, "reading_files", False):
+            return
+        self.reading_files = True
+        self.files_at = time.monotonic()
+        account_id = (self.profile or {}).get("account_id")
+        messages = self.client.messages
+
+        def work():
+            try:
+                files = read_dota_files(account_id)
+            except Exception:  # noqa: BLE001 — чек-лист не должен ронять окно
+                files = {"flag": None, "mode": None, "legacy": []}
+            messages.put(("files", files))
+
+        threading.Thread(target=work, daemon=True, name="dota-files").start()
+
+    def open_steam_properties(self):
+        webbrowser.open(STEAM_PROPERTIES)
+
+    def remove_legacy(self):
+        """Старый cfg разработки — только по нажатию игрока: переименовать, чтобы Dota его не читала."""
+        done = []
+        try:
+            for path in (self.files or {}).get("legacy") or []:
+                done.append(gsi_setup.disable_legacy(path))
+            self.notes["dota"] = i18n.t("win.chk.legacy.done", name=", ".join(done)) if done else None
+        except (OSError, ValueError) as exc:
+            self.notes["dota"] = i18n.t("win.chk.legacy.fail", exc=explain(exc))
+        self.read_files()
+
+    def report_problem(self):
+        """Форма на GitHub; по галке — файл журнала за 15 минут (и буфер обмена, если журнал короткий)."""
+        note = ""
+        if self.report_log:
+            try:
+                path, text, events = problem_report.write_report(
+                    str(self.client.profile / "reports"), VERSION,
+                    str(self.client.profile / "logs" / "overlay-trace.jsonl"))
+                if not events:
+                    note = i18n.t("win.report.empty")
+                else:
+                    note = i18n.t("win.report.saved", path=path)
+                    if len(text) <= problem_report.CLIPBOARD_MAX:
+                        try:
+                            self.window.clipboard_clear()
+                            self.window.clipboard_append(text)
+                            note += i18n.t("win.report.copied")
+                        except Exception:  # noqa: BLE001 — буфер обмена занят: файла достаточно
+                            pass
+                    problem_report.show_file(path)
+            except OSError:
+                note = i18n.t("win.report.fail")
+        self.notes["report"] = note or None
+        webbrowser.open(problem_report.issue_url(VERSION))
+
     def open_dashboard(self):
         account_id = self.profile["account_id"]
         webbrowser.open(f"{self.client.server}/u/{account_id}/")
@@ -408,6 +517,7 @@ class Panel:
             self.notes["dota"] = i18n.t("win.note.written")
         except (OSError, ValueError) as exc:
             self.notes["dota"] = i18n.t("win.note.setup_fail", exc=explain(exc))
+        self.read_files()
 
     def set_lang(self, lang):
         """Выбор языка в окне: действует сразу (окно и оверлей — один процесс) и запоминается в settings.json."""
@@ -459,9 +569,13 @@ class Panel:
 
     def act(self, action):
         simple = {"link": self.sign_in, "unlink": self.sign_out, "dashboard": self.open_dashboard,
-                  "setup": self.setup_dota, "restart": self.restart, "check": self.check_now}
+                  "setup": self.setup_dota, "restart": self.restart, "check": self.check_now,
+                  "steamprops": self.open_steam_properties, "legacy": self.remove_legacy,
+                  "report": self.report_problem}
         if action in simple:
             simple[action]()
+        elif action == "toggle:report_log":
+            self.report_log = not self.report_log
         elif action.startswith("toggle:"):
             self.toggle(action[7:])
         elif action.startswith("lang:"):
@@ -496,6 +610,7 @@ class Panel:
                     self.matchend.flush()  # привязали (или проверили при старте): отправить накопленное
                 self.busy = False
                 self.notes["steam"] = message or None
+                self.files_at = None  # аккаунт мог смениться: чек-лист читает его userdata
             elif kind == "download":
                 version, manual = data
                 self.client.checking = False
@@ -508,6 +623,8 @@ class Panel:
                     self.notes.pop("update", None)
             elif kind == "update":
                 self.notes["update"] = data
+            elif kind == "files":
+                self.files, self.reading_files = data, False
 
     def tick(self):
         self.poll()
@@ -528,7 +645,11 @@ class Panel:
                     self.overlay_tip = steam_perf_tip(account, saw) or False
             except Exception:  # noqa: BLE001 — сбой съёмки или чтения настроек Steam не должен ломать окно
                 pass
-        self.client.tick(self.idle() and not self.busy)
+        idle = self.idle()
+        reader = getattr(self, "read_files", None)  # заглушки окна в тестах его не заводят
+        if reader and idle and (self.files_at is None or time.monotonic() - self.files_at >= FILES_EVERY):
+            reader()
+        self.client.tick(idle and not self.busy)
         if self.client.exit_code:
             self.root.destroy()
             return
@@ -592,6 +713,21 @@ class Panel:
             self.text(x + r, cy, str(number), self.font(9, True), MUTED, anchor="center")
         return 2 * r
 
+    def draw_check(self, check, x, y, right):
+        """Строка чек-листа: значок, текст (красный — надо исправить) и кнопка действия справа. Низ строки."""
+        k, font = self.k, self.font(9)
+        mark, color = {"ok": ("✓", GOOD), "bad": ("✗", BAD)}.get(check["state"], ("•", DIM))
+        button_w = self.buttons_width([check["button"]]) + round(10 * k) if check["button"] else 0
+        self.text(x, y, mark, self.font(9, True), color)
+        indent = x + round(16 * k)
+        bottom = self.canvas.bbox(self.text(indent, y, check["text"], font, BAD if check["state"] == "bad" else MUTED,
+                                            width=right - indent - button_w))[3]
+        if check["button"]:
+            half = (self.line_h(self.font(9, True)) + round(12 * k)) / 2
+            bottom = max(bottom, y + 2 * half)
+            self.draw_buttons([check["button"]], right, (y + bottom) / 2)
+        return bottom
+
     def draw(self, view):
         c, k, W = self.canvas, self.k, self.width
         c.delete("all")
@@ -622,6 +758,8 @@ class Panel:
             bottom = c.bbox(self.text(x, y + head_h + round(1 * k), step["text"], text_f, MUTED, width=wrap))[3]
             if step["buttons"]:
                 self.draw_buttons(step["buttons"], W - pad - inner, (y + bottom) / 2)
+            for check in step.get("checks") or []:
+                bottom = self.draw_check(check, x, bottom + round(6 * k), W - pad - inner)
             y = bottom + round(12 * k)
         self.card(pad, top, W - pad, y, CARD, LINE)
 
@@ -691,6 +829,24 @@ class Panel:
 
         y += round(18 * k)
         c.create_line(pad, y, W - pad, y, fill=LINE)
+        y += round(14 * k)
+        report = view["report"]
+        half = (self.line_h(self.font(9, True)) + round(12 * k)) / 2
+        box = round(14 * k)
+        cy = y + half
+        on = report["attach"]
+        c.create_rectangle(pad, cy - box / 2, pad + box, cy + box / 2, outline=MUTED if on else LINE,
+                           fill=GOOD if on else CARD)
+        if on:
+            c.create_line(pad + box * 0.22, cy, pad + box * 0.42, cy + box * 0.22, pad + box * 0.8, cy - box * 0.25,
+                          fill=BG, width=max(2, round(2 * k)))
+        label = self.text(pad + box + round(8 * k), cy, report["toggle"]["title"], text_f, MUTED, anchor="w")
+        x1 = c.bbox(label)[2]
+        self.hits.append((pad, cy - half, x1, cy + half, "toggle:" + report["toggle"]["key"]))
+        self.draw_buttons([report["button"]], W - pad, cy)
+        y = cy + half
+        if report["note"]:
+            y = c.bbox(self.text(pad, y + round(8 * k), report["note"], text_f, MUTED, width=W - 2 * pad))[3]
         y += round(14 * k)
         buttons = [view["check"]]
         half = (self.line_h(self.font(9, True)) + round(12 * k)) / 2
