@@ -552,6 +552,7 @@ const RU = {
   "start.now": "Сейчас",
   "start.s2.text": "Скачай установщик, запусти его и привяжи клиент к своему аккаунту.",
   "start.s2.link": "Привязать по коду",
+  "gate.client.h": "Клиент с подсказками в игре",
   "start.smart": "Windows может предупредить об установщике: у него нет цифровой подписи. Нажми «Подробнее» → «Выполнить в любом случае». Код установщика открыт на GitHub.",
   "start.s3.text": "В клиенте нажми «Настроить Dota». В Steam открой Dota 2 → Свойства → Параметры запуска и добавь:",
   "start.s3.text2": "В настройках Dota на вкладке Video выбери режим окна «Borderless Window» (окно без рамки) и перезапусти игру. Отметка появится, когда клиент получит первые данные игры.",
@@ -1117,6 +1118,7 @@ const EN = {
   "start.now": "Next",
   "start.s2.text": "Download the installer, run it and link the client to your account.",
   "start.s2.link": "Link by code",
+  "gate.client.h": "The in-game coaching client",
   "start.smart": "Windows may warn about the installer because it has no digital signature. Click “More info” → “Run anyway”. The installer's code is open on GitHub.",
   "start.s3.text": "In the client press “Set up Dota”. In Steam open Dota 2 → Properties → Launch options and add:",
   "start.s3.text2": "In the Dota settings, on the Video tab, choose the “Borderless Window” display mode and restart the game. The tick appears when the client receives the first game data.",
@@ -3056,9 +3058,15 @@ const importStatus = async (aid) => {
     return r.ok ? await r.json() : null;
   } catch { return null; }
 };
+// Клиент можно поставить, пока матчи ещё не видны: без этого блока новичок на экране поиска не находил установщик.
+function clientOffer() {
+  return add(h("section", "panel gate gate-client"), h("h2", null, t("gate.client.h")), h("p", null, t("start.s2.text")),
+    add(h("div", "links"), link(DL + "DotaImprove-Setup.cmd", t("acct.dl"), "btn", true), link("/link", t("start.s2.link"))),
+    h("p", "muted", t("start.smart")));
+}
 function viewImport() {
   const root = h("div"), body = h("section", "panel gate");
-  root.append(body);
+  root.append(body, clientOffer());
   const aid = S.me.account_id;
   let waiting = false, polls = 0, busy = false;
   const [line, msg] = note();

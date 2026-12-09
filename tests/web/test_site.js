@@ -1874,6 +1874,9 @@ test("Нет матчей: ищем, потом «Expose Public Match Data» с 
   await tick();
   assert.match(root.textContent, /Включи «Expose Public Match Data»/);
   assert.match(root.textContent, /шестерёнки[^]*вкладку Social[^]*Options[^]*Expose Public Match Data[^]*Проверить снова/);
+  // установщик виден и без матчей: иначе новичку негде скачать клиент
+  assert.ok(hrefs(root).some(([text, href]) => text === "Скачать установщик" && /DotaImprove-Setup\.cmd$/.test(href)));
+  assert.match(root.textContent, /Клиент с подсказками в игре/);
   await click(root, "Проверить снова");
   await tick(); await tick();
   assert.deepEqual(t.calls.filter((c) => c.method === "POST").map((c) => c.url), ["/api/sync"]);
