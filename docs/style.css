@@ -168,6 +168,7 @@ footer p { margin: 2px 0; }
 .goal-now, .goal-to { font-size: 19px; font-weight: 600; line-height: 1; }
 .goal .bar.goal-bar { margin: 0; }
 .goal:not(.focus) .goal-bar > i { background: var(--muted); }
+.goal .goal-bar.done > i { background: var(--win); }
 .goal .st { font-size: 13px; color: var(--muted); }
 .goal .st.ok { color: var(--win); }
 .goal.focus .st { color: var(--accent); font-weight: 600; }
