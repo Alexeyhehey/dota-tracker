@@ -15,7 +15,7 @@ import urllib.parse
 
 from unittest.mock import patch
 
-from server import app, db as dbm, devices, jobs, pipeline, steam
+from server import app, beta, db as dbm, devices, jobs, pipeline, steam
 
 STEAM_ID = 76561198000000042
 OPENID = "http://specs.openid.net/auth/2.0"
@@ -81,11 +81,19 @@ class ServerCase(unittest.TestCase):
     def count(self, table):
         return self.db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
 
-    def login(self):
+    def login(self, consent=True):
+        """Вход STEAM_ID (admin — место в бете есть). consent — игрок сразу соглашается с условиями, как на сайте
+        после первого входа: тогда сбор ставится (без согласия sync не ставится — tests/backend/test_beta.py)."""
         status, r, _ = self.callback(openid_params(self.base))
         self.assertEqual(status, 302)
         cookie = [v for k, v in r.getheaders() if k == "Set-Cookie" and v.startswith("sid=")][0]
-        return cookie.split(";")[0].split("=", 1)[1]
+        sid = cookie.split(";")[0].split("=", 1)[1]
+        if consent:
+            status = self.req("/api/me/consent", "POST", {"Cookie": "sid=" + sid, "Origin": self.base,
+                                                          "Content-Type": "application/json"},
+                              json.dumps({"version": beta.CONSENT_VERSION}))[0]
+            self.assertEqual(status, 200)
+        return sid
 
 
 class TestBind(unittest.TestCase):

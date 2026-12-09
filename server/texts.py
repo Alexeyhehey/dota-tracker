@@ -82,6 +82,7 @@ STRINGS = {
         "login.failed": "Вход не удался. Попробуйте ещё раз.",
         "err.source": "Источник данных OpenDota сейчас не отвечает.",
         "err.failed": "Не получилось собрать матчи.",
+        "err.budget": "Лимит запросов к OpenDota на сегодня исчерпан — обновим завтра.",
         "err.retry": " Повторим сами.",
     },
     "en": {
@@ -146,6 +147,7 @@ STRINGS = {
         "login.failed": "Sign-in failed. Please try again.",
         "err.source": "The OpenDota data source isn't responding right now.",
         "err.failed": "Couldn't collect the matches.",
+        "err.budget": "Today's OpenDota request limit is used up — we'll update tomorrow.",
         "err.retry": " We'll retry on our own.",
     },
 }

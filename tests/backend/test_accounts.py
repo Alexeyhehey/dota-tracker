@@ -9,7 +9,7 @@ import zipfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from server import accounts, app, db as dbm, devices, jobs, pipeline
+from server import accounts, app, beta, db as dbm, devices, jobs, pipeline
 
 try:
     from backend.test_server import STEAM_ID, ServerCase, nonce, openid_params
@@ -41,6 +41,7 @@ class DbCase(unittest.TestCase):
         self.addCleanup(self.db.close)
         dbm.migrate(self.db)
         self.db.execute("INSERT INTO users(steam_id, account_id, created, last_seen) VALUES (?, ?, 1, 1)", (STEAM_ID, AID))
+        self.db.execute("UPDATE users SET beta=created, consent_version=?", (beta.CONSENT_VERSION,))  # игрок беты с согласием
         self.user = self.user_row()
 
     def user_row(self):
@@ -147,7 +148,8 @@ class TestPool(DbCase):
         index = {"heroes": {"1": {}, "2": {}, "67": {}}}
         self.assertIsNone(accounts.set_pool(self.db, self.user, [{"hero_id": 2, "role": 3}, {"hero_id": 1}], index))
         self.assertEqual(accounts.manual_pool(self.db, self.user["id"]),
-                         [{"hero_id": 2, "pos": 3, "role": 3}, {"hero_id": 1, "pos": None, "role": None}])
+                         [{"hero_id": 2, "pos": 3, "role": 3, "build": None},
+                          {"hero_id": 1, "pos": None, "role": None, "build": None}])
         accounts.save_auto_pool(self.cfg, self.db, AID)  # свой список авто не трогает
         self.assertEqual([p["hero_id"] for p in accounts.pool(self.db, self.user["id"])], [2, 1])
         self.assertIsNone(accounts.set_pool(self.db, self.user, [], index))
@@ -162,7 +164,7 @@ class TestPool(DbCase):
                                                                  {"hero_id": 5, "pos": 4, "role": None}], index))
         self.assertEqual([(p["hero_id"], p["pos"], p["role"]) for p in accounts.pool(self.db, self.user["id"])],
                          [(86, 5, 5), (67, 1, 1), (5, 4, 4)])
-        self.assertEqual(accounts.manual_pool(self.db, self.user["id"])[0], {"hero_id": 86, "pos": 5, "role": 5})
+        self.assertEqual(accounts.manual_pool(self.db, self.user["id"])[0], {"hero_id": 86, "pos": 5, "role": 5, "build": None})
         for bad in ([{"hero_id": 86, "pos": 6}], [{"hero_id": 86, "pos": 0}], [{"hero_id": 86, "pos": "5"}],
                     [{"hero_id": 86, "pos": 5, "role": 1}], [{"hero_id": 86, "role": 5}], [{"hero_id": 86, "pos": True}]):
             self.assertEqual(accounts.set_pool(self.db, self.user, bad, index), "bad heroes", bad)
@@ -426,8 +428,9 @@ class TestApi(ServerCase):
         self.assertEqual([p["hero_id"] for p in json.loads(body)["user"]["pool"]], [67, 2])
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM jobs WHERE kind='sync' AND state='queued'").fetchone()[0], 1)
         got = json.loads(self.req("/api/me/heroes", headers=self.h)[2])["heroes"]
-        self.assertEqual(got, [{"hero_id": 67, "role": 1, "pos": 1, "source": "manual"},
-                               {"hero_id": 2, "role": None, "pos": None, "source": "manual"}])
+        self.assertEqual(got, [{"hero_id": 67, "role": 1, "pos": 1, "source": "manual", "build": None, "build_auto": None},
+                               {"hero_id": 2, "role": None, "pos": None, "source": "manual", "build": None,
+                                "build_auto": None}])
         self.assertEqual(self.req("/api/me/heroes")[0], 401)
         client = json.loads(self.send("POST", "/api/v1/client/me", {}, self.device())[2])
         self.assertEqual([p["hero_id"] for p in client["heroes"]], [67, 2])

@@ -8,7 +8,7 @@ import unittest
 import unittest.mock
 from types import SimpleNamespace
 
-from server import admin, backup, db as dbm, devices, jobs, pipeline, usage
+from server import admin, backup, beta, db as dbm, devices, jobs, pipeline, usage
 
 try:
     from backend.test_server import STEAM_ID, ServerCase
@@ -41,6 +41,7 @@ class DbCase(unittest.TestCase):
         dbm.migrate(self.db)
         self.db.execute("INSERT INTO users(steam_id, account_id, created, last_seen) VALUES (?, ?, 1000, 1000)",
                         (STEAM_ID, AID))
+        self.db.execute("UPDATE users SET beta=created, consent_version=?", (beta.CONSENT_VERSION,))  # игрок беты с согласием
         self.uid = self.db.execute("SELECT id FROM users").fetchone()[0]
 
     def rows(self, kind=None):
@@ -220,7 +221,7 @@ class TestRollup(DbCase):
         usage.nightly(self.db, now=night + 3 * 3600)
         self.db.execute("UPDATE jobs SET state='done'")
         usage.nightly(self.db, now=night + 4 * 3600)  # сделано — сегодня больше не ставится
-        self.assertEqual(sorted(r[0] for r in self.db.execute("SELECT kind FROM jobs")), ["backup", "usage_rollup"])
+        self.assertEqual(sorted(r[0] for r in self.db.execute("SELECT kind FROM jobs")), ["backup", "events_prune", "usage_rollup"])
 
 
 class TestBackup(DbCase):

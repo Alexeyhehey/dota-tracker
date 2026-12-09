@@ -96,7 +96,8 @@ class LinkTest(AccountCase):
 
     def test_profile_uses_linked_steam_account(self):
         self.assertTrue(self.link())
-        self.assertEqual(account.profile(self.base, self.token_path), {"account_id": AID, "name": None, "lang": "ru", "heroes": []})
+        self.assertEqual(account.profile(self.base, self.token_path), {"account_id": AID, "name": None, "lang": "ru",
+                                                                              "catalog_version": None, "heroes": []})
 
     def test_not_approved_code_expires(self):
         with patch.object(devices, "CODE_TTL", 20):

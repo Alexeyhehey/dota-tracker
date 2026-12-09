@@ -252,11 +252,11 @@ def rollup(cfg, db, key=None, run=None, now=None):
 
 
 def nightly(db, now=None, hour=2):
-    """Для планировщика: после hour часов UTC раз в сутки ставит usage_rollup и backup."""
+    """Для планировщика: после hour часов UTC раз в сутки ставит usage_rollup, backup и events_prune."""
     now = int(now if now is not None else time.time())
     if time.gmtime(now).tm_hour < hour:
         return
     day = str(now // DAY)
-    for kind in ("usage_rollup", "backup"):
+    for kind in ("usage_rollup", "backup", "events_prune"):
         if db.execute("SELECT 1 FROM jobs WHERE kind=? AND key=?", (kind, day)).fetchone() is None:
             jobs.enqueue(db, kind, day, now=now)

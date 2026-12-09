@@ -114,22 +114,76 @@ def catalog_index(cfg):
     return index if isinstance(index, dict) and isinstance(index.get("heroes"), dict) else None
 
 
+BUILD_MIN_COST = 2000      # ядро сборки — предмет от 2000 золота (как ядро матча в каталоге)
+ITEM_KEY = re.compile(r"^[a-z0-9_]{1,64}$")
+_items = {}                # путь -> (mtime_ns, {ключ предмета: стоимость})
+
+
 def pool(db, user_id):
-    """Пул игрока по порядку: [{hero_id, role, pos, source}]; pos — позиция 1–5, role — тот же номер для
-    старого сайта (столбец pos в таблице — порядок в списке, позиция героя лежит в role)."""
+    """Пул игрока по порядку: [{hero_id, role, pos, source, build}]; pos — позиция 1–5, role — тот же номер для
+    старого сайта (столбец pos в таблице — порядок в списке, позиция героя лежит в role); build — ядро сборки,
+    выбранное игроком, или None (авто)."""
     return [{**dict(r), "pos": r["role"]} for r in db.execute(
-        "SELECT hero_id, role, source FROM user_heroes WHERE user_id=? ORDER BY pos", (user_id,))]
+        "SELECT hero_id, role, source, build FROM user_heroes WHERE user_id=? ORDER BY pos", (user_id,))]
 
 
 def manual_pool(db, user_id):
     """Свой список для конфига игрока или None, если пул автоматический."""
     rows = [p for p in pool(db, user_id) if p["source"] == "manual"]
-    return [{"hero_id": p["hero_id"], "pos": p["pos"], "role": p["role"]} for p in rows] or None
+    return [{"hero_id": p["hero_id"], "pos": p["pos"], "role": p["role"], "build": p["build"]} for p in rows] or None
 
 
-def set_pool(db, user, items, index):
+def item_costs(cfg):
+    """Стоимость предметов из справочника OpenDota (constants/items в общем кэше сбора) или {} — его ещё нет."""
+    path = os.path.join(cfg.data, "_cache", "constants%2Fitems.json")
+    try:
+        stamp = os.stat(path).st_mtime_ns
+        hit = _items.get(path)
+        if hit and hit[0] == stamp:
+            return hit[1]
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    costs = {k: v.get("cost") for k, v in raw.items() if isinstance(v, dict)} if isinstance(raw, dict) else {}
+    _items[path] = (stamp, costs)
+    return costs
+
+
+def catalog_cores(cfg, hero_id):
+    """Ядра вариантов сборки героя в текущем пакете каталога (roles.<r>.core и roles.<r>.builds[].core)."""
+    root = os.path.join(cfg.data, "_catalog")
+    try:
+        with open(os.path.join(root, "current.json"), encoding="utf-8") as f:
+            version = json.load(f)["version"]
+        with open(os.path.join(root, version, "heroes", "%d.json" % int(hero_id)), encoding="utf-8") as f:
+            pack = json.load(f)
+    except (OSError, ValueError, KeyError, TypeError):
+        return set()
+    cores = set()
+    for role in (pack.get("roles") or {}).values() if isinstance(pack, dict) else ():
+        if not isinstance(role, dict):
+            continue
+        cores.add(role.get("core"))
+        cores.update(b.get("core") for b in role.get("builds") or [] if isinstance(b, dict))
+    return {c for c in cores if isinstance(c, str)}
+
+
+def build_ok(cfg, hero_id, item):
+    """Годится ли предмет ядром сборки: есть в справочнике предметов и стоит от 2000; справочника нет —
+    годятся только ядра вариантов из пакета героя."""
+    if type(item) is not str or not ITEM_KEY.match(item):
+        return False
+    cost = item_costs(cfg).get(item)
+    if type(cost) in (int, float):
+        return cost >= BUILD_MIN_COST
+    return item in catalog_cores(cfg, hero_id)
+
+
+def set_pool(db, user, items, index, build_ok=None):
     """PUT /api/me/heroes: свой список (до pool_size героев каталога). Пустой список — снова авто.
-    Элемент — {hero_id, pos 1–5 | null}; старый {hero_id, role 1–3} читается как pos = role.
+    Элемент — {hero_id, pos 1–5 | null, build: ключ предмета | null}; старый {hero_id, role 1–3} читается как
+    pos = role; без build — авто. build_ok(hero_id, item) проверяет ядро сборки (иначе «bad build»).
     Возвращает текст ошибки или None."""
     if not isinstance(items, list) or len(items) > entitlements(user)["pool_size"]:
         return "bad heroes"
@@ -148,13 +202,17 @@ def set_pool(db, user, items, index):
             return "bad heroes"
         if index is None or str(hid) not in index["heroes"]:
             return "hero not in catalog"
+        build = item.get("build")
+        if build is not None and (build_ok is None or not build_ok(hid, build)):
+            return "bad build"
         seen.add(hid)
-        clean.append((hid, pos))
+        clean.append((hid, pos, build))
     db.execute("BEGIN IMMEDIATE")
     try:
         db.execute("DELETE FROM user_heroes WHERE user_id=?", (user["id"],))
-        db.executemany("INSERT INTO user_heroes(user_id, hero_id, role, pos, source) VALUES (?, ?, ?, ?, 'manual')",
-                       [(user["id"], hid, role, pos) for pos, (hid, role) in enumerate(clean)])
+        db.executemany("INSERT INTO user_heroes(user_id, hero_id, role, pos, source, build) "
+                       "VALUES (?, ?, ?, ?, 'manual', ?)",
+                       [(user["id"], hid, role, pos, build) for pos, (hid, role, build) in enumerate(clean)])
         db.execute("COMMIT")
     except BaseException:
         db.execute("ROLLBACK")
