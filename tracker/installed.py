@@ -9,10 +9,11 @@ from hashlib import sha256
 from pathlib import Path
 
 if __package__:
-    from . import account, gsi_setup, i18n, launcher, settings, updater
+    from . import account, client_me, gsi_setup, i18n, launcher, settings, updater
     from .version import VERSION
 else:
     import account
+    import client_me
     import gsi_setup
     import i18n
     import launcher
@@ -73,6 +74,8 @@ class Installed:
         self.exit_code = 0
         self.messages = queue.SimpleQueue()
         self.stats = None   # stats.Stats, если оверлей её завёл: итог обновлений и их ошибки
+        # client/me: пул, сборка и цель на игру; кэш в профиле — оверлей работает с ним и без сети
+        self.me = client_me.ClientMe(self.server, self.token_path, str(self.profile / "client_me.json"))
 
     def check_updates(self, manual=False):
         if self.checking or self.pending:
@@ -363,13 +366,16 @@ class Panel:
             profile = self.profile
             message = ""
             try:
+                me = getattr(client, "me", None)
                 if action == "unlink":
                     account.unlink(client.server, client.token_path)
+                    if me is not None:
+                        me.forget()
                     profile = None
                 elif action == "link" and not account.link(client.server, client.token_path, "DotaImprove", show):
                     message = i18n.t("win.note.nologin")
                 else:
-                    profile = account.profile(client.server, client.token_path)
+                    profile = me.request() if me is not None else account.profile(client.server, client.token_path)
             except account.Unlinked:
                 profile = None
             except (OSError, ValueError):

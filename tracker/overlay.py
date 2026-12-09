@@ -42,6 +42,8 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from coach import (CHECKPOINTS, HERO_IDS, PORT, POST_GAME, PRE_GAME, ROOT, Coach, GSIServer,  # noqa: E402
                    goal_level, item_names, load_json, trim_log)
+import client_me  # noqa: E402
+import hero_catalog  # noqa: E402
 import i18n  # noqa: E402
 import matchend  # noqa: E402
 import overlay_trace  # noqa: E402
@@ -292,7 +294,7 @@ class OverlayModel:
 
     def __init__(self, config=None, bench=None, levels=None, item_ru=None, last_goals=None, clock=time.monotonic,
                  const=None, draft_data=None, sample_path=SAMPLE_PATH, screen_draft=None, publisher=None,
-                 winprob_model=None, ender=None):
+                 winprob_model=None, ender=None, catalog=None, me_refresh=None):
         self.clock = clock
         self.winprob = winprob_model  # коэффициенты шанса победы; None — строки шанса нет
         self._reset_forecast()
@@ -308,6 +310,17 @@ class OverlayModel:
         self._tips_cache = (None, [])
         self.coach = Coach(say=lambda _text: None, log_path=None, config=config, bench=bench, levels=levels,
                            hero_id=self.heroes.id_for_key)
+        # Каталог героев из ZIP клиента: пакет героя по hero_id из GSI. Без каталога (git-клон, тесты с config) —
+        # герои из config.json и bench.json, как раньше; в каталоге нет героя — тоже оттуда.
+        if catalog is None and config is None:
+            catalog = hero_catalog.load(paths.CATALOG_DIR)
+        self.book = None
+        if catalog is not None:
+            self.book = hero_catalog.HeroBook(catalog, (self.coach.config or {}).get("heroes"),
+                                              (self.coach.bench or {}).get("heroes"))
+            self.coach.config = {**(self.coach.config or {}), "heroes": self.book.config_view}
+            self.coach.bench = {**(self.coach.bench or {}), "heroes": self.book.bench_view}
+        self.me_refresh = me_refresh  # ClientMe.refresh в установленном клиенте: свежая цель после матча и к драфту
         self.config = self.coach.config
         self.sample_path = sample_path if (self.config.get("overlay") or {}).get("capture_debug") is True else None
         self.sample_match = None
@@ -330,6 +343,26 @@ class OverlayModel:
         self._game_state = None      # последнее непустое map.game_state
         self._provider_time = None
         self._nocache = 0
+
+    def set_me(self, data):
+        """Ответ client/me (или None после отвязки): сборки и позиции героев пула, цель на следующую игру."""
+        heroes, goals = client_me.personal(data)
+        with self.lock:
+            if self.book is not None:
+                self.book.set_personal(heroes)
+            self.last_goals = goals
+            self.version += 1  # кадр пересоберётся с новой целью
+        overlay_trace.emit("me", heroes=sorted(heroes), goals=sorted(goals),
+                           builds={str(h): (v.get("build") or {}).get("core") for h, v in heroes.items()})
+
+    def _ask_me(self, why):
+        if self.me_refresh is None:
+            return
+        try:
+            if self.me_refresh():
+                overlay_trace.emit("me", request=why)
+        except Exception as exc:  # noqa: BLE001 — сеть в фоне; здесь только запуск потока
+            log_error("client_me", exc)
 
     def handle(self, state):
         """Пакет GSI (до 4 в секунду). Дёшево: если нужные кадру поля не изменились — только отметка времени."""
@@ -359,6 +392,8 @@ class OverlayModel:
             # matchid — без этого съёмка экрана, закрытая в прошлой игре, не включилась бы).
             # Поздний пакет выбора в активном матче не должен открывать захват заново.
             redraft = game_state == HERO_SELECTION and self._game_state is not None and self._game_state not in SHOW_STATES
+            if game_state == HERO_SELECTION and self._game_state != HERO_SELECTION and not is_demo_map(map_data):
+                self._ask_me("драфт")  # i18n-ok: журнал; разбор прошлого матча мог уже прийти
             if redraft:
                 self._new_match(match_id)
             elif match_id and match_id != self.match_id:
@@ -384,6 +419,8 @@ class OverlayModel:
                 self.post_game_at = self.clock()
                 self._publish(map_data, match_id)
                 self._report_end(map_data, match_id)
+                if not is_demo_map(map_data):
+                    self._ask_me("конец матча")  # i18n-ok: журнал
             self._track_core(state)
             self._track_items(state)
             self._track_chance(state)
@@ -2007,9 +2044,17 @@ def main():
         client.stats = usage
         global ERROR_SINK
         ERROR_SINK = usage.error
+    me = client.me if client and not args.demo else None
     model = OverlayModel(screen_draft=screen_draft, publisher=publisher,
                          winprob_model=winprob.load() if chance_on else None,
-                         ender=ender)
+                         ender=ender, me_refresh=me.refresh if me else None)
+    if model.book is not None:
+        overlay_trace.emit("catalog", version=model.book.catalog.version, heroes=len(model.book.catalog.index["heroes"]))
+    if me is not None:
+        me.log = lambda text: overlay_trace.emit("error", where="client_me", error=text)
+        me.on_update = model.set_me
+        if me.data:
+            model.set_me(me.data)  # кэш прошлого запуска: цель видна и без сети
     win = OverlayWindow(model, x=x, y=y, font_size=font, alpha=alpha, autoreload=not args.demo and client is None)
     if args.demo:
         def feed():
