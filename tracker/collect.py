@@ -692,6 +692,9 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None, catalog_version=Non
             details[mid] = detail
     now = time.time()
     fetched = 0
+    # сколько подробных матчей докачать за прогон: сервер кладёт max_fetch в конфиг игрока (первый sync — меньше)
+    max_fetch = cfg.get("max_fetch")
+    max_fetch = max_fetch if type(max_fetch) is int and max_fetch >= 0 else MAX_FETCH
     # перезагрузка деталей ради новой DETAIL_VERSION — только последних POS_WINDOW подробных матчей каждого героя
     # (позиции героя хватает этого окна), а не всего detail_days: бюджет OpenDota общий
     by_hero = {}
@@ -711,7 +714,7 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None, catalog_version=Non
         recent = age <= cfg["parse_request_days"]
         need = mid in refetch or rec is None or rec.get("lite") or migrate or (
             not rec.get("parsed") and recent and now - rec.get("fetched", 0) > 3 * 3600)
-        if not need or (mid not in refetch and fetched >= MAX_FETCH):
+        if not need or (mid not in refetch and fetched >= max_fetch):
             continue
         fetched += 1
         if limit is not None:
