@@ -17,7 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import db as dbm
-from . import accounts, devices, jobs, pipeline, steam
+from . import accounts, admin, devices, jobs, pipeline, steam, usage
 
 ROOT = Path(__file__).resolve().parent.parent
 SESSION_TTL = 30 * 86400
@@ -29,7 +29,7 @@ TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
 JSON = "application/json; charset=utf-8"
 DATA_FILES = ("index", "const", "bench", "ai", "ai_inputs", "draft", "votes")  # и p<account_id> самого игрока
 CLIENT_PATHS = ("/api/v1/device/start", "/api/v1/device/poll", "/api/v1/device/revoke", "/api/v1/client/match_end",
-                "/api/v1/client/me")
+                "/api/v1/client/me", "/api/v1/client/usage")
 USER_PATH = re.compile(r"^/u/(\d{1,10})(/.*)?$")
 SHARE_PATH = re.compile(r"^/s/([A-Za-z0-9_-]{8,64})(/.*)?$")
 STATUS_PATH = re.compile(r"^/api/u/(\d{1,10})/status$")
@@ -323,6 +323,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(status(db, owner["account_id"]))
             elif url.path == "/link":
                 self.link(db, urllib.parse.parse_qs(url.query).get("code", [""])[0])
+            elif url.path == "/admin":
+                u = user_of(db, self.token("sid"), int(time.time()))
+                if u is None or u["role"] != "admin":
+                    return self.send(404, b"not found\n")  # страницу оператора чужим не показываем вовсе
+                page = (PAGE % ("", admin.page(db))).replace(WHO, who(u))
+                self.send(200, page.encode(), TYPES[".html"], [("Cache-Control", "no-store"),
+                                                                ("X-Robots-Tag", "noindex")])
             elif url.path == "/healthz":
                 n = db.execute("SELECT COUNT(*) FROM jobs WHERE state='queued'").fetchone()[0]
                 self.send(200, f"ok queued={n}\n".encode())
@@ -432,6 +439,8 @@ class Handler(BaseHTTPRequestHandler):
         u = devices.user_of(db, self.bearer())
         if u is None:
             return self.send(401, b"device token required\n")
+        if path == "/api/v1/client/usage":
+            return self.client_usage(db, u, data, now)
         if path == "/api/v1/client/me":
             return self.json({"account_id": u["account_id"], "name": u["name"], "heroes": accounts.pool(db, u["id"])})
         if path == "/api/v1/device/revoke":
@@ -444,6 +453,34 @@ class Handler(BaseHTTPRequestHandler):
             return self.too_often()
         db.execute("UPDATE users SET last_seen=? WHERE id=?", (now, u["id"]))
         pipeline.match_ended(db, u["account_id"], match_id)
+        self.json({"ok": True})
+
+    def client_usage(self, db, u, data, now):
+        """Событие статистики от клиента: только виды клиента и только поля из белого списка."""
+        kind = data.get("kind")
+        props = usage.clean(kind, data) if kind in usage.CLIENT_KINDS else None
+        if props is None:
+            return self.send(400, b"bad event\n")
+        device = devices._hash(self.bearer())[:16]
+        ok = (accounts.allow(db, "usage_err:" + device, 20, 86400, now) if kind == "client_error"
+              else accounts.allow(db, "usage_dev:" + device, 60, 3600, now))
+        if not ok:
+            return self.too_often()
+        usage.record(db, u["id"], kind, props, now)
+        self.json({"ok": True})
+
+    def site_usage(self, db, now):
+        """Событие статистики с сайта: гость пишется без user_id. Предел — на сессию или, у гостя, на адрес."""
+        data = self.body()
+        kind = (data or {}).get("kind")
+        props = usage.clean(kind, data) if kind in usage.SITE_KINDS else None
+        if props is None:
+            return self.send(400, b"bad event\n")
+        u = user_of(db, self.token("sid"), now)
+        key = "usage:u%d" % u["id"] if u else accounts.addr_key(db, "usage", self.addr())
+        if not accounts.allow(db, key, 60, 3600, now):
+            return self.too_often()
+        usage.record(db, u["id"] if u else None, kind, props, now)
         self.json({"ok": True})
 
     def player(self, db, owner, rest, base):
@@ -510,6 +547,12 @@ class Handler(BaseHTTPRequestHandler):
         if not self.same_origin():
             return
         token = self.token("sid")
+        if path == "/api/usage":
+            db = dbm.connect(self.server.cfg.db)
+            try:
+                return self.site_usage(db, now)
+            finally:
+                db.close()
         if path not in ("/api/logout", "/api/sync", "/api/device/approve", "/api/device/revoke", "/api/vote",
                         "/api/me/export", "/api/me/delete", "/api/me/undelete"):
             return self.send(404, b"not found\n")

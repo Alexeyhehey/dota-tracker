@@ -50,6 +50,12 @@ CREATE TABLE user_heroes (
     source TEXT NOT NULL DEFAULT 'auto',
     PRIMARY KEY (user_id, hero_id));
 CREATE TABLE limits (key TEXT PRIMARY KEY, n INTEGER NOT NULL, reset INTEGER NOT NULL);
+""", """
+CREATE TABLE usage (id INTEGER PRIMARY KEY, user_id INTEGER, day INTEGER NOT NULL,
+                    kind TEXT NOT NULL, props TEXT);
+CREATE INDEX usage_day ON usage(day, kind);
+CREATE TABLE usage_daily (day INTEGER NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL DEFAULT '',
+                          users INTEGER NOT NULL, events INTEGER NOT NULL, PRIMARY KEY (day, kind, key));
 """]
 
 

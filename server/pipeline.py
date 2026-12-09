@@ -5,7 +5,7 @@ import subprocess
 import sys
 import time
 
-from . import accounts, jobs
+from . import accounts, backup, jobs, usage
 from . import db as dbm
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -112,6 +112,7 @@ def sync(cfg, db, account_id, run=run, *, refetch=None):
                 event(db, account_id, "match_seen", m["id"], {"ended": m["t"] + (m.get("dur") or 0)})
     event(db, account_id, "synced")
     jobs.enqueue(db, "analyze", str(account_id))
+    jobs.enqueue(db, "goal_check", str(account_id))  # цель прошлого матча против нового на том же герое
 
 
 def analyze(cfg, db, account_id, run=run):
@@ -175,7 +176,9 @@ def handlers(cfg, run=run, run_catalog=run_catalog):
         return handler
     return {"sync": wrap(sync, int), "analyze": wrap(analyze, int), "followup": wrap(followup, str),
             "catalog_refresh": lambda job: run_catalog(cfg),
-            "export": wrap(accounts.export, int), "purge": wrap(accounts.purge, int)}
+            "export": wrap(accounts.export, int), "purge": wrap(accounts.purge, int),
+            "goal_check": wrap(usage.goal_check, int), "usage_rollup": wrap(usage.rollup, str),
+            "backup": wrap(backup.make, str)}
 
 
 def schedule(db, now=None, cfg=None):
