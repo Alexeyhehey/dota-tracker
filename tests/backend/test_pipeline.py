@@ -264,6 +264,24 @@ class TestHandlers(PipelineCase):
         self.assertLessEqual({("2", "done"), ("3", "failed"), ("w", "running")}, left)
 
 
+    def test_schedule_rebuilds_catalog_of_older_format(self):
+        """Каталог прежнего формата (без format или меньше CATALOG_FORMAT) пересобирается сразу, свежий — нет."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("catalog_tool", os.path.join(pipeline.ROOT, "tools", "catalog.py"))
+        self.assertIn("FORMAT = %d" % pipeline.CATALOG_FORMAT, open(spec.origin, encoding="utf-8").read())
+        now = 10 ** 9
+        root = os.path.join(self.cfg.data, "_catalog")
+        os.makedirs(root, exist_ok=True)
+        for current, expected in (({"version": "v1", "built": now - 3600}, True),
+                                  ({"version": "v2", "built": now - 3600, "format": pipeline.CATALOG_FORMAT}, False),
+                                  ({"version": "v2", "built": now - 8 * 86400, "format": pipeline.CATALOG_FORMAT}, True)):
+            self.db.execute("DELETE FROM jobs")
+            with open(os.path.join(root, "current.json"), "w", encoding="utf-8") as f:
+                json.dump(current, f)
+            with patch.object(pipeline.accounts, "cleanup"):
+                pipeline.schedule(self.db, now, cfg=self.cfg)
+            self.assertEqual(expected, bool(self.queued("catalog_refresh")), current)
+
 class TestRoutes(ServerCase):
     def setUp(self):
         super().setUp()

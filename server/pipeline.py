@@ -18,6 +18,7 @@ FOLLOWUP = (120, 300, 600, 1200, 2700)  # повторы после сигнал
 SYNC_EVERY = 3 * 3600
 ACTIVE = 7 * 86400
 CATALOG_EVERY = 7 * 86400
+CATALOG_FORMAT = 2  # = tools/catalog.FORMAT: каталог старого формата пересобирается сразу, не дожидаясь недели
 AVATAR_PREFIX = "https://avatars.steamstatic.com/"
 ANCHOR = ("mmr_anchor", "anchor_time", "mmr_per_game", "mmr_target")
 FIRST_FETCH = 60  # первый sync нового игрока качает подробности не больше стольких матчей (config.json → max_fetch)
@@ -304,9 +305,11 @@ def schedule(db, now=None, cfg=None):
         jobs.prune(db, now)
         try:
             with open(os.path.join(cfg.data, "_catalog", "current.json"), encoding="utf-8") as f:
-                age = now - int(json.load(f)["built"])
-        except (OSError, ValueError, KeyError, TypeError):
-            age = None
-        if age is None or age > CATALOG_EVERY:
+                current = json.load(f)
+            age = now - int(current["built"])
+            stale = int(current.get("format") or 1) < CATALOG_FORMAT
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            age, stale = None, False
+        if age is None or age > CATALOG_EVERY or stale:
             jobs.enqueue(db, "catalog_refresh", "weekly", now=now)
     return len(ids)
