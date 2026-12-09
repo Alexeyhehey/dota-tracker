@@ -42,6 +42,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from coach import (CHECKPOINTS, HERO_IDS, PORT, POST_GAME, PRE_GAME, ROOT, Coach, GSIServer,  # noqa: E402
                    goal_level, item_names, load_json, trim_log)
+import matchend  # noqa: E402
 import overlay_trace  # noqa: E402
 import paths  # noqa: E402
 from icons import Heroes, IconStore, load_const  # noqa: E402
@@ -245,12 +246,16 @@ class OverlayModel:
 
     def __init__(self, config=None, bench=None, levels=None, item_ru=None, last_goals=None, clock=time.monotonic,
                  const=None, draft_data=None, sample_path=SAMPLE_PATH, screen_draft=None, publisher=None,
-                 winprob_model=None):
+                 winprob_model=None, ender=None):
         self.clock = clock
         self.winprob = winprob_model  # коэффициенты шанса победы; None — строки шанса нет
         self._reset_forecast()
         self.publisher = publisher    # publish_after_game в настоящем запуске; в тестах и демо — None
         self._published = set()       # матчи, для которых публикация уже запущена
+        self.ender = ender            # Reporter.report в установленном клиенте: сообщает серверу о конце матча
+        self._live_match = None       # настоящий матч, который идёт сейчас и о конце которого ещё не сообщено
+        self._ended = set()           # матчи, о конце которых сообщено по POST_GAME
+        self._left = set()            # матчи, о которых сообщено как о брошенных (не дошли до POST_GAME)
         self.heroes = Heroes(load_const() if const is None else const)
         self.draft_data = draft_data
         self.screen_draft = screen_draft
@@ -302,6 +307,7 @@ class OverlayModel:
             map_data = state.get("map") or {}
             match_id = str(map_data.get("matchid") or "")
             game_state = map_data.get("game_state")
+            self._check_left(map_data, match_id, game_state)
             # Новая игра: сменился matchid или снова начался выбор героев (лобби/боты шлют один и тот же или пустой
             # matchid — без этого съёмка экрана, закрытая в прошлой игре, не включилась бы).
             # Поздний пакет выбора в активном матче не должен открывать захват заново.
@@ -330,6 +336,7 @@ class OverlayModel:
             if (state.get("map") or {}).get("game_state") == POST_GAME and self.post_game_at is None:
                 self.post_game_at = self.clock()
                 self._publish(map_data, match_id)
+                self._report_end(map_data, match_id)
             self._track_core(state)
             self._track_items(state)
             self._track_chance(state)
@@ -364,6 +371,39 @@ class OverlayModel:
             self.publisher(match_id)
         except Exception as exc:  # noqa: BLE001 — не запустилось: сайт обновит плановый наблюдатель
             log_error("publish", exc)
+
+    def _report_end(self, map_data, match_id):
+        """Конец матча (POST_GAME): один раз на матч сообщить серверу. Демо, свои игры, пустой и нулевой id — нет."""
+        if self._live_match == match_id:
+            self._live_match = None
+        if (self.ender is None or matchend.real_match(match_id) is None or match_id in self._ended
+                or is_demo_map(map_data)):
+            return
+        self._ended.add(match_id)
+        self._send_end(match_id)
+
+    def _send_end(self, match_id):
+        try:
+            self.ender(match_id)
+        except Exception as exc:  # noqa: BLE001 — не ушло: сообщение осталось в очереди клиента или ляжет позже
+            log_error("match_end", exc)
+
+    def _check_left(self, map_data, match_id, game_state):
+        """Игрок вышел из матча, не дойдя до POST_GAME: Dota в меню (карты в пакете нет), пошёл другой матч или
+        заново начался выбор героев. Тогда сообщаем о прошлом матче сами: сервер проверит его через OpenDota
+        и повторит проверку позже, если игра ещё идёт. Повторный выход из того же матча не шлётся второй раз;
+        а вот настоящий конец (POST_GAME) после раннего выхода уйдёт ещё раз: цепочка проверок на сервере короткая."""
+        live = self._live_match
+        if live is not None and (
+                not map_data or (match_id and match_id != live)
+                or (game_state == HERO_SELECTION and self._game_state not in (None, *SHOW_STATES))):
+            self._live_match = None
+            if self.ender is not None and live not in self._left:
+                self._left.add(live)
+                self._send_end(live)
+        if (game_state in (PRE_GAME, IN_GAME) and not is_demo_map(map_data) and matchend.real_match(match_id)
+                and match_id not in self._ended):
+            self._live_match = match_id
 
     def _new_match(self, match_id):
         self.match_id = match_id
@@ -1887,8 +1927,16 @@ def main():
         screen_draft.store.prefetch()  # Готовим эталоны заранее. Съёмка по-прежнему запускается только по фазе GSI.
     publisher = publish_after_game if publish and not args.demo and client is None else None
     chance_on = cfg.get("winprob", True) is not False  # false — без строки шанса победы
+    reporter = None
+    if client and not args.demo:  # установленный клиент сам сообщает серверу о конце матча
+        from version import VERSION as client_version
+        reporter = matchend.Reporter(client.server, client.token_path,
+                                     str(client.profile / "outbox.jsonl"), client_version,
+                                     enabled=lambda: client.settings.get("live_events", True))
+        reporter.flush()  # накопленное с прошлого раза
     model = OverlayModel(screen_draft=screen_draft, publisher=publisher,
-                         winprob_model=winprob.load() if chance_on else None)
+                         winprob_model=winprob.load() if chance_on else None,
+                         ender=reporter.report if reporter else None)
     win = OverlayWindow(model, x=x, y=y, font_size=font, alpha=alpha, autoreload=not args.demo and client is None)
     if args.demo:
         def feed():
@@ -1927,7 +1975,7 @@ def main():
                     return "Dota подключена · в матче"
                 return "Dota подключена"
 
-        Panel(win.root, client, idle, gsi_status=gsi_status)
+        Panel(win.root, client, idle, gsi_status=gsi_status, matchend=reporter)
     try:
         win.run()
     finally:
