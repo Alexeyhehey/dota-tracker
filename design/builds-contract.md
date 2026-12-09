@@ -58,6 +58,9 @@
 - Цель `core` (`heroes[h].goals`, `key: "core"`) и правило `R-CORE` сравнивают с `build.core` и `build.timing`. При
   `catalog: false` у цели `target_note` («мало игр профи — сравниваем с твоими играми»).
 - `cfg_heroes[h].core` в снимке = `build.core`; сайт и оверлей читают его как раньше.
+- Авторская часть пакета под сборку: `authored.builds.<core>` — частичная замена общих полей
+  `{"stages": [...], "key_items": [...], "boots": "...", "playbook": {...}}`; отсутствующее поле берётся из общего
+  `authored`.
 - Нет `build` — всё как раньше: `core` роли.
 
 ### Патч ориентиров на сайте
@@ -69,11 +72,11 @@
 - Миграция 7: `ALTER TABLE user_heroes ADD COLUMN build TEXT` (ключ предмета или NULL = авто).
 - `PUT /api/me/heroes`: элемент `{hero_id, pos 1–5 | null, build: "<item>" | null}`. `build` проверяется по
   `const.json` (предмет существует, стоимость ≥ 2000) — иначе 400 `bad build`. Старые элементы без `build` = авто.
-- `GET /api/me` → `heroes[i].build` (как сохранено, `null` = авто) и `heroes[i].build_auto` (что выбрал сбор, из
+- `GET /api/me` → `user.pool[i].build` (как сохранено, `null` = авто) и `user.pool[i].build_auto` (что выбрал сбор, из
   снимка) — сайту для подписи «авто: Radiance».
 - `pipeline.write_config` кладёт в `config.json` → `pool[i].build`.
 
-## 4. Клиент: `GET /api/v1/client/me` (di-server отдаёт, di-client читает)
+## 4. Клиент: `POST /api/v1/client/me` (di-server отдаёт, di-client читает)
 
 ```json
 {"account_id": 1181004633, "name": "…", "lang": "ru",
@@ -94,7 +97,8 @@
 - `tools/beta.json`: `"seats": 25`, `"new_per_day": 8`, `"opendota_day": 2200`.
 - Миграция 7: `CREATE TABLE invites (code TEXT PRIMARY KEY, created INTEGER NOT NULL, note TEXT, used_by INTEGER,
   used_at INTEGER)`; `ALTER TABLE users ADD COLUMN beta INTEGER` (время получения места).
-- `GET /api/me` → `beta: {"seat": true|false, "queue": <номер в листе ожидания> | null}`; `consent: "<версия>" | null`.
+- `GET /api/me` → `user.beta: {"seat": true|false, "queue": <номер в листе ожидания> | null}`; `user.consent: "<версия>" | null`;
+  `user.gsi_ok` — время первого матча с оверлеем (`overlay_match`), `null`, если не было.
 - Вход по ссылке `/join/<code>`: код запоминается в сессии до входа Steam, после входа — место. Без места и без кода —
   аккаунт есть, `sync` не ставится, сайт показывает лист ожидания.
 - Согласие: `POST /api/me/consent {"version": "2026-12-09"}`; без согласия `sync` не ставится.
