@@ -888,7 +888,7 @@ const t = (key, params) => {
 const tn = (key, n, params) => {
   const forms = (LANG === "en" ? EN[key] : RU[key]) ?? RU[key];
   if (!Array.isArray(forms)) return key;
-  const index = { one: 0, few: 1, many: 2, other: forms.length - 1 }[new Intl.PluralRules(LANG).select(n)];
+  const index = { one: 0, few: 1, many: 2, other: forms.length - 1 }[intl("plural", "", () => new Intl.PluralRules(LANG)).select(n)];
   return forms[Math.min(index, forms.length - 1)].replace(/\{(\w+)\}/g, (_, name) => (name === "n" ? n : params?.[name] ?? ""));
 };
 function pickLang() {
@@ -929,9 +929,21 @@ const dateOptions = (long) => {
   if (LANG === "ru") return long ? { day: "2-digit", month: "2-digit", year: "numeric", ...time } : { day: "2-digit", month: "2-digit", ...time };
   return long ? { day: "numeric", month: "short", year: "numeric", ...time } : { day: "numeric", month: "short", ...time };
 };
-const dt = (ts, long) => ts == null ? "—" : new Date(ts * 1000).toLocaleString(LOCALE[LANG], dateOptions(long));
-const dshort = (ts) => new Date(ts * 1000).toLocaleDateString(LOCALE[LANG],
-  LANG === "ru" ? { day: "2-digit", month: "2-digit" } : { day: "numeric", month: "short" });
+// Форматтеры Intl дорогие в создании (ICU: ~130 мкс на вызов против ~2 мкс на готовом): на странице героя дат 340, на списке
+// матчей 200. Кэш по языку и виду формата; язык меняется без перезагрузки, поэтому он в ключе.
+const intlCache = new Map();
+const intl = (kind, key, make) => {
+  const id = kind + ":" + LANG + ":" + key;
+  let f = intlCache.get(id);
+  if (!f) intlCache.set(id, f = make());
+  return f;
+};
+// Как toLocaleString, дата вне диапазона даёт «Invalid Date», а не исключение (format бросает RangeError).
+const dateText = (f, ts) => { const d = new Date(ts * 1000); return Number.isNaN(d.getTime()) ? "Invalid Date" : f.format(d); };
+const dt = (ts, long) => ts == null ? "—" : dateText(intl("date", long ? "long" : "short",
+  () => new Intl.DateTimeFormat(LOCALE[LANG], dateOptions(long))), ts);
+const dshort = (ts) => dateText(intl("date", "day", () => new Intl.DateTimeFormat(LOCALE[LANG],
+  LANG === "ru" ? { day: "2-digit", month: "2-digit" } : { day: "numeric", month: "short" })), ts);
 function link(href, text, cls, ext) {
   const a = h("a", cls, text);
   a.href = href;
@@ -964,7 +976,7 @@ function heroCell(id) {
 const gtext = (g, field) => (LANG === "en" && g[field + "_en"]) || g[field];  // тексты целей: по-английски, если сервер их дал
 const ftext = (f) => (LANG === "en" && f.text_en) || f.text;                  // и текст флага
 // целое число с разрядами по-местному: «16 648» / «16,648»
-const gfmt = (x) => new Intl.NumberFormat(LOCALE[LANG], { maximumFractionDigits: 0 }).format(x);
+const gfmt = (x) => intl("num", "int", () => new Intl.NumberFormat(LOCALE[LANG], { maximumFractionDigits: 0 })).format(x);
 const fact = (v, label) => add(h("div"), h("b", "num", v), h("span", null, label));
 // Золото за матч: от убийств героев и от фарма (крипы + лес), в GPM; только у разобранных реплеев.
 function goldFact(m) {

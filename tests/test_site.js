@@ -86,7 +86,7 @@ function setup(responses = [], api = {}) {
   const history = { urls: [], replaceState(_state, _title, url) { this.urls.push(url); } };
   const load = new Function("document", "localStorage", "fetch", "location", "history",
     app + "\nreturn { S, viewMatch, viewMatches, viewAb, viewHome, viewHero, viewAccount, viewDraft, setNav, render, loadMe, " +
-    "checkReply, footer, closeness, RU, EN, t, tn, pickLang, useLang, setLang, langSwitch, getLang: () => LANG, fmt, dt, pct, " +
+    "checkReply, footer, closeness, RU, EN, t, tn, pickLang, useLang, setLang, langSwitch, getLang: () => LANG, fmt, dt, dshort, gfmt, pct, " +
     "setSleep: (f) => { sleep = f; } };");
   const ui = load(document, localStorage, fetch, location, history);
   const delays = [];
@@ -1558,4 +1558,43 @@ test("Позиции — обзор: «Твои позиции» из overview.p
   assert.match(t.viewHome().textContent, /Your positions: 2/);
   t.S.p.overview.pos_counts = { 1: 9, 5: 2, null: 6 };  // игры без позиции — в знаменателе: 2 из 17 < 15 %
   assert.match(t.viewHome().textContent, /Your positions: 1(?! ·)/);
+});
+
+test("Форматтеры Intl кэшируются, но вывод тот же, что у toLocaleString, и язык берётся актуальный", () => {
+  const t = setup();
+  // эталон — прежний код: новый форматтер на каждый вызов
+  const time = { hour: "2-digit", minute: "2-digit" };
+  const options = (lang, long) => lang === "ru"
+    ? (long ? { day: "2-digit", month: "2-digit", year: "numeric", ...time } : { day: "2-digit", month: "2-digit", ...time })
+    : (long ? { day: "numeric", month: "short", year: "numeric", ...time } : { day: "numeric", month: "short", ...time });
+  const short = (lang) => lang === "ru" ? { day: "2-digit", month: "2-digit" } : { day: "numeric", month: "short" };
+  const locale = { ru: "ru-RU", en: "en-GB" };
+  const stamps = [1700000000, 1796801326, 1735689599, 1704067200, 1751328000];
+  // ru → en → ru: после смены языка кэш не отдаёт форматтер прежнего
+  for (const lang of ["ru", "en", "ru", "en"]) {
+    t.useLang(lang);
+    for (const ts of stamps) {
+      assert.equal(t.dt(ts, true), new Date(ts * 1000).toLocaleString(locale[lang], options(lang, true)), lang + " long " + ts);
+      assert.equal(t.dt(ts), new Date(ts * 1000).toLocaleString(locale[lang], options(lang, false)), lang + " short " + ts);
+      assert.equal(t.dshort(ts), new Date(ts * 1000).toLocaleDateString(locale[lang], short(lang)), lang + " day " + ts);
+      assert.equal(t.gfmt(ts), new Intl.NumberFormat(locale[lang], { maximumFractionDigits: 0 }).format(ts), lang + " num");
+    }
+  }
+  t.useLang("ru");
+  assert.notEqual(t.dt(stamps[1], true), (t.useLang("en"), t.dt(stamps[1], true)));
+  // граничные значения: как у toLocaleString — пусто, «Invalid Date» вместо исключения
+  t.useLang("ru");
+  assert.equal(t.dt(null), "—");
+  assert.equal(t.dt(undefined, true), "—");
+  assert.equal(t.dt(NaN), "Invalid Date");
+  assert.equal(t.dshort(undefined), "Invalid Date");
+  assert.equal(t.dshort("x"), "Invalid Date");
+  // множественное число следует за языком: 21 игра / 21 games, 2 игры / 2 games
+  t.useLang("ru");
+  assert.equal(t.tn("n.games", 21), t.RU["n.games"][0].replace("{n}", 21));
+  assert.equal(t.tn("n.games", 2), t.RU["n.games"][1].replace("{n}", 2));
+  assert.equal(t.tn("n.games", 5), t.RU["n.games"][2].replace("{n}", 5));
+  t.useLang("en");
+  assert.equal(t.tn("n.games", 1), t.EN["n.games"][0].replace("{n}", 1));
+  assert.equal(t.tn("n.games", 2), t.EN["n.games"][1].replace("{n}", 2));
 });
