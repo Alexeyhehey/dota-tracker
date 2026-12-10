@@ -6,7 +6,7 @@ import os
 import re
 import time
 
-from . import accounts, jobs
+from . import accounts, crm, jobs
 
 DAY = 86400
 KEEP_RAW_DAYS = 90
@@ -260,6 +260,7 @@ def rollup(cfg, db, key=None, run=None, now=None):
     db.execute("INSERT INTO kv(key, value) VALUES ('usage_rollup_day', ?) ON CONFLICT(key) DO UPDATE SET "
                "value=excluded.value", (str(today - 1),))
     db.execute("DELETE FROM usage WHERE day < ?", (today - KEEP_RAW_DAYS,))
+    crm.prune(db, now)  # визиты гостей прошлых суток — в traffic_daily, старая соль и user_days старше 90 дней
 
 
 def nightly(db, now=None, hour=2):

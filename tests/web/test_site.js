@@ -1765,7 +1765,7 @@ test("Условия и конфиденциальность: ru и en, верс
     ["privacy", "Конфиденциальность", /Рекламы, сторонней аналитики[^]*через 7 дней[^]*90 дней[^]*открыта всем/]]) {
     const root = t.viewLegal(kind);
     assert.equal(root.childNodes[0].textContent, title);
-    assert.match(root.textContent, /Версия 2026-12-09/);
+    assert.match(root.textContent, /Версия 2026-12-10/);
     assert.match(root.textContent, must);
     assert.ok(hrefs(root).some(([, href]) => href === "https://github.com/Alexeyhehey/dota-tracker/issues"), kind);
     assert.deepEqual(hrefs(root).filter(([, href]) => href.startsWith("#/")).map(([, href]) => href), ["#/terms", "#/privacy"]);
@@ -1773,6 +1773,33 @@ test("Условия и конфиденциальность: ru и en, верс
   t.useLang("en");
   assert.match(t.viewLegal("terms").textContent, /Terms of use[^]*not affiliated with Valve[^]*trademark of Valve Corporation/);
   assert.match(t.viewLegal("privacy").textContent, /Public profile[^]*open to everyone/);
+});
+
+test("Политика (версия 2026-12-10): события по аккаунту, заметки админа, гости без cookie для счёта, срок 48 ч и 90 дней — ru и en", () => {
+  const t = beta();
+  assert.equal(t.TERMS_VERSION, "2026-12-10");
+  const ru = t.viewLegal("privacy").textContent;
+  assert.match(ru, /События по твоему аккаунту[^]*Видит их только администратор[^]*Заметки администратора[^]*Гости сайта[^]*cookie для счёта визитов не ставятся[^]*через 48 часов[^]*Global Privacy Control/);
+  assert.match(ru, /Чего мы не собираем[^]*IP-адреса[^]*Рекламы, сторонней аналитики/);
+  assert.match(ru, /включая события и заметки администратора[^]*События по аккаунту хранятся 90 дней/);
+  assert.doesNotMatch(ru, /Обезличенные события|Сырые события/);
+  // сервер ставит гостю cookie lang (?lang= и переключатель), join (/join/<код>) и login_* (вход через Steam):
+  // политика их называет и не обещает «гостям cookie не ставятся»
+  assert.match(ru, /Гости сайта[^]*переключил язык[^]*ссылку-приглашение[^]*вход через Steam/);
+  assert.match(ru, /Cookie только рабочие: вход, выбранный язык[^]*код приглашения/);
+  assert.doesNotMatch(ru, /не ставим cookie|гостям при визите они не ставятся/);
+  // выключатель в клиенте не останавливает отметку связи клиента
+  assert.match(ru, /В клиенте можно выключить отправку событий[^]*Когда клиент выходил на связь, записывается всегда/);
+  assert.doesNotMatch(ru, /в клиенте их можно выключить/);
+  t.useLang("en");
+  const en = t.viewLegal("privacy").textContent;
+  assert.match(en, /Events on your account[^]*Only the administrator[^]*Administrator's notes[^]*Site visitors[^]*no cookies are set to count visits[^]*48 hours[^]*Global Privacy Control/);
+  assert.match(en, /including events and the administrator's notes[^]*Account events are kept for 90 days/);
+  assert.match(en, /Site visitors[^]*switching the language[^]*invite link[^]*Steam sign-in/);
+  assert.match(en, /Cookies are functional only: sign-in, the chosen language[^]*invite code/);
+  assert.doesNotMatch(en, /we set no cookies|visitors who aren't signed in get none/);
+  assert.match(en, /In the client you can turn off sending events[^]*When the client was last online is always recorded/);
+  assert.doesNotMatch(en, /in the client you can turn them off/);
 });
 
 test("Страницы /terms, /privacy и #/terms: маршрут по адресу, а хэш главнее", () => {
@@ -1797,8 +1824,8 @@ test("Согласие: без него вместо страницы услов
   assert.deepEqual(hrefs(t.byId.app).filter(([, href]) => href.startsWith("#/")).map(([, href]) => href), ["#/terms", "#/privacy"]);
   assert.ok(button(t.byId.app, "Выйти"), "отказаться — выйти");
   await click(t.byId.app, "Принимаю");
-  assert.deepEqual(t.calls.find((c) => c.url === "/api/me/consent").body, { version: "2026-12-09" });
-  assert.equal(t.S.me.consent, "2026-12-09");
+  assert.deepEqual(t.calls.find((c) => c.url === "/api/me/consent").body, { version: "2026-12-10" });
+  assert.equal(t.S.me.consent, "2026-12-10");
   assert.ok(t.calls.some((c) => c.url === "/api/sync"), "первый сбор матчей ждал согласия");
   assert.doesNotMatch(t.byId.app.textContent, /Прежде чем начать/);
   assert.match(t.byId.app.textContent, /Spectre|Обзор|Последняя/i);
@@ -1811,7 +1838,7 @@ test("Согласие: ошибка сохранения не пускает д
   assert.match(t.byId.app.textContent, /Не получилось сохранить согласие/);
   assert.equal(t.S.me.consent, null);
   assert.equal(button(t.byId.app, "Принимаю").disabled, false);
-  for (const extra of [{ consent: "2026-12-09" }, {}]) {   // принято; поля нет вовсе (старый сервер)
+  for (const extra of [{ consent: "2026-12-10" }, {}]) {   // принято; поля нет вовсе (старый сервер)
     const ok = beta(extra);
     ok.render();
     assert.doesNotMatch(ok.byId.app.textContent, /Прежде чем начать/);
@@ -1827,9 +1854,9 @@ test("Согласие: ошибка сохранения не пускает д
 });
 
 test("Лист ожидания: «ты в очереди №N», проверка снова — место появилось, и страница открывается", async () => {
-  const t = beta({ consent: "2026-12-09", beta: { seat: false, queue: 7 } },
-    { "GET /api/me": [answer({ user: me7({ consent: "2026-12-09", beta: { seat: false, queue: 5 } }) }),
-      answer({ user: me7({ consent: "2026-12-09", beta: { seat: true, queue: null } }) })] });
+  const t = beta({ consent: "2026-12-10", beta: { seat: false, queue: 7 } },
+    { "GET /api/me": [answer({ user: me7({ consent: "2026-12-10", beta: { seat: false, queue: 5 } }) }),
+      answer({ user: me7({ consent: "2026-12-10", beta: { seat: true, queue: null } }) })] });
   t.render();
   assert.match(t.byId.app.textContent, /Бета по приглашениям/);
   assert.match(t.byId.app.textContent, /Ты в очереди: № 7\./);
@@ -2119,7 +2146,7 @@ test("init: свой /u/<id>/ без снимка матчей — каркас 
     await tick();
     return { text: main.textContent, ui };
   };
-  const mine = { account_id: 7, name: "Реми", lang: "ru", consent: "2026-12-09", beta: { seat: true } };
+  const mine = { account_id: 7, name: "Реми", lang: "ru", consent: "2026-12-10", beta: { seat: true } };
   assert.match((await run("/u/7/", mine)).text, /Expose Public Match Data/);
   assert.match((await run("/u/7/", { ...mine, consent: null })).text, /Прежде чем начать/);
   assert.match((await run("/u/7/", { ...mine, beta: { seat: false, queue: 3 } })).text, /№ 3/);

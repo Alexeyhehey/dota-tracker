@@ -284,7 +284,8 @@ class TestBackup(DbCase):
 
     def test_folder_cap_removes_oldest_beyond_minimum(self):
         write(os.path.join(self.cfg.data, str(AID), "p%d.json" % AID), {"matches": [1]})
-        out = self.fill(3, 1, 400 * 1024)  # 1,6 МБ старых копий при пределе папки 1 МБ
+        # 1,4 МБ старых копий при пределе папки 1 МБ; новая копия базы ≈ 230 КБ (с миграцией 8 — больше страниц схемы)
+        out = self.fill(3, 1, 350 * 1024)
         # прошлый архив маленький: новый оценивается по нему (×1,2) и не должен вытеснять лишние базы
         with open(os.path.join(out, "dota-20270101-000000.tar.gz"), "wb") as f:
             f.write(b"x" * 10 * 1024)

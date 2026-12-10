@@ -294,6 +294,10 @@ def purge(cfg, db, account_id, run=None, now=None):
         db.execute("DELETE FROM user_heroes WHERE user_id=?", (user["id"],))
         db.execute("DELETE FROM events WHERE account_id=?", (account_id,))
         db.execute("DELETE FROM usage WHERE user_id=?", (user["id"],))
+        # дни активности и заметки администратора ушли бы и каскадом, но удаление не должно зависеть от
+        # PRAGMA foreign_keys соединения
+        db.execute("DELETE FROM user_days WHERE user_id=?", (user["id"],))
+        db.execute("DELETE FROM admin_notes WHERE user_id=?", (user["id"],))
         # код приглашения остаётся погашенным, но ни за кем: id без AUTOINCREMENT достанется следующему новому
         # игроку, и тот иначе вошёл бы по старой ссылке как «свой» (tests/backend/test_beta.py)
         db.execute("UPDATE invites SET used_by=0 WHERE used_by=?", (user["id"],))
@@ -343,7 +347,15 @@ def export(cfg, db, account_id, run=None):
         "votes": [dict(r) for r in db.execute("SELECT * FROM votes WHERE user_id=?", (user["id"],))],
         "events": [dict(r) for r in db.execute("SELECT * FROM events WHERE account_id=?", (account_id,))],
         "devices": [dict(r) for r in db.execute(
-            "SELECT rowid AS id, name, created, revoked FROM devices WHERE user_id=?", (user["id"],))],
+            "SELECT rowid AS id, name, created, revoked, last_seen, version FROM devices WHERE user_id=?",
+            (user["id"],))],
+        # всё, что о нём хранится: статистика, дни активности, заметки администратора (прозрачность)
+        "usage": [dict(r) for r in db.execute("SELECT day, kind, props FROM usage WHERE user_id=? ORDER BY id",
+                                              (user["id"],))],
+        "days": [dict(r) for r in db.execute("SELECT day, site, client FROM user_days WHERE user_id=? ORDER BY day",
+                                             (user["id"],))],
+        "admin_notes": [dict(r) for r in db.execute("SELECT t, text FROM admin_notes WHERE user_id=? ORDER BY t, id",
+                                                    (user["id"],))],
     }
     path = export_path(cfg, account_id)
     os.makedirs(os.path.dirname(path), exist_ok=True)
