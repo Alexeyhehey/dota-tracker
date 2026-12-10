@@ -53,11 +53,13 @@
 - `server/steam.py` — Steam OpenID 2.0; `DT_ADMIN_STEAM_IDS` → `role='admin'` при входе. `openid.mode=cancel` →
   403 со страницей «Вход отменён» и кнопкой входа (код устройства и язык из cookie `login_*`).
 - Тестовый вход `DT_DEV_LOGIN=1` (локальная проверка пути новичка): `app.dev_login_guard` в `make_server` и
-  `__main__` — флаг при host не 127.0.0.1/::1 или DT_BASE_URL не localhost → `DevLoginRefused`, выход 2. С флагом
+  `__main__` — флаг при host не 127.0.0.1/::1, DT_BASE_URL не localhost или DT_TRUST_PROXY=1 → `DevLoginRefused`, выход 2; `Handler.parse_request` с флагом отвечает 400 на Host не равный netloc DT_BASE_URL (DNS rebinding). С флагом
   `/auth/steam` сразу шлёт в `steam.return_url` (с `?dev=cancel` — с `openid.mode=cancel`), callback вместо
   `steam.verify` берёт игрока из `tests/fixtures/dev_login.json` (account_id 2^32-2), дальше общий `login`.
   Метки: заголовок `X-DotaImprove-Dev-Login: 1`, `dev_login: true` в `/api/me`, полоса в HTML сервера (кроме каркаса
   с app.js — там `#dev-bar` рисует сайт). Тесты `tests/backend/test_dev_login.py`. Флаг не в `deploy/` — не добавлять.
+  Тестовый игрок без места в бете (open: false) стоит в очереди — OpenDota не трогается; с местом
+  (`DT_ADMIN_STEAM_IDS=<его SteamID>`) идёт настоящий sync, а также catalog_refresh пустой базы — локально ловит 429.
 - `server/beta.py` — места, приглашения, согласие. Настройки `tools/beta.json` (`seats`, `new_per_day`, `open`,
   `opendota_day`) читаются при каждом обращении. Место (`users.beta` = время) дают admin, код `/join/<код>` (гостю —
   cookie `join` на 7 дней, гасится в `login`), при `open: true` — свободное место и лимит новых за сутки UTC.

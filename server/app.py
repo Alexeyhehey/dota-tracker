@@ -200,7 +200,7 @@ class DevLoginRefused(RuntimeError):
 
 def dev_login_guard(cfg):
     """None — тестового входа нет; иначе SteamID64 тестового игрока. Флаг при host не 127.0.0.1/::1 или DT_BASE_URL
-    не на localhost — DevLoginRefused: выложенный сервер с этим флагом впустил бы кого угодно в чужой аккаунт."""
+    не на localhost, или DT_TRUST_PROXY=1 — DevLoginRefused: выложенный сервер с этим флагом впустил бы кого угодно в чужой аккаунт."""
     if not getattr(cfg, "dev_login", False):
         return None
     host = getattr(cfg, "host", "127.0.0.1")
@@ -209,6 +209,9 @@ def dev_login_guard(cfg):
         base_host = base.hostname
     except ValueError:  # «http://[::1» и прочее неразборное
         base, base_host = urllib.parse.urlsplit(""), None
+    if getattr(cfg, "trust_proxy", False):  # за прокси сервер слышно снаружи: туннель наружу тестовому входу запрещён
+        raise DevLoginRefused("DT_DEV_LOGIN: задан DT_TRUST_PROXY=1 (сервер за прокси), тестовый вход разрешён "
+                              "только без прокси и туннелей")
     if host not in DEV_LOGIN_HOSTS:
         raise DevLoginRefused(f"DT_DEV_LOGIN: сервер слушает {host!r}, тестовый вход разрешён только на 127.0.0.1 или ::1")
     if base.scheme not in ("http", "https") or base_host not in DEV_LOGIN_BASE or base.username or base.password:
@@ -422,6 +425,19 @@ def etag_matches(header, etag):
 class Handler(BaseHTTPRequestHandler):
     timeout = 10  # чтение сокета
     server_version = "dota-tracker"
+
+    def parse_request(self):
+        """С тестовым входом — только запросы с Host из DT_BASE_URL (127.0.0.1:порт, localhost:порт, [::1]:порт):
+        страница чужого сайта с DNS rebinding иначе дошла бы до локального сервера под тестовым игроком."""
+        if not super().parse_request():
+            return False
+        if getattr(self.server, "dev_login", False):
+            want = urllib.parse.urlsplit(self.server.cfg.base_url).netloc.lower()
+            if (self.headers.get("Host") or "").strip().lower() != want:
+                self.close_connection = True
+                self.send(400, b"bad host")
+                return False
+        return True
 
     def log_request(self, code="-", size="-"):  # путь без параметров: в них openid.* и state
         self.server.log(f"{self.command} {urllib.parse.urlsplit(self.path).path} {code}")

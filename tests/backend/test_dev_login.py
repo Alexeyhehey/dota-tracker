@@ -1,4 +1,5 @@
 """Тестовый вход без Steam (DT_DEV_LOGIN): только на локальном сервере, дальше — общий путь входа Steam."""
+import http.client
 import json
 import os
 import subprocess
@@ -55,6 +56,11 @@ class TestGuard(unittest.TestCase):
             with self.subTest(base=base):
                 self.assertRefused({"DT_DEV_LOGIN": "1", "DT_BASE_URL": base})
 
+    def test_refuses_trust_proxy(self):
+        """Третий барьер: за прокси (DT_TRUST_PROXY=1) сервер слышно снаружи даже на 127.0.0.1 — туннели запрещены."""
+        self.assertRefused({"DT_DEV_LOGIN": "1", "DT_TRUST_PROXY": "1"})
+        self.assertIsNone(app.dev_login_guard(app.config({"DT_TRUST_PROXY": "1"})))
+
     def test_any_truthy_value_enables_guard(self):
         for value in ("1", "true", "yes", "on"):
             with self.subTest(value=value):
@@ -73,6 +79,8 @@ class TestGuard(unittest.TestCase):
                 self.assertEqual(app.dev_login_guard(cfg), DEV_STEAM_ID)
 
     def test_deploy_never_sets_flag(self):
+        # Только напоминание: площадка запускает свой скрипт, а не файлы из deploy/. Запрет в проде держит
+        # dev_login_guard в make_server (тесты TestGuard выше), а не этот тест.
         deploy = os.path.join(ROOT, "deploy")
         for name in os.listdir(deploy):
             with open(os.path.join(deploy, name), encoding="utf-8", errors="replace") as f:
@@ -101,6 +109,8 @@ class TestDevLoginOff(ServerCase):
 
     def test_no_bypass(self):
         self.assertFalse(self.srv.dev_login)
+        status, _, _ = self.req("/api/me", headers={"Host": "dotaimprove.example"})  # без флага Host не проверяем
+        self.assertEqual(status, 200)
         status, r, _ = self.req("/auth/steam?dev=1")
         self.assertEqual(status, 302)
         self.assertTrue(r.getheader("Location").startswith(steam.PROVIDER + "?"))
@@ -142,6 +152,25 @@ class TestDevLoginOn(ServerCase):
                                    json.dumps({"name": "ПК тестера"}))
         self.assertEqual(status, 200)
         return json.loads(data)["user_code"].replace("-", "")
+
+    def raw_host(self, host):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        c.putrequest("GET", "/api/me", skip_host=True)
+        if host is not None:
+            c.putheader("Host", host)
+        c.endheaders()
+        r = c.getresponse()
+        r.read()
+        c.close()
+        return r.status
+
+    def test_foreign_host_refused(self):
+        """DNS rebinding: чужое имя, указывающее на 127.0.0.1, не получает ответов тестового сервера."""
+        for host in ("evil.example", "evil.example:%d" % self.port, "localhost:%d" % self.port,
+                     "127.0.0.1:1", "127.0.0.1", None):
+            with self.subTest(host=host):
+                self.assertEqual(self.raw_host(host), 400)
+        self.assertEqual(self.raw_host("127.0.0.1:%d" % self.port), 200)
 
     def test_login_device_link(self):
         self.assertTrue(self.srv.dev_login)
