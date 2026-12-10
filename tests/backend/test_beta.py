@@ -373,7 +373,8 @@ class TestMeter(DbCase):
               % os.path.join(pipeline.ROOT, "tracker"))
 
     def env(self):
-        return {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TEMP", "TMP") if os.environ.get(k)}
+        return dict({k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TEMP", "TMP") if os.environ.get(k)},
+                    PYTHONIOENCODING="utf-8")
 
     def test_opendota_pause_defers_catalog_until_it_ends_without_attempt(self):
         """429 посреди сборки каталога: задача ждёт конца паузы OpenDota, а не тратит попытку очереди (раньше пять
@@ -407,6 +408,17 @@ class TestMeter(DbCase):
         with open(os.path.join(cache, pipeline.OD_COOLDOWN), "w", encoding="utf-8") as f:
             json.dump({"until": time.time() + 900, "strikes": 1}, f)
         path = self.script("raise ValueError('битый конфиг')\n")
+        with self.assertRaises(RuntimeError) as ctx:
+            pipeline.spawn(self.cfg, path, [], self.env(), 60)
+        self.assertNotIsInstance(ctx.exception, jobs.Defer)
+
+    def test_failure_after_pause_ended_is_a_failure(self):
+        """Пауза уже кончилась: падение с текстом про OpenDota — обычная попытка очереди, а не новая отсрочка."""
+        cache = os.path.join(self.cfg.data, "_cache")
+        os.makedirs(cache, exist_ok=True)
+        with open(os.path.join(cache, pipeline.OD_COOLDOWN), "w", encoding="utf-8") as f:
+            json.dump({"until": time.time() - 5, "strikes": 1}, f)
+        path = self.script("import sys\nsys.exit('OpenDota: лимит запросов исчерпан')\n")
         with self.assertRaises(RuntimeError) as ctx:
             pipeline.spawn(self.cfg, path, [], self.env(), 60)
         self.assertNotIsInstance(ctx.exception, jobs.Defer)

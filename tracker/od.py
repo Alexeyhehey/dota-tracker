@@ -63,10 +63,10 @@ def _retry_after(headers):
         return None
     if not value:
         return None
-    if value.isdigit():
+    if value.isascii() and value.isdigit():  # «²» тоже isdigit, но int() его не берёт
         return int(value)
     try:
-        return email.utils.parsedate_to_datetime(value).timestamp() - time.time()
+        return email.utils.parsedate_to_datetime(value).timestamp() - time.time()  # HTTP-дата всегда в GMT
     except (TypeError, ValueError, IndexError, OverflowError):
         return None
 

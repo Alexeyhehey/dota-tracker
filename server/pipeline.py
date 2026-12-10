@@ -160,7 +160,7 @@ def spawn(cfg, path, args, env, timeout):
         if refused and prio is not None:  # упал на бюджете (признак od_meter), а не на чём-то ещё
             raise jobs.Defer(budget.next_day(prio), budget.REASON)
         until = od_pause(cache)
-        if until and "OpenDota" in (r.stderr or r.stdout or ""):
+        if until and "OpenDota" in (r.stderr or "") + (r.stdout or ""):
             # 429 и пауза OpenDota — не сбой скрипта: задача ждёт конца паузы без попытки очереди (раньше пять
             # таких «попыток» за час переводили catalog_refresh в failed); сделанное скрипт сохранил сам
             raise jobs.Defer(until + PAUSE_MARGIN, "пауза OpenDota до %s UTC"

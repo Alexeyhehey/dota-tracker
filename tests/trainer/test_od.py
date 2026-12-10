@@ -106,7 +106,7 @@ class LimitTest(unittest.TestCase):
         import email.utils
         http_date = email.utils.formatdate(time.time() + 600, usegmt=True)
         for header, expect in (("300", 300), ("5", od.COOLDOWN_MIN), ("999999", od.COOLDOWN_MAX),
-                               (http_date, 600), ("чепуха", od.COOLDOWN_BASE)):
+                               (http_date, 600), ("чепуха", od.COOLDOWN_BASE), ("²", od.COOLDOWN_BASE)):
             with self.subTest(header=header):
                 if os.path.exists(self.cooldown):
                     os.unlink(self.cooldown)
