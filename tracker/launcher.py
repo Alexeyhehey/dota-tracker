@@ -222,12 +222,21 @@ def _kernel():
 
 class ShowSignal:
     """Сторона клиента: событие SHOW_EVENT с автосбросом. poll() — True, если лаунчер просил показать окно.
-    Дескриптор живёт, пока жив процесс; вне Windows и при ошибке — всегда False."""
+    Дескриптор живёт, пока жив процесс; вне Windows и при ошибке — всегда False.
+    Создаёт событие только клиент (второго клиента не пускает мьютекс), лаунчер его лишь открывает. Если событие
+    уже было — его завёл кто-то чужой, возможно с ручным сбросом и поднятым: тогда poll() был бы True каждую
+    секунду и окно крало бы фокус у Dota. Такой сигнал выключаем."""
 
     def __init__(self, name=SHOW_EVENT):
         self.handle = None
         if sys.platform == "win32":
-            self.handle = _kernel().CreateEventW(None, False, False, name) or None
+            import ctypes
+            kernel = _kernel()
+            handle = kernel.CreateEventW(None, False, False, name)
+            if handle and ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+                kernel.CloseHandle(handle)
+                handle = None
+            self.handle = handle or None
 
     def poll(self):
         return bool(self.handle) and _kernel().WaitForSingleObject(self.handle, 0) == 0  # WAIT_OBJECT_0

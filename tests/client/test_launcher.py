@@ -228,6 +228,20 @@ class SecondLaunchTest(unittest.TestCase):
         signal.close()
         self.assertFalse(signal.poll())
 
+    @unittest.skipUnless(sys.platform == "win32", "именованные события Windows")
+    def test_foreign_event_with_same_name_does_not_steal_focus(self):
+        from ctypes import wintypes
+        name = "Local\\DotaImproveShowWindowForeign%d" % os.getpid()
+        kernel = launcher._kernel()
+        foreign = kernel.CreateEventW(None, True, True, name)  # чужое: ручной сброс, уже поднято
+        self.addCleanup(kernel.CloseHandle, wintypes.HANDLE(foreign))
+        self.assertTrue(foreign)
+        signal = launcher.ShowSignal(name)
+        self.addCleanup(signal.close)
+        self.assertIsNone(signal.handle)
+        self.assertFalse(signal.poll())
+        self.assertFalse(signal.poll())
+
     def test_message_box_stays_on_top(self):
         calls = []
         launcher.message_box("текст", 0x40, box=lambda *a: calls.append(a))

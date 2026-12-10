@@ -396,6 +396,22 @@ class SetupScriptTest(unittest.TestCase):
         self.assertIn("damaged (runtime\\python.exe is missing)", out)
         self.assertTrue((home / "runtime" / "python.exe").is_file())
 
+    @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    def test_version_key_rejects_too_long_part_as_a_whole(self):
+        # return внутри «$parts = foreach» оставлял уже выведенные части: вместо $null выходил массив.
+        text = (ROOT / "tools" / "setup.cmd").read_text(encoding="utf-8")
+        start = text.index("function VersionKey")
+        func = text[start:text.index("\n}\n", start) + 3]
+        script = func + """
+$r = VersionKey '1.123456789012345678901'
+Write-Output ("null=" + ($null -eq $r))
+Write-Output ("order=" + ((VersionKey '1.2') -lt (VersionKey '1.10')))
+Write-Output ("huge=" + ((VersionKey '1.4294967296') -gt (VersionKey '1.99')))
+"""
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                             capture_output=True, text=True, timeout=60).stdout.split()
+        self.assertEqual(out, ["null=True", "order=True", "huge=True"])
+
 
 if __name__ == "__main__":
     unittest.main()
