@@ -1954,7 +1954,7 @@ test("Нет матчей: ищем, потом «Expose Public Match Data» с 
   assert.match(root.textContent, /шестерёнки[^]*вкладку Social[^]*Options[^]*Expose Public Match Data[^]*Проверить снова/);
   // установщик виден и без матчей: иначе новичку негде скачать клиент
   assert.ok(hrefs(root).some(([text, href]) => text === "Скачать установщик" && /DotaImprove-Setup\.cmd$/.test(href)));
-  assert.match(root.textContent, /Клиент с подсказками в игре/);
+  assert.match(root.textContent, /Перед первой игрой/);
   await click(root, "Проверить снова");
   await tick(); await tick();
   assert.deepEqual(t.calls.filter((c) => c.method === "POST").map((c) => c.url), ["/api/sync"]);
@@ -2254,4 +2254,142 @@ test("Особый режим игры (m.gm): метка в списке и н�
   t.useLang("en");
   assert.match(t.viewMatch("2").textContent, /Special game mode — not part of goals and review/);
   assert.match(t.viewMatch("3").textContent, /Special mode/);
+});
+
+// ---- Пустой кабинет новичка (10.12): статус сбора с сервера, «Перед первой игрой», выход и настройки без матчей ----
+const SOURCE_DOWN = { synced: null, queued: true, error: "x", error_code: "source", retry: true };
+
+test("Нет матчей: сбор в очереди после сбоя — причина с сервера и «Проверить сейчас», а не вечное «ищем»", async () => {
+  const t = beta({}, { "GET /api/u/7/status": [answer(SOURCE_DOWN), answer(SOURCE_DOWN), answer({ synced: 5, queued: false })],
+    "GET /u/7/data/p7.json": answer({ matches: [{ id: 1 }] }) });
+  t.setSleep(() => new Promise(() => {}));             // сам опрос не наступает: видно, что будит кнопка
+  t.S.p.matches = [];
+  t.byId.app.append(t.viewImport());
+  await tick();
+  const root = t.byId.app;
+  assert.match(root.textContent, /Ищем твои матчи[^]*Источник данных OpenDota сейчас не отвечает\. Повторим сами\./);
+  assert.doesNotMatch(root.textContent, /Обычно это занимает до минуты/);
+  const status = find(root, (n) => n.tag === "p" && /не отвечает/.test(n.textContent));
+  assert.equal(status.attrs?.role, "status");
+  click(root, "Проверить сейчас");
+  await tick(); await tick();
+  assert.equal(t.calls.filter((c) => c.url === "/api/u/7/status").length, 2);
+  assert.match(root.textContent, /Пока без изменений/);
+  click(root, "Проверить сейчас");
+  for (let i = 0; i < 4; i++) await tick();
+  assert.equal(t.location.reloads, 1);                 // сбор закончился, матчи есть — страница обновилась
+  t.useLang("en");
+  const en = beta({}, { "GET /api/u/7/status": answer(SOURCE_DOWN) });
+  en.useLang("en");
+  en.setSleep(() => new Promise(() => {}));
+  en.byId.app.append(en.viewImport());
+  await tick();
+  assert.match(en.byId.app.textContent, /OpenDota data source isn't responding right now\. We'll retry on our own\.[^]*Check now/);
+});
+
+test("Нет матчей: опрос кончился — «дольше обычного» и золотая «Проверить сейчас»; статус не пришёл — тоже кнопка", async () => {
+  const t = beta({}, { "GET /api/u/7/status": answer({ synced: null, queued: true }) });
+  t.S.p.matches = [];
+  t.byId.app.append(t.viewImport());
+  for (let i = 0; i < 80; i++) await tick();
+  assert.equal(t.delays.length, 29);
+  const root = t.byId.app;
+  assert.match(root.textContent, /дольше обычного/);
+  assert.doesNotMatch(root.textContent, /страница обновится сама/);
+  assert.match(button(root, "Проверить сейчас").className, /(^| )main( |$)/);
+  click(root, "Проверить сейчас");
+  await tick(); await tick();
+  assert.ok(t.calls.filter((c) => c.url === "/api/u/7/status").length > 30, "кнопка запускает опрос заново");
+  const off = beta({}, { "GET /api/u/7/status": [answer({}, 500), answer({ synced: null, queued: true })] });
+  off.setSleep(() => new Promise(() => {}));
+  off.byId.app.append(off.viewImport());
+  await tick();
+  assert.match(off.byId.app.textContent, /Не получилось узнать состояние импорта[^]*Проверить сейчас/);
+  click(off.byId.app, "Проверить сейчас");
+  await tick(); await tick();
+  assert.match(off.byId.app.textContent, /Забираем матчи из OpenDota/);
+});
+
+test("Нет матчей: 429 на /api/sync — сообщение и свежий статус с сервера", async () => {
+  const t = beta({}, { "GET /api/u/7/status": [answer({ synced: null, queued: false, error: "x", error_code: "failed" }), answer(SOURCE_DOWN)],
+    "POST /api/sync": answer({}, 429) });
+  t.setSleep(() => new Promise(() => {}));
+  t.byId.app.append(t.viewImport());
+  await tick();
+  await click(t.byId.app, "Попробовать снова");
+  await tick(); await tick();
+  assert.equal(t.calls.filter((c) => c.url === "/api/u/7/status").length, 2);
+  assert.match(t.byId.app.textContent, /OpenDota сейчас не отвечает[^]*не чаще раза в минуту/);
+});
+
+test("Нет матчей: «Перед первой игрой» — история матчей, окно без рамки, клиент; слова те же, что на главной (ru/en)", () => {
+  const t = beta({}, { "GET /api/u/7/status": answer({ synced: null, queued: true }) });
+  t.setSleep(() => new Promise(() => {}));
+  const texts = readFileSync(__dirname + "/../../server/texts.py", "utf8");
+  const landing = (key) => [...texts.matchAll(new RegExp('"landing\\.' + key + '": "([^"]*)"', "g"))].map((m) => m[1]);
+  for (const [lang, i] of [["ru", 0], ["en", 1]]) {
+    t.useLang(lang);
+    assert.equal(t.t("prep.s1"), landing("step1")[i], lang);
+    assert.equal(t.t("prep.s2"), landing("borderless")[i], lang);
+    const root = t.viewImport();
+    const prep = find(root, (n) => /gate-prep/.test(n.className || ""));
+    assert.ok(prep, lang);
+    assert.match(prep.textContent, lang === "ru" ? /Перед первой игрой[^]*Social → Options[^]*Borderless Window[^]*Скачать установщик/
+      : /Before your first game[^]*Social → Options[^]*Borderless Window[^]*Download the installer/);
+    assert.ok(hrefs(prep).some(([, href]) => /DotaImprove-Setup\.cmd$/.test(href)));
+    assert.ok(hrefs(prep).some(([, href]) => href === "/link"));
+    assert.equal(find(prep, (n) => /(^| )main( |$)/.test(n.className || "")), undefined, "золото — только у главной кнопки экрана");
+  }
+});
+
+test("Нет матчей: кабинет и «Выйти» видны на экране поиска; кабинет без снимка — видимость, данные, выход", async () => {
+  const t = beta({ visibility: "public" }, { "GET /api/u/7/status": answer({ synced: null, queued: true }), "POST /api/logout": answer({ ok: true }) });
+  t.setSleep(() => new Promise(() => {}));
+  t.S.light = true;
+  t.S.player = null;
+  t.S.p = undefined;
+  t.S.c = undefined;
+  t.render();
+  await tick();
+  const app = t.byId.app;
+  assert.match(app.textContent, /Ищем твои матчи/);
+  assert.ok(hrefs(app).some(([text, href]) => href === "#/account" && /кто видит профиль/.test(text)));
+  assert.ok(button(app, "Выйти"));
+  t.location.hash = "#/account";
+  t.render();
+  assert.match(app.textContent, /Кабинет[^]*Реми[^]*К поиску матчей[^]*Скачать установщик[^]*Кто видит мой профиль[^]*Мои данные[^]*Выйти/);
+  assert.doesNotMatch(app.textContent, /Импорт матчей|Медаль неизвестна|Ищем твои матчи/);
+  await click(app, "Выйти");
+  assert.deepEqual(t.location.assigned, ["/"]);
+  t.S.me.consent = null;                               // согласие по-прежнему главнее кабинета
+  t.render();
+  assert.match(app.textContent, /Прежде чем начать/);
+});
+
+test("init: свой /u/<id>/ без снимка с меткой сервера — данные игрока не запрашиваются, в консоли пусто", async () => {
+  const main = new Element("main"), byId = { app: main };
+  main.dataset = { snapshot: "none" };
+  const asked = [];
+  const document = { createElement: (tag) => new Element(tag), createElementNS: (_, tag) => new Element(tag), title: "",
+    documentElement: {}, addEventListener() {}, getElementById: (id) => (byId[id] ??= new Element(id)) };
+  const me = { account_id: 7, name: "Реми", lang: "ru", consent: "2026-12-10", beta: { seat: true } };
+  const fetch = async (url) => {
+    asked.push(url);
+    return url === "/api/me" ? { ok: true, status: 200, json: async () => ({ user: me }) }
+      : url === "/api/u/7/status" ? { ok: true, status: 200, json: async () => ({ ...SOURCE_DOWN, queued: false, retry: false }) }
+        : { ok: false, status: 404, json: async () => ({}) };  // не в очереди: иначе настоящий опрос раз в 8 с держал бы тест
+  };
+  const load = new Function("document", "localStorage", "fetch", "location", "history", "window", app + "\nreturn { S, init };");
+  const ui = load(document, { getItem: () => null, setItem() {}, removeItem() {} }, fetch,
+    { hash: "", search: "", pathname: "/u/7/", assign() {} }, { replaceState() {} }, { scrollTo() {}, addEventListener() {} });
+  const errors = [], old = console.error;
+  console.error = (...a) => errors.push(a);
+  try {
+    await ui.init();
+    await tick();
+  } finally { console.error = old; }
+  assert.deepEqual(asked.filter((u) => !u.startsWith("/api/")), []);
+  assert.deepEqual(errors, []);
+  assert.equal(ui.S.light, true);
+  assert.match(main.textContent, /Источник данных OpenDota сейчас не отвечает/);
 });

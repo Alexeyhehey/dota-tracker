@@ -50,6 +50,9 @@ GZIP_TYPES = ("text/", "application/json", "image/svg")
 # index.html ссылается на скрипт и стили относительно (так он работает и на GitHub Pages под /dota-tracker/). Под
 # /u/<id>/ и /s/<токен>/ сервер делает адреса абсолютными: иначе у каждого профиля свой адрес кэша app.js и style.css.
 ABSOLUTE = ((b'src="app.js?v=', b'src="/app.js?v='), (b'href="style.css?v=', b'href="/style.css?v='))
+# Свой /u/<id>/ без снимка матчей: метка для app.js — не просить index/const/p<id>.json, которых ещё нет (иначе
+# шесть 404 и исключение в консоли на каждом заходе новичка), а сразу рисовать каркас (согласие, очередь, поиск).
+NO_SNAPSHOT = ((b'<main id="app"', b'<main id="app" data-snapshot="none"'),)
 
 
 class FileCache:
@@ -956,7 +959,7 @@ class Handler(BaseHTTPRequestHandler):
             if viewer and viewer["id"] == owner["id"]:
                 # своему — каркас сайта: согласие, лист ожидания, «ищем матчи» и ошибку сбора он рисует по /api/me
                 # и /api/u/<id>/status; чужим — прежние серверные страницы
-                return self.static(rest, absolute=True)
+                return self.static(rest, absolute=True, extra=NO_SNAPSHOT)
             activity = status(db, account_id)
             error = activity["error"]
             lang = self.lang(viewer)
@@ -974,7 +977,7 @@ class Handler(BaseHTTPRequestHandler):
     visit_section = None  # раздел сайта для счёта гостей (do_GET), см. count_visit
     cache_scope = ""
 
-    def static(self, path, absolute=False):
+    def static(self, path, absolute=False, extra=()):
         """Файл сайта из docs/; absolute — index.html профиля: скрипт и стили по абсолютным адресам (ABSOLUTE)."""
         site = os.path.realpath(self.server.cfg.site)
         rel = urllib.parse.unquote(path).lstrip("/\\") or "index.html"
@@ -991,7 +994,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.not_found()
         body = entry.body
         if absolute:
-            for old, new in ABSOLUTE:
+            for old, new in ABSOLUTE + extra:
                 body = body.replace(old, new)
             entry = None  # другое тело — своя метка; index.html меньше 1 КБ, сжимать нечего
         # Адрес с номером версии (app.js?v=12) меняется при выкладке, такой файл браузер хранит долго.

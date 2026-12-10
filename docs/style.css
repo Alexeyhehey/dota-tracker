@@ -481,7 +481,8 @@ span.draft-portrait.noimg { display: grid; place-items: center; color: var(--mut
 .btn { display: inline-block; padding: 8px 20px; border-radius: 8px; border: 1px solid var(--accent);
   background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .btn:hover { text-decoration: none; filter: brightness(1.08); }
-header.top .who { color: var(--muted); font-size: 14px; }
+/* длинное имя — многоточием, а не за край шапки */
+header.top .who { color: var(--muted); font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 header.top form.who { margin: 0; }
 header.top form.who button { font: inherit; font-size: 14px; padding: 4px 10px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--bg); color: var(--text); cursor: pointer; }
@@ -490,7 +491,7 @@ header.top form.who button { font: inherit; font-size: 14px; padding: 4px 10px; 
 header.top .acct { margin-left: auto; display: flex; align-items: center; gap: 8px; min-width: 0; }
 header.top .acct a { display: inline-flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 10px;
   border: 1px solid var(--line); border-radius: var(--r); }
-header.top .acct a span { overflow-wrap: anywhere; }
+header.top .acct a span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* переключатель языка RU / EN: маленький, без золота */
 .lang-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
 .lang-btn { font: inherit; font-size: 12px; font-weight: 600; letter-spacing: .04em; padding: 4px 9px; border: 0;
@@ -542,6 +543,11 @@ select.pos-select { font: inherit; padding: 6px 10px; border-radius: 8px; border
 .gate-queue { font-size: 20px; font-weight: 600; }
 .gate .links { margin-top: 16px; }
 .gate .btn { margin: 0; }
+.gate-prep h2 { margin-bottom: 12px; }
+.prep-steps li { margin-bottom: 12px; }
+.prep-steps li p { margin: 4px 0 0; }
+.prep-steps .links { margin: 8px 0 0; }
+.gate-foot { justify-content: center; align-items: center; margin: 0 auto 8px; max-width: 600px; }
 .legal { max-width: 720px; margin: 0 auto; }
 .legal h1 { margin-bottom: 4px; }
 .legal section { margin-top: 24px; }
@@ -579,3 +585,9 @@ select.pos-select { font: inherit; padding: 6px 10px; border-radius: 8px; border
 /* тестовый вход без Steam (DT_DEV_LOGIN, только локальный сервер): полоса сверху, чтобы снимок не спутать с сайтом */
 .dev-login-bar { background: var(--loss); color: var(--bg); font-size: 13px; font-weight: 600; text-align: center;
   padding: 4px var(--gap, 16px); }
+
+/* телефон: цели нажатия не меньше 40 px (язык, ссылки рядом с кнопками) */
+@media (max-width: 600px) {
+  .lang-btn { min-width: 44px; min-height: 40px; padding: 8px 12px; }
+  .panel .links a:not(.btn), .gate-foot a, .gate-foot button { display: inline-flex; align-items: center; min-height: 40px; }
+}
