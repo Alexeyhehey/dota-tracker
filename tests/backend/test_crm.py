@@ -10,7 +10,7 @@ import urllib.parse
 import zipfile
 from types import SimpleNamespace
 
-from server import accounts, admin, beta, crm, db as dbm, devices, pipeline, usage
+from server import accounts, admin, backup, beta, crm, db as dbm, devices, pipeline, usage
 
 try:
     from backend.test_server import STEAM_ID, ServerCase, nonce, openid_params
@@ -137,6 +137,36 @@ class TestVisits(DbCase):
         self.assertEqual(crm.source_of("", "utm_source=<script>", "me.net"), "")
         self.assertEqual([crm.section(p) for p in ("/", "/en", "/u/5/", "/s/abc/", "/join/x", "/terms", "/app.js")],
                          ["/", "/", "/u", "/s", "/join", "/terms", None])
+
+
+class TestBackupWithoutGuestKeys(DbCase):
+    def test_nightly_copy_has_no_visits_or_salt(self):
+        """Ключ гостя и соль живут ≤ 48 ч (политика), копия базы — 7 дней: в копию они не идут, остальное на месте,
+        живая база не тронута."""
+        fixture(self.db)
+        salt = json.loads(self.db.execute("SELECT value FROM kv WHERE key='visit_salt'").fetchone()[0])["salt"]
+        hashes = [r[0] for r in self.db.execute("SELECT hash FROM visits")]
+        self.assertTrue(hashes)
+        st = backup.make(self.cfg, self.db, now=NOW + 3 * 3600, env={},
+                         disk_usage=lambda p: SimpleNamespace(free=10 ** 12))
+        self.assertTrue(st["db"] and os.path.exists(st["db"]))
+        self.assertEqual([n for n in os.listdir(backup.folder(self.cfg)) if ".tmp" in n], [])
+        with open(st["db"], "rb") as f:
+            raw = f.read()
+        for secret in [salt] + hashes:  # ни в строках, ни в освобождённых страницах файла
+            self.assertNotIn(secret.encode(), raw)
+        copy = dbm.connect(st["db"])
+        try:
+            self.assertEqual(copy.execute("SELECT COUNT(*) FROM visits").fetchone()[0], 0)
+            self.assertIsNone(copy.execute("SELECT 1 FROM kv WHERE key='visit_salt'").fetchone())
+            for table in ("users", "devices", "user_days", "usage", "traffic_daily"):
+                self.assertEqual(copy.execute("SELECT COUNT(*) FROM %s" % table).fetchone()[0],
+                                 self.db.execute("SELECT COUNT(*) FROM %s" % table).fetchone()[0], table)
+            self.assertEqual(copy.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        finally:
+            copy.close()
+        self.assertEqual(sorted(r[0] for r in self.db.execute("SELECT hash FROM visits")), sorted(hashes))
+        self.assertIsNotNone(self.db.execute("SELECT 1 FROM kv WHERE key='visit_salt'").fetchone())
 
 
 class TestMarks(DbCase):

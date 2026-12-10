@@ -148,6 +148,17 @@ def make(cfg, db=None, key=None, run=None, now=None, env=os.environ, disk_usage=
                 src.execute("VACUUM INTO ?", (tmp,))
             finally:
                 src.close()
+            # суточные ключи гостей живут ≤ 48 ч (политика) — в копию на 7 дней они не идут; secure_delete и VACUUM
+            # затирают и освобождённые страницы
+            copy = sqlite3.connect(tmp, isolation_level=None)
+            try:
+                copy.execute("PRAGMA secure_delete=ON")
+                if copy.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='visits'").fetchone():
+                    copy.execute("DELETE FROM visits")
+                copy.execute("DELETE FROM kv WHERE key='visit_salt'")
+                copy.execute("VACUUM")
+            finally:
+                copy.close()
         _write(path + ".tmp", path, vacuum)
         status["db"] = path
     else:
