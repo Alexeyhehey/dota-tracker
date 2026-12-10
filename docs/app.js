@@ -544,6 +544,8 @@ const RU = {
   "prep.s1.where": "Настройки (шестерёнка) → Social → Options → галочка «Expose Public Match Data». Без неё OpenDota не видит твоих матчей.",
   "prep.s2": "Dota — в режиме «Окно без рамки».",
   "prep.s2.where": "Настройки → Video → режим окна «Borderless Window». В полноэкранном режиме подсказки клиента не видны поверх игры.",
+  "prep.flag": "Добавь параметр запуска",
+  "prep.flag.where": "Steam → Библиотека → Dota 2 → Свойства → Параметры запуска. Клиент проверяет этот параметр, но сам его не ставит.",
   "acct.tomatches": "К поиску матчей",
   "om.title": "Включи «Expose Public Match Data»",
   "om.lead": "OpenDota не видит твоих матчей: в Dota 2 они скрыты. Чтобы это исправить, нужна одна галочка:",
@@ -570,8 +572,8 @@ const RU = {
   "start.s2.link": "Привязать по коду",
   "gate.client.h": "Клиент с подсказками в игре",
   "start.smart": "Браузер и Windows могут предупредить об установщике: у него нет цифровой подписи. В браузере подтверди, что сохраняешь файл. Windows покажет одно из двух окон: в синем «Windows защитила ваш компьютер» нажми «Подробнее» → «Выполнить в любом случае», в окне «Предупреждение системы безопасности» — «Запустить». Код установщика открыт на GitHub.",
-  "start.s3.text": "В клиенте нажми «Настроить Dota». В Steam открой Dota 2 → Свойства → Параметры запуска и добавь:",
-  "start.s3.text2": "В настройках Dota на вкладке Video выбери режим окна «Borderless Window» (окно без рамки) и перезапусти игру. Отметка появится, когда клиент получит первые данные игры.",
+  "start.s3.text": "В клиенте нажми «Настроить Dota», затем:",
+  "start.s3.text2": "Перезапусти игру. Отметка появится, когда клиент получит первые данные игры.",
   "start.s4.text": "Сыграй обычную партию. Через несколько минут после её конца здесь появится разбор и цель на следующую игру.",
   "start.s4.link": "Открыть матчи",
   "build.mine": "Твоя сборка: {item}",
@@ -1126,6 +1128,8 @@ const EN = {
   "prep.s1.where": "Settings (gear) → Social → Options → tick “Expose Public Match Data”. Without it OpenDota can't see your matches.",
   "prep.s2": "Run Dota in borderless window mode.",
   "prep.s2.where": "Settings → Video → display mode “Borderless Window”. In fullscreen the client's hints aren't visible over the game.",
+  "prep.flag": "Add the launch option",
+  "prep.flag.where": "Steam → Library → Dota 2 → Properties → Launch options. The client checks for it but can't add it itself.",
   "acct.tomatches": "Back to the match search",
   "om.title": "Turn on “Expose Public Match Data”",
   "om.lead": "OpenDota can't see your matches: they are hidden in Dota 2. One checkbox fixes that:",
@@ -1152,8 +1156,8 @@ const EN = {
   "start.s2.link": "Link by code",
   "gate.client.h": "The in-game coaching client",
   "start.smart": "Your browser and Windows may warn about the installer because it has no digital signature. In the browser, confirm that you want to keep the file. Windows then shows one of two windows: in the blue “Windows protected your PC”, click “More info” → “Run anyway”; in the “Security Warning”, click “Run”. The installer's code is open on GitHub.",
-  "start.s3.text": "In the client press “Set up Dota”. In Steam open Dota 2 → Properties → Launch options and add:",
-  "start.s3.text2": "In the Dota settings, on the Video tab, choose the “Borderless Window” display mode and restart the game. The tick appears when the client receives the first game data.",
+  "start.s3.text": "In the client, press “Set up Dota”, then:",
+  "start.s3.text2": "Restart the game. The tick appears when the client receives the first game data.",
   "start.s4.text": "Play a normal match. A few minutes after it ends, the review and the goal for your next game appear here.",
   "start.s4.link": "Open matches",
   "build.mine": "Your build: {item}",
@@ -3110,13 +3114,17 @@ function clientOffer(note) {
     add(h("div", "links"), link(DL + "DotaImprove-Setup.cmd", t("acct.dl"), "btn", true), link("/link", t("start.s2.link"))),
     h("p", "muted", t("start.smart")));
 }
-// «Перед первой игрой»: что сделать, пока матчей нет — открыть историю матчей, окно без рамки, клиент. Шаги 1–2 —
-// те же слова, что на главной (landing.step1, landing.borderless в server/texts.py; тест держит их одинаковыми).
+// Настройка Dota до первой игры — один список и для «Перед первой игрой» (матчей нет), и для шага «Настроить Dota»
+// в «Начале» (кабинет): история матчей, окно без рамки, параметр запуска. Параметр клиент только проверяет
+// (tracker/i18n.py win.chk.flag.*), поставить его может лишь сам игрок в Steam. prep.s1/s2 — те же слова, что на
+// главной (landing.step1, landing.borderless в server/texts.py; тест держит их одинаковыми).
+const DOTA_SETUP = [["prep.s1", "prep.s1.where"], ["prep.s2", "prep.s2.where"], ["prep.flag", "prep.flag.where", "-gamestateintegration"]];
+const dotaSetup = () => DOTA_SETUP.map(([title, where, code]) => add(h("li", "setup-step"), h("b", null, t(title)),
+  code ? " " : null, code ? h("code", null, code) : null, h("p", "muted", t(where))));
+// «Перед первой игрой»: что сделать, пока матчей нет — настроить Dota (dotaSetup) и поставить клиент.
 function prepPanel() {
   const step = (title, ...kids) => add(h("li"), h("b", null, title), ...kids);
-  const list = add(h("ol", "gate-steps prep-steps"),
-    step(t("prep.s1"), h("p", "muted", t("prep.s1.where"))),
-    step(t("prep.s2"), h("p", "muted", t("prep.s2.where"))),
+  const list = add(h("ol", "gate-steps prep-steps"), ...dotaSetup(),
     step(t("start.s2"), h("p", null, t("start.s2.text")),
       add(h("div", "links"), link(DL + "DotaImprove-Setup.cmd", t("acct.dl"), "btn", true), link("/link", t("start.s2.link"))),
       h("p", "muted", t("acct.appnote")), h("p", "muted", t("start.smart"))));
@@ -3240,7 +3248,7 @@ function startPanel(primary = true) {
     () => add(h("div", "step-body"), h("p", null, t("start.s2.text")),
       add(h("div", "links"), link(DL + "DotaImprove-Setup.cmd", t("acct.dl"), primary && first === 1 ? "btn main" : "btn", true),
         link("/link", t("start.s2.link"))), h("p", "muted", t("start.smart"))),
-    () => add(h("div", "step-body"), h("p", null, t("start.s3.text")), add(h("p"), h("code", null, "-gamestateintegration")),
+    () => add(h("div", "step-body"), h("p", null, t("start.s3.text")), add(h("ol", "prep-steps"), ...dotaSetup()),
       h("p", "muted", t("start.s3.text2"))),
     () => add(h("div", "step-body"), h("p", null, t("start.s4.text")),
       add(h("div", "links"), link("#/matches", t("start.s4.link"), primary && first === 3 ? "btn main" : "btn"))),
@@ -3343,7 +3351,7 @@ function viewAccount() {
     add(h("div", "links"), link("https://steamcommunity.com/profiles/" + me.steam_id, t("acct.steam"), null, true),
       link("https://www.opendota.com/players/" + aid, "OpenDota", null, true),
       link("https://www.dotabuff.com/players/" + aid, "Dotabuff", null, true)));
-  if (light) pf.append(add(h("p"), link("#/", t("acct.tomatches"))));
+  if (light) pf.append(add(h("p", "links"), link("#/", t("acct.tomatches"))));
   else root.append(matchImportPanel());
   const ap = panel(t("acct.app"));
   add(ap, add(h("div", "links"), link(DL + "DotaImprove-Setup.cmd", t("acct.dl"), "btn", true),
@@ -3523,7 +3531,7 @@ function poolPanel(box) {
 }
 
 function dataPanel(box) {
-  const exp = h("div", "links"), del = h("div", "links"), [line, msg] = note();
+  const exp = h("div", "links"), del = h("div", "links data-del"), [line, msg] = note();
   const paintExport = () => {
     exp.textContent = "";
     const e = S.me.export;

@@ -569,7 +569,10 @@ select.pos-select { font: inherit; padding: 6px 10px; border-radius: 8px; border
 .step-body p { margin: 0 0 8px; }
 .step-body .links { margin: 8px 0; }
 .step-body .btn { margin: 0; }
-.start code, .gate code { padding: 2px 6px; border-radius: 6px; background: var(--panel-2); font-size: 13px; user-select: all; }
+.step-body .prep-steps { margin: 0 0 8px; padding-left: 20px; }
+.start-steps .prep-steps li { padding: 0; border-top: 0; margin-bottom: 8px; }
+.data-del { margin-top: 16px; }
+.start code, .gate code { padding: 2px 6px; border-radius: 6px; background: var(--panel-2); font-size: 13px; user-select: all; white-space: nowrap; }
 .hero-build { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 8px; }
 .hero-build p { margin: 0; }
 .hero-build .row, .hero-build > p:last-child { flex-basis: 100%; }
@@ -590,4 +593,5 @@ select.pos-select { font: inherit; padding: 6px 10px; border-radius: 8px; border
 @media (max-width: 600px) {
   .lang-btn { min-width: 44px; min-height: 40px; padding: 8px 12px; }
   .panel .links a:not(.btn), .gate-foot a, .gate-foot button { display: inline-flex; align-items: center; min-height: 40px; }
+  #top .menu-btn, #top .detail-toggle, header.top .acct a { align-items: center; min-height: 40px; }
 }
