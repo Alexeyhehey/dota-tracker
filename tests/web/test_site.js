@@ -2007,7 +2007,9 @@ test("«Начало»: четыре шага, незакрытые ведут �
   assert.match(panel.textContent, /Осталось шагов: 3 из 4/);
   assert.match(panel.textContent, /Скачать установщик/);
   assert.match(panel.textContent, /нет цифровой подписи[^]*Подробнее[^]*Выполнить в любом случае/);
-  // два окна: предупреждение браузера при скачивании .cmd и SmartScreen при запуске
+  // запуск .cmd без подписи: синее окно SmartScreen или «Предупреждение системы безопасности» (чистая Windows 11)
+  assert.match(panel.textContent, /Windows защитила ваш компьютер[^]*Предупреждение системы безопасности» — «Запустить»/);
+  // предупреждение браузера при скачивании .cmd
   assert.match(panel.textContent, /Браузер и Windows[^]*В браузере подтверди, что сохраняешь файл/);
   assert.ok(find(panel, (n) => n.tag === "code" && n.textContent === "-gamestateintegration"));
   assert.ok(hrefs(panel).some(([text, href]) => text === "Скачать установщик" && href.endsWith("/DotaImprove-Setup.cmd")));
