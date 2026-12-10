@@ -155,7 +155,83 @@ class RunTest(unittest.TestCase):
         cmd = launcher.command("R", "1.0.0")
         self.assertEqual(cmd[1:], [os.path.join("R", "versions", "1.0.0", "tracker", "overlay.py"), "--installed"])
         self.assertTrue(cmd[0].endswith(os.path.join("runtime", "pythonw.exe")))
-        self.assertEqual(launcher.main(["--root", self.root], mutex=lambda: False), 0)
+        alerts = []
+        self.assertEqual(launcher.main(["--root", self.root], mutex=lambda: False, show=lambda: True,
+                                       alert=lambda *a: alerts.append(a)), 0)
+        self.assertEqual(alerts, [])  # окно уже запущенного клиента поднято — сообщение не нужно
+        self.assertEqual(launcher.main(["--root", self.root], mutex=lambda: False, show=lambda: False,
+                                       alert=lambda *a: alerts.append(a)), 0)
+        self.assertEqual(len(alerts), 1)  # окна нет — игрок видит сообщение, а не тишину
+        self.assertIn("DotaImprove", alerts[0][0])
+
+
+class SecondLaunchTest(unittest.TestCase):
+    """Второй клик по ярлыку при работающем клиенте поднимает его окно."""
+
+    def test_picks_only_visible_client_window(self):
+        windows = [(1, "Chrome_WidgetWin_1", "DotaImprove", True),   # сайт в браузере
+                   (2, "CabinetWClass", "DotaImprove", True),        # папка установки в Проводнике
+                   (3, "TkTopLevel", "DotaImprove", False),          # окно скрыто: клиент закрывается
+                   (4, "TkTopLevel", "tk", True),
+                   (5, "TkTopLevel", "DotaImprove", True)]
+        self.assertEqual(launcher.pick_window(windows), 5)
+        self.assertIsNone(launcher.pick_window(windows[:4]))
+
+    def test_waits_for_window_of_a_client_that_is_starting(self):
+        now, calls = [0.0], []
+
+        def windows():
+            calls.append(now[0])
+            return [(7, "TkTopLevel", "DotaImprove", True)] if len(calls) >= 3 else []
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        self.assertTrue(launcher.show_running(windows, wait=5, clock=lambda: now[0], sleep=sleep))
+        self.assertEqual(len(calls), 3)
+        now[0], calls[:] = 0.0, []
+        self.assertFalse(launcher.show_running(lambda: calls.append(1) or [], wait=1, clock=lambda: now[0],
+                                               sleep=sleep))
+        self.assertEqual(len(calls), 5)  # 1 с по 0,25 с — и сдаёмся с сообщением
+
+    def test_message_text_follows_language_setting(self):
+        with TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "profile"))
+            with open(os.path.join(root, "profile", "settings.json"), "w", encoding="utf-8") as f:
+                json.dump({"lang": "en"}, f)
+            self.assertIn("already running", launcher.text(root, "launch.running"))
+            self.assertIn("Details: C:/x.log", launcher.text(root, "launch.failed", log="C:/x.log"))
+            with open(os.path.join(root, "profile", "settings.json"), "w", encoding="utf-8") as f:
+                json.dump({"lang": "ru"}, f)
+            self.assertIn("уже запущен", launcher.text(root, "launch.running"))
+
+    def test_installed_launcher_reads_dictionary_of_current_version(self):
+        """В установке launcher.pyw лежит в корне без i18n.py рядом: словарь — из versions/<current>/tracker."""
+        here = os.path.dirname(os.path.abspath(launcher.__file__))
+        with TemporaryDirectory() as root, TemporaryDirectory() as alone:
+            tracker = os.path.join(root, "versions", "1.0.0", "tracker")
+            os.makedirs(tracker)
+            with open(os.path.join(here, "i18n.py"), encoding="utf-8") as f:
+                source = f.read()
+            with open(os.path.join(tracker, "i18n.py"), "w", encoding="utf-8") as f:
+                f.write(source.replace("is already running", "IS RUNNING (from version)"))
+            with open(os.path.join(root, "state.json"), "w", encoding="utf-8") as f:
+                json.dump({"current": "1.0.0"}, f)
+            os.makedirs(os.path.join(root, "profile"))
+            with open(os.path.join(root, "profile", "settings.json"), "w", encoding="utf-8") as f:
+                json.dump({"lang": "en"}, f)
+            copy = os.path.join(alone, "launcher.pyw")
+            with open(launcher.__file__, encoding="utf-8") as f, open(copy, "w", encoding="utf-8") as out:
+                out.write(f.read())
+            import importlib.machinery
+            import importlib.util
+            loader = importlib.machinery.SourceFileLoader("launcher_copy", copy)
+            spec = importlib.util.spec_from_loader("launcher_copy", loader)
+            module = importlib.util.module_from_spec(spec)
+            loader.exec_module(module)
+            self.assertIn("IS RUNNING (from version)", module.text(root, "launch.running"))
+            os.remove(os.path.join(tracker, "i18n.py"))  # словаря нет — запасной текст, а не падение
+            self.assertIn("DotaImprove", module.text(root, "launch.running"))
 
 
 class ClosedByUserTest(unittest.TestCase):

@@ -2,6 +2,7 @@
 Состояние — state.json в каталоге установки (root): current, previous, pending, bad, max_seq, install_id, crashes.
 Код выхода 75 приложения значит «перезапусти меня в новую версию»; 0 — пользователь закрыл окно.
 Отметка здоровья — файл versions/<v>/.healthy: её создаёт само приложение (mark_healthy), когда окно живёт 60 с."""
+import importlib.util
 import json
 import os
 import re
@@ -14,7 +15,13 @@ import time
 RESTART = 75
 CRASH_LIMIT, CRASH_WINDOW = 3, 600  # столько падений current за столько секунд — откат на previous
 MUTEX_NAME = "Local\\DotaTrackerLauncher"
+WINDOW_TITLE, WINDOW_CLASS = "DotaImprove", "TkTopLevel"  # окно клиента (installed.py), класс Tk-окна верхнего уровня
+FIND_FOR = 5  # столько секунд ждём окно уже запущенного клиента: он мог только начать запускаться
 _mutex = None
+# Запасные строки на случай, если i18n.py установленной версии не загрузился. Основные — в tracker/i18n.py.
+FALLBACK = {"launch.running": "DotaImprove уже запущен, но его окно не найдено. Подождите несколько секунд и "  # i18n-ok
+                              "откройте ярлык снова.",  # i18n-ok
+            "launch.failed": "Не удалось запустить приложение. Подробности: {log}"}  # i18n-ok
 
 
 def version_key(name):
@@ -168,7 +175,96 @@ def acquire_mutex():
     return ctypes.get_last_error() != 183  # ERROR_ALREADY_EXISTS
 
 
-def main(argv=None, mutex=None):
+def pick_window(windows):
+    """Окно клиента из [(hwnd, класс, заголовок, видимо)]: видимое Tk-окно «DotaImprove» (браузер с сайтом и папка
+    Проводника с тем же заголовком — другие классы). Нет — None."""
+    for hwnd, cls, title, visible in windows:
+        if visible and cls == WINDOW_CLASS and title == WINDOW_TITLE:
+            return hwnd
+    return None
+
+
+def top_windows():
+    """[(hwnd, класс, заголовок, видимо)] окон верхнего уровня. Только user32: процессы не открываем."""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    found = []
+    proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def each(hwnd, _):
+        cls, title = ctypes.create_unicode_buffer(64), ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, cls, 64)
+        user32.GetWindowTextW(hwnd, title, 64)
+        found.append((hwnd, cls.value, title.value, bool(user32.IsWindowVisible(hwnd))))
+        return True
+
+    user32.EnumWindows(proc(each), 0)
+    return found
+
+
+def show_running(windows=None, wait=FIND_FOR, clock=time.monotonic, sleep=time.sleep):
+    """Поднять окно уже запущенного клиента. True — нашли и показали; False — окна нет (запускается или
+    закрывается). Вне Windows — False."""
+    if sys.platform != "win32" and windows is None:
+        return False
+    windows = windows or top_windows
+    deadline = clock() + wait
+    while True:
+        hwnd = pick_window(windows())
+        if hwnd:
+            break
+        if clock() >= deadline:
+            return False
+        sleep(0.25)
+    if sys.platform == "win32":
+        import ctypes
+        user32 = ctypes.windll.user32
+        user32.ShowWindow(ctypes.c_void_p(hwnd), 9 if user32.IsIconic(ctypes.c_void_p(hwnd)) else 5)  # RESTORE / SHOW
+        # Новый процесс, запущенный кликом по ярлыку, вправе вывести окно вперёд (правила SetForegroundWindow).
+        user32.SetForegroundWindow(ctypes.c_void_p(hwnd))
+    return True
+
+
+def text(root, key, **params):
+    """Строка интерфейса по-русски или по-английски. Лаунчер лежит в корне установки отдельно от tracker/, поэтому
+    словарь берём из своей папки (разработка) или из tracker/ текущей версии; язык — из profile/settings.json."""
+    candidates = [os.path.join(os.path.dirname(os.path.abspath(__file__)), "i18n.py")]
+    try:
+        with open(os.path.join(root, "state.json"), encoding="utf-8") as f:
+            current = json.load(f).get("current")
+        if current and version_key(current):
+            candidates.append(os.path.join(root, "versions", current, "tracker", "i18n.py"))
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        with open(os.path.join(root, "profile", "settings.json"), encoding="utf-8") as f:
+            setting = json.load(f).get("lang", "auto")
+    except (OSError, ValueError, AttributeError):
+        setting = "auto"
+    for path in candidates:
+        if not os.path.isfile(path):
+            continue
+        try:
+            spec = importlib.util.spec_from_file_location("dotaimprove_launcher_i18n", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            module.set_lang(module.resolve(setting))
+            found = module.t(key, **params)
+        except Exception:  # чужая или старая версия словаря — не повод не показать сообщение
+            continue
+        if found != key:
+            return found
+    return FALLBACK[key].format(**params)
+
+
+def message_box(body, icon):
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(0, body, "DotaImprove", icon)
+
+
+def main(argv=None, mutex=None, show=None, alert=None):
     argv = sys.argv[1:] if argv is None else argv
     root = os.path.dirname(os.path.abspath(sys.argv[0]))
     if "--root" in argv:
@@ -186,13 +282,15 @@ def main(argv=None, mutex=None):
             return 1
         cmd = command(root, installed, os.path.join(root, "runtime", "python.exe"))
         return subprocess.run([*cmd, "--test"], env=env, cwd=root).returncode
+    alert = alert or message_box
     if not (mutex or acquire_mutex)():
+        # Клиент уже работает: игрок кликнул ярлык, чтобы его увидеть, — поднимаем окно, а не молчим.
+        if not (show or show_running)():
+            alert(text(root, "launch.running"), 0x40)
         return 0
     result = run(root, log=log, spawn=logged_spawn(root, log, env))
-    if result != "exit" and sys.platform == "win32":
-        import ctypes
-        text = f"Не удалось запустить приложение. Подробности: {log}"
-        ctypes.windll.user32.MessageBoxW(0, text, "DotaImprove", 0x10)
+    if result != "exit":
+        alert(text(root, "launch.failed", log=log), 0x10)
     return 0
 
 
