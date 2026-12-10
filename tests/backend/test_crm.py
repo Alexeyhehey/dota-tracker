@@ -252,7 +252,7 @@ def fixture(db):
     b = user(2, NOW - 10 * DAY, source="invite:Серёга")
     c = user(3, NOW - 20 * DAY, seat=False, consent=False, source="direct")
     d = user(4, NOW - 60 * DAY, new=2, matches=10)
-    user(5, NOW - DAY, source="direct", deleted=NOW - 3600)  # удаляется: нигде не считается
+    e = user(5, NOW - DAY, source="direct", deleted=NOW - 3600)  # удаляется: нигде не считается (и в активных)
     for uid, token, revoked, seen, version in ((a, "ta", 0, NOW - 3600, "0.1.13"), (b, "tb", 1, NOW - 3 * DAY, "0.1.12"),
                                                (d, "td", 0, NOW - 5 * DAY, "0.1.12")):
         db.execute("INSERT INTO devices(token_hash, user_id, name, created, revoked, last_seen, version) "
@@ -261,7 +261,7 @@ def fixture(db):
     usage.record(db, a, "goal_result", {"match_id": 9, "rule_id": "R-DEATHS", "met": True}, NOW - DAY)
     usage.record(db, d, "goal_result", {"match_id": 8, "rule_id": "R-DEATHS", "met": False}, NOW - DAY)
     db.execute("DELETE FROM user_days")
-    for uid, day in ((a, TODAY), (a, TODAY - 1), (b, TODAY - 8), (d, TODAY - 3), (d, TODAY - 40)):
+    for uid, day in ((a, TODAY), (a, TODAY - 1), (b, TODAY - 8), (d, TODAY - 3), (d, TODAY - 40), (e, TODAY)):
         db.execute("INSERT INTO user_days(user_id, day, site) VALUES (?, ?, 1)", (uid, day))
     rows = [(TODAY - 1, "all", "", 10, 4), (TODAY - 1, "ref", "google.com", 6, 3), (TODAY - 1, "ref", crm.INTERNAL, 4, 1),
             (TODAY - 1, "section", "/", 10, 4), (TODAY - 1, "utm", "reddit", 5, 2),
@@ -292,14 +292,15 @@ class TestOverview(DbCase):
         self.assertEqual(o["guest_utm"], [("reddit", 2), ("x", 1)])
         self.assertEqual(o["guest_sections"], [("/", 5), ("/u", 2), ("/join", 1)])
         self.assertEqual(o["signup_sources"], [("direct", 1), ("invite:Серёга", 1), ("utm:reddit", 1), ("—", 1)])
-        one = lambda n: (n, 1)  # noqa: E731
+        one = lambda n, done=True: (n, 1, done)  # noqa: E731 — done=False: неделя идёт, доля ещё растёт
         self.assertEqual(o["retention"], [
-            (TODAY - 7, 1, [one(1)] + [None] * 7),
-            (TODAY - 14, 1, [one(0), one(0)] + [None] * 6),
-            (TODAY - 21, 1, [one(0)] * 3 + [None] * 5),
+            (TODAY - 7, 1, [one(1, False)] + [None] * 7),
+            (TODAY - 14, 1, [one(0), one(0, False)] + [None] * 6),
+            (TODAY - 21, 1, [one(0), one(0), one(0, False)] + [None] * 5),
             (TODAY - 63, 1, [one(0), one(0), one(1), one(0), one(0), one(0), one(0), one(1)])])
         html_ = admin.overview_html(self.db, NOW, self.cfg)
         self.assertIn("Воронка за 30 дней", html_)
+        self.assertIn("100 %<span class=\"muted\"> 1 идёт</span>", html_)
         self.assertNotIn("Игрок 1", html_)  # сводка без имён
 
     def test_stages(self):
@@ -308,6 +309,17 @@ class TestOverview(DbCase):
         self.assertEqual({k: rows[v]["stage"] for k, v in ids.items()},
                          {"a": "goal", "b": "client", "c": "login", "d": "match"})
         self.assertEqual((rows[ids["a"]]["client_version"], rows[ids["b"]]["client_version"]), ("0.1.13", None))
+
+    def test_goal_met_read_from_json_not_text(self):
+        """props без пробелов после двоеточия (иной json.dumps): цель всё равно выполнена; met не true — нет."""
+        ids = fixture(self.db)
+        self.db.execute("UPDATE usage SET props=? WHERE kind='goal_result' AND user_id=?",
+                        ('{"match_id":9,"met":true,"rule_id":"R-DEATHS"}', ids["a"]))
+        self.db.execute("UPDATE users SET new_matches=1 WHERE id=?", (ids["d"],))
+        self.db.execute("INSERT INTO usage(user_id, day, kind, props) VALUES (?, ?, 'overlay_match', '{}'), "
+                        "(?, ?, 'goal_result', ?)", (ids["d"], TODAY, ids["d"], TODAY, '{"met": "true", "x": 1}'))
+        rows = {r["id"]: r for r in admin.player_rows(self.cfg, self.db, NOW)}
+        self.assertEqual((rows[ids["a"]]["stage"], rows[ids["d"]]["stage"]), ("goal", "overlay"))
 
     def test_matches_filled_once_from_snapshot(self):
         uid = self.db.execute("INSERT INTO users(steam_id, account_id, created, last_seen) VALUES (9, 99, 150, 150)"

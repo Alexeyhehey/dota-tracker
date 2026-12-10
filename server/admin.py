@@ -271,8 +271,9 @@ def player_rows(cfg, db, now=None):
                                         "e.account_id WHERE e.kind='gsi_ok'")}
     overlay |= {r[0] for r in db.execute("SELECT DISTINCT user_id FROM usage WHERE kind='overlay_match' "
                                          "AND user_id IS NOT NULL")}
-    goal = {r[0] for r in db.execute("SELECT DISTINCT user_id FROM usage WHERE kind='goal_result' AND props LIKE ?",
-                                     ('%"met": true%',))}
+    # «цель выполнена» — разбором JSON (как в карточке), а не LIKE по тексту: не зависит от того, как записан props
+    goal = {r[0] for r in db.execute("SELECT user_id, props FROM usage WHERE kind='goal_result' AND user_id IS NOT NULL")
+            if _props(r[1]).get("met") is True}
     last_day = {r[0]: r[1] for r in db.execute("SELECT user_id, MAX(day) FROM user_days GROUP BY user_id")}
     rows = []
     for u in users:
@@ -306,8 +307,10 @@ def overview(cfg, db, now=None):
     rows = player_rows(cfg, db, now)
     out["players"] = len(rows)
     out["new"] = {n: sum(1 for r in rows if r["created"] // DAY > today - n) for n in (1, 7, 30)}
-    out["active"] = {n: db.execute("SELECT COUNT(DISTINCT user_id) FROM user_days WHERE day > ?",
-                                   (today - n,)).fetchone()[0] for n in (1, 7, 30)}
+    # без аккаунтов, ждущих удаления: как и «Игроков всего»
+    out["active"] = {n: db.execute("SELECT COUNT(DISTINCT d.user_id) FROM user_days d JOIN users u ON u.id = d.user_id "
+                                   "WHERE d.day > ? AND u.deleted IS NULL", (today - n,)).fetchone()[0]
+                     for n in (1, 7, 30)}
     out["seats"] = (beta.seats_taken(db), beta.settings()["seats"])
     live = db.execute("SELECT version, last_seen FROM devices WHERE revoked=0 AND last_seen >= ?",
                       (now - 7 * DAY,)).fetchall()
@@ -335,8 +338,9 @@ def overview(cfg, db, now=None):
 
 
 def retention(db, rows, today):
-    """Недельные когорты по неделе входа (последние 12): [(неделя, игроков, [доля активных на неделе 1..8 или
-    None — неделя ещё не началась])]. Активен — есть строка user_days (сайт или клиент) в ту неделю."""
+    """Недельные когорты по неделе входа (последние 12): [(неделя, игроков, [ячейка недели 1..8])], ячейка —
+    (активных, игроков, неделя закончилась) или None (ещё не началась). Активен — есть строка user_days (сайт или
+    клиент) в ту неделю. Идущая неделя помечена: её доля ещё растёт."""
     first = week_start(today) - 7 * (COHORTS - 1)
     days = {}
     for r in db.execute("SELECT user_id, day FROM user_days WHERE day >= ?", (first,)):
@@ -355,7 +359,7 @@ def retention(db, rows, today):
                 cells.append(None)
                 continue
             n = sum(1 for uid in ids if any(lo <= d < lo + 7 for d in days.get(uid, ())))
-            cells.append((n, len(ids)))
+            cells.append((n, len(ids), lo + 7 <= today))
         out.append((w, len(ids), cells))
     return out
 
@@ -393,8 +397,9 @@ def overview_html(db, now=None, cfg=None):
         prev = n
     head = "".join("<th class=\"r\">%d</th>" % k for k in range(1, RETENTION_WEEKS + 1))
     ret = "".join("<tr><th>%s</th><td class=\"r\">%d</td>%s</tr>" % (_date(w), n, "".join(
-        "<td class=\"r\">%s</td>" % ("" if cell is None else "%s<span class=\"muted\"> %d</span>" % (
-            _share(*cell), cell[0])) for cell in cells)) for w, n, cells in o["retention"])
+        "<td class=\"r\">%s</td>" % ("" if cell is None else "%s<span class=\"muted\"> %d%s</span>" % (
+            _share(cell[0], cell[1]), cell[0], "" if cell[2] else " идёт")) for cell in cells))
+        for w, n, cells in o["retention"])
     sources = "".join((
         _kv_table("Источники гостей, 30 д", [(_source_name(k), v) for k, v in o["guest_sources"]]),
         _kv_table("utm_source, 30 д", o["guest_utm"]),
@@ -411,7 +416,7 @@ def overview_html(db, now=None, cfg=None):
             '<section class="panel" style="margin-top:16px;overflow-x:auto"><h2>Источники</h2><div %s>%s</div></section>'
             '<section class="panel" style="margin-top:16px;overflow-x:auto"><h2>Удержание по неделе входа</h2>'
             '<p class="muted">Доля игроков когорты, заходивших на сайт или в клиент на N-й неделе после недели '
-            'входа.</p><table><thead><tr><th>Неделя</th><th class="r">Игроков</th>%s</tr></thead><tbody>%s</tbody>'
+            'входа. «идёт» — неделя ещё не закончилась.</p><table><thead><tr><th>Неделя</th><th class="r">Игроков</th>%s</tr></thead><tbody>%s</tbody>'
             '</table></section>' % (tiles, "".join(funnel), grid, sources, head, ret))
 
 
