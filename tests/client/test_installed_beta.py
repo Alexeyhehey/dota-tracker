@@ -312,7 +312,12 @@ class PanelWindowTest(unittest.TestCase):
                                         r"\reports\dotaimprove-0.1.13-20261209-120000.txt — перетащи файл в форму."
                                         " Он же в буфере обмена."}),
                   dict(profile=LINKED, gsi_text=installed.WAITING, dota_ok=True,
-                       files={"flag": None, "mode": None, "legacy": []})]
+                       files={"flag": None, "mode": None, "legacy": []}),
+                  # самые длинные заметки шага Dota — подсказки «Dota не найдена»
+                  dict(profile=None, gsi_text=installed.WAITING, dota_ok=None,
+                       notes={"dota": installed.i18n.t("win.note.no_dota")}),
+                  dict(profile=None, gsi_text=installed.WAITING, dota_ok=None,
+                       notes={"dota": installed.i18n.t("win.note.no_steam")})]
         c = self.panel.canvas
         for n, attrs in enumerate(states):
             with self.subTest(state=n):
@@ -349,6 +354,28 @@ class PanelWindowTest(unittest.TestCase):
         self.press("alpha+")
         self.assertIsNone(self.panel.drawn["restart"])  # вернули как было: перезапуск не нужен
         self.assertEqual(self.panel.drawn["overlay_note"], "")
+
+    def press_setup_without_dota(self, roots):
+        with unittest.mock.patch.object(installed.gsi_setup, "steam_roots", lambda: roots):
+            self.press("setup")
+        self.panel.refresh()
+        return self.panel.drawn["steps"][1]["text"]
+
+    def test_setup_without_steam_tells_to_install_steam(self):
+        """Чистая Windows без Steam: нажатие не молчит, а говорит, что ставить; путь в реестре без папки — тоже «нет Steam»."""
+        for roots in ([], [str(self.root_dir / "removed-steam")]):
+            text = self.press_setup_without_dota(roots)
+            self.assertIn("Steam не найден", text)
+            self.assertIn("Настроить Dota", text)
+            self.assertIsNone(self.panel.dota_ok)
+
+    def test_setup_with_steam_but_no_dota_explains_libraries(self):
+        steam = self.root_dir / "Steam"
+        (steam / "steamapps").mkdir(parents=True)
+        text = self.press_setup_without_dota([str(steam)])
+        self.assertIn("ни в одной библиотеке Steam", text)
+        self.assertIn("Хранилище", text)
+        self.assertNotIn("Steam не найден", text)
 
     def test_restart_button_restarts_only_when_idle(self):
         self.press("font+")
