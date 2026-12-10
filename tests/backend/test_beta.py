@@ -525,6 +525,25 @@ class TestBetaApi(ServerCase):
         self.assertEqual(self.me(sid)["beta"], {"seat": True, "queue": None})
         self.assertEqual(self.req("/join/short")[0], 404)  # не код — обычная статика
 
+    def test_join_bad_code_explains(self):
+        """Неизвестный или погашенный другим код: 404 с понятным текстом и ссылкой на главную, cookie join не ставится.
+        Свой погашенный код — снова обычная страница."""
+        self.srv.cfg.admins = set()
+        for lang, words in (("ru", "Приглашение не найдено или уже использовано"),
+                            ("en", "This invitation wasn't found or has already been used")):
+            status, r, body = self.req("/join/nosuchcode1", headers={"Accept-Language": lang})
+            page = body.decode()
+            self.assertEqual(status, 404)
+            self.assertIn(words, page)
+            self.assertIn('<a href="/">', page)
+            self.assertNotIn("app.js", page)
+            self.assertFalse([v for k, v in r.getheaders() if k == "Set-Cookie"])
+        code = beta.create_invite(self.db, None)
+        sid = self.enter(cookie="; join=" + code)  # код погашен этим игроком
+        self.assertEqual(self.req("/join/" + code, headers=self.h(sid))[0], 200)
+        self.assertEqual(self.req("/join/" + code)[0], 404)  # гостю (другому человеку) — уже использован
+        self.assertEqual(self.req("/join/nosuchcode1", headers=self.h(sid))[0], 404)
+
     def test_join_link_when_logged_in(self):
         self.srv.cfg.admins = set()
         sid = self.enter()
