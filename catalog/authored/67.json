@@ -127,7 +127,8 @@
     }
   },
   "review": {
-    "status": "waits_for_human",
+    "status": "approved",
+    "reviewed": "2026-12-10",
     "written": "2026-12-09",
     "patch": "7.42",
     "research": "design/research/pro-guides-2026-12.md",
