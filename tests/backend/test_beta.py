@@ -523,7 +523,7 @@ class TestBetaApi(ServerCase):
         self.assertIn("Max-Age=%d" % app.JOIN_TTL, cookie)
         sid = self.enter(cookie="; join=" + code)
         self.assertEqual(self.me(sid)["beta"], {"seat": True, "queue": None})
-        self.assertEqual(self.req("/join/short")[0], 404)  # не код — обычная статика
+        self.assertEqual(self.req("/join/short")[0], 404)  # не код — «приглашение не найдено» (test_join_bad_code_explains)
 
     def test_join_bad_code_explains(self):
         """Неизвестный или погашенный другим код: 404 с понятным текстом и ссылкой на главную, cookie join не ставится.
@@ -531,13 +531,15 @@ class TestBetaApi(ServerCase):
         self.srv.cfg.admins = set()
         for lang, words in (("ru", "Приглашение не найдено или уже использовано"),
                             ("en", "This invitation wasn't found or has already been used")):
-            status, r, body = self.req("/join/nosuchcode1", headers={"Accept-Language": lang})
-            page = body.decode()
-            self.assertEqual(status, 404)
-            self.assertIn(words, page)
-            self.assertIn('<a href="/">', page)
-            self.assertNotIn("app.js", page)
-            self.assertFalse([v for k, v in r.getheaders() if k == "Set-Cookie"])
+            # неизвестный код и адреса, не похожие на код (короткий, лишние знаки, пустой): тот же ответ
+            for path in ("/join/nosuchcode1", "/join/short", "/join/bad%20code!", "/join/", "/join/a/b"):
+                status, r, body = self.req(path, headers={"Accept-Language": lang})
+                page = body.decode()
+                self.assertEqual(status, 404, path)
+                self.assertIn(words, page, path)
+                self.assertIn('<a href="/">', page)
+                self.assertNotIn("app.js", page)
+                self.assertFalse([v for k, v in r.getheaders() if k == "Set-Cookie"], path)
         code = beta.create_invite(self.db, None)
         sid = self.enter(cookie="; join=" + code)  # код погашен этим игроком
         self.assertEqual(self.req("/join/" + code, headers=self.h(sid))[0], 200)

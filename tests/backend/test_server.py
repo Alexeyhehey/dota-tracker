@@ -780,14 +780,14 @@ class TestAccount(ServerCase):
         self.assertIn('href="' + app.SETUP_URL + '"', landing)
         self.assertIn("общедоступную историю матчей", landing)
         self.assertIn('class="btn-quiet" href="' + app.SETUP_URL, landing)
-        self.assertNotIn("Вы вошли как", landing)
+        self.assertNotIn("Ты в аккаунте", landing)
         self.db.execute("UPDATE users SET name=?", ("<script>x</script>",))
         page = self.req("/link", headers=self.h)[2].decode()
-        self.assertIn("Вы вошли как &lt;script&gt;x&lt;/script&gt;", page)
+        self.assertIn("Ты в аккаунте &lt;script&gt;x&lt;/script&gt;", page)
         self.assertNotIn("<script>", page)
         self.assertIn('action="/api/logout"', page)
         self.db.execute("UPDATE users SET name=NULL")
-        self.assertIn("Вы вошли как %d" % self.aid, self.req("/link", headers=self.h)[2].decode())
+        self.assertIn("Ты в аккаунте %d" % self.aid, self.req("/link", headers=self.h)[2].decode())
 
     def test_landing_language_follows_cookie_then_browser(self):
         ru = self.req("/", headers={})[2].decode()
@@ -1066,12 +1066,39 @@ class TestAccount(ServerCase):
         page = self.req("/link", headers={**self.h, "Accept-Language": "ru"})[2].decode()
         self.assertIn("Signed in as", page)
         self.assertIn("Sign out", page)
-        self.assertIn("Code from the app:", page)
+        self.assertIn('<label for="code">Code from the app</label>', page)
         self.assertNotRegex(page, "[а-яё]")
         # владелец без снимка получает каркас сайта (test_beta); серверную страницу видит гость — на его языке
         waiting = self.req(f"/u/{self.aid}/", headers={"Accept-Language": "en"})[2].decode()
         self.assertIn("Importing your matches from OpenDota", waiting)
         self.assertNotRegex(waiting, "[а-яё]")
+
+    def test_link_code_field_labelled_and_keeps_input(self):
+        """Поле кода: подпись <label for>, без автозаполнения, подсказка формата, шрифт 16 px (иначе iOS приближает
+        страницу). Неверный код: ошибка role="alert" цветом проигрыша, введённое остаётся в поле (экранированным)."""
+        page = self.req("/link", headers=self.h)[2].decode()
+        self.assertIn('<label for="code">Код из приложения</label>', page)
+        field = re.search(r"<input [^>]*>", page).group(0)
+        for attr in ('id="code"', 'name="code"', 'autocomplete="off"', 'placeholder="XXXX-XXXX"',
+                     'aria-describedby="code-hint"', "font-size:16px", 'value=""'):
+            self.assertIn(attr, field)
+        self.assertIn('id="code-hint">8 знаков', page)
+        self.assertNotIn('role="alert"', page)
+        page = self.req("/link?code=" + urllib.parse.quote('ZZZZ-"<9'), headers=self.h)[2].decode()
+        self.assertIn('<p class="loss" role="alert" id="code-err">Код устарел или не найден.', page)
+        field = re.search(r"<input [^>]*>", page).group(0)
+        self.assertIn('value="ZZZZ-&quot;&lt;9"', field)
+        self.assertIn('aria-describedby="code-hint code-err"', field)
+        self.assertNotIn('class="muted">Код устарел', page)
+
+    def test_server_pages_speak_informally_and_link_home(self):
+        """Тексты страниц сервера по-русски на «ты», как весь сайт; на каждой служебной странице есть ссылка на главную."""
+        from server import texts
+        formal = re.compile(r"(?i)\b(вы|вас|вам|ваш\w*)\b|\w+(ите|йте|ьте)\b")
+        for key, text in texts.STRINGS["ru"].items():
+            self.assertNotRegex(text, formal, key)
+        for path, headers in (("/link", self.h), ("/link", {}), ("/nosuch.html", {})):
+            self.assertEqual(self.req(path, headers=headers)[2].decode().count('<a href="/">'), 1, path)
 
     def test_new_account_gets_language_from_browser(self):
         self.db.execute("DELETE FROM users")

@@ -132,7 +132,8 @@ class LazyDB:
 
 
 def page(lang, head, body):
-    return PAGE % (lang, head, body)
+    """Служебная страница сервера; внизу всегда ссылка «На главную» (вошедшего главная переводит в кабинет)."""
+    return PAGE % (lang, head, body + home_link(lang))
 
 
 def link_page(lang, name, shown):
@@ -143,9 +144,21 @@ def link_page(lang, name, shown):
                     texts.tr(lang, "link.button")))
 
 
-def link_ask(lang, note):
-    return page(lang, "", '<form method="get" action="/link"><p>%s <input name="code" autocomplete="off" maxlength="12">'
-                ' <button>%s</button></p></form>%s' % (texts.tr(lang, "link.enter"), texts.tr(lang, "link.next"), note))
+def link_ask(lang, note="", value=""):
+    """Поле кода устройства. note — ошибка (с id="code-err"), value — введённое игроком: после ошибки не стирается.
+    Шрифт поля 16 px: мельче iOS приближает страницу при фокусе."""
+    described = "code-hint code-err" if note else "code-hint"
+    return page(lang, "", '<form method="get" action="/link"><p><label for="code">%s</label> '
+                '<input id="code" name="code" value="%s" autocomplete="off" autocapitalize="characters" '
+                'spellcheck="false" maxlength="12" placeholder="XXXX-XXXX" aria-describedby="%s" '
+                'style="font-size:16px"> <button>%s</button></p><p class="muted" id="code-hint">%s</p></form>%s' % (
+                    texts.tr(lang, "link.enter"), html.escape(value[:12], quote=True), described,
+                    texts.tr(lang, "link.next"), texts.tr(lang, "link.hint"), note))
+
+
+def error_note(text, ident="code-err"):
+    """Ошибка на служебной странице: цвет проигрыша из стилей сайта и role="alert" (читалка объявит её сразу)."""
+    return '<p class="loss" role="alert" id="%s">%s</p>' % (ident, text)
 
 
 def home_link(lang):
@@ -153,9 +166,13 @@ def home_link(lang):
     return '<p><a href="/">%s</a></p>' % texts.tr(lang, "nav.home")
 
 
+def join_bad_page(lang):
+    """Ссылка приглашения не подошла (неизвестный, погашенный или неверный по виду код): объяснение, а не общий 404."""
+    return page(lang, "", "<p>%s</p>" % texts.tr(lang, "join.bad"))
+
+
 def not_found_page(lang):
-    return page(lang, "", "<h2>%s</h2><p>%s</p>%s" % (texts.tr(lang, "notfound.h"), texts.tr(lang, "notfound.text"),
-                                                     home_link(lang)))
+    return page(lang, "", "<h2>%s</h2><p>%s</p>" % (texts.tr(lang, "notfound.h"), texts.tr(lang, "notfound.text")))
 
 
 def waiting_page(lang, error):
@@ -605,8 +622,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.health(db)
             elif url.path in ("/terms", "/privacy"):
                 self.static("/", absolute=True)  # условия и конфиденциальность рисует сайт (#/terms, #/privacy)
-            elif JOIN_PATH.match(url.path):
-                self.join(db, JOIN_PATH.match(url.path).group(1))
+            elif url.path.startswith("/join/"):  # неверный по виду код — тоже «приглашение не найдено», не общий 404
+                m = JOIN_PATH.match(url.path)
+                self.join(db, m.group(1) if m else None)
             elif CATALOG_PATH.match(url.path):
                 self.catalog_file(url.path)
             elif url.path == "/healthz":
@@ -654,14 +672,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def join(self, db, code):
         """Ссылка приглашения /join/<код>: каркас сайта («Тебя пригласили»). Вошедшему — место сразу (и первый сбор,
-        если согласие уже есть), гостю — код ждёт входа через Steam в cookie (7 дней)."""
+        если согласие уже есть), гостю — код ждёт входа через Steam в cookie (7 дней). code=None — адрес не похож на
+        код приглашения: тот же ответ 404, что и неизвестному коду, cookie не ставится."""
         now = int(time.time())
         u = user_of(db, self.token("sid"), now)
-        row = db.execute("SELECT used_by FROM invites WHERE code=?", (code,)).fetchone()
+        row = db.execute("SELECT used_by FROM invites WHERE code=?", (code,)).fetchone() if code else None
         if row is None or row["used_by"] not in (None, u and u["id"]):
             # код неизвестен или погашен другим: не каркас «Тебя пригласили» (место всё равно не дадут), а объяснение
             lang = self.lang(u)
-            body = page(lang, "", "<p>%s</p>%s" % (texts.tr(lang, "join.bad"), home_link(lang)))
+            body = join_bad_page(lang)
             if u is not None:
                 body = body.replace(WHO, who(u, lang))
             return self.send(404, body.encode(), TYPES[".html"], [("Cache-Control", "no-store")])
@@ -806,13 +825,13 @@ class Handler(BaseHTTPRequestHandler):
             if code:
                 body = page(lang, "", f'<p><a class="btn" href="{url}">{texts.tr(lang, "link.login")}</a></p>')
             else:  # без кода вход ничего не привяжет: объясняем, откуда берётся эта страница
-                body = page(lang, "", "<p>%s</p>%s" % (texts.tr(lang, "link.guest"), home_link(lang)))
+                body = page(lang, "", "<p>%s</p>" % texts.tr(lang, "link.guest"))
             return self.send(200, body.encode(), TYPES[".html"], [("Cache-Control", "no-store")])
         row = devices.pending(db, code, now) if code else None
         lang = self.lang(u)
         if row is None:
-            note = '<p class="muted">%s</p>' % texts.tr(lang, "link.notfound") if code else ""
-            return self.send(200, link_ask(lang, note).replace(WHO, who(u, lang)).encode(), TYPES[".html"])
+            note = error_note(texts.tr(lang, "link.notfound")) if code else ""
+            return self.send(200, link_ask(lang, note, code).replace(WHO, who(u, lang)).encode(), TYPES[".html"])
         shown = row["user_code"][:4] + "-" + row["user_code"][4:]
         body = link_page(lang, html.escape(row["name"] or "Dota Tracker"), shown)
         self.send(200, body.replace(WHO, who(u, lang)).encode(), TYPES[".html"])
@@ -1021,7 +1040,7 @@ class Handler(BaseHTTPRequestHandler):
                         "" if u["consent_version"] else '<p class="muted">%s</p>' % texts.tr(lang, "link.consent"),
                         u["account_id"], texts.tr(lang, "link.cabinet"))
                 else:
-                    text = "<p>%s</p>%s" % (texts.tr(lang, "link.notfound"), home_link(lang))
+                    text = error_note(texts.tr(lang, "link.notfound"), "link-err")
                 body = page(lang, "", text).replace(WHO, who(u, lang))
                 return self.send(200 if ok else 410, body.encode(), TYPES[".html"])
             if path == "/api/device/revoke":

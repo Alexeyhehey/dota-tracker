@@ -188,13 +188,14 @@ class ServerRulesTest(AccountCase):
 
     def test_approve_stale_code_explains_and_links_home(self):
         """Устаревший код: 410 со словами «нажмите вход в приложении ещё раз» и ссылкой на сайт, а не тупик."""
-        for lang, words in (("ru", "Нажмите «Войти через Steam» в приложении ещё раз"),
+        for lang, words in (("ru", "Нажми «Войти через Steam» в приложении ещё раз"),
                             ("en", "Click “Sign in with Steam” in the app again")):
             self.db.execute("UPDATE users SET lang=?", (lang,))
             status, _, body = self.post_approve("AAAAAAAA")
             page = body.decode()
             self.assertEqual(status, 410)
             self.assertIn(words, page)
+            self.assertIn('role="alert"', page)
             self.assertIn('<a href="/">', page)
 
     def test_approve_done_links_to_account_and_terms(self):
@@ -204,6 +205,7 @@ class ServerRulesTest(AccountCase):
         page = body.decode()
         self.assertEqual(status, 200)
         self.assertIn('<a class="btn" href="/u/%d/">Открыть кабинет</a>' % aid, page)
+        self.assertIn('<a href="/">На главную</a>', page)
         self.assertNotIn("принять условия", page)  # согласие уже дано при входе (login(consent=True))
         self.db.execute("UPDATE users SET consent_version=NULL")
         page = self.post_approve(self.start()["user_code"])[2].decode()
@@ -212,7 +214,7 @@ class ServerRulesTest(AccountCase):
 
     def test_link_guest_without_code_explains(self):
         """/link без кода и без входа: объяснение, откуда берётся страница, и ссылка на главную; с кодом — вход."""
-        for lang, words in (("ru", "откройте DotaImprove на компьютере"), ("en", "open DotaImprove on your computer")):
+        for lang, words in (("ru", "открой DotaImprove на компьютере"), ("en", "open DotaImprove on your computer")):
             status, _, body = self.req("/link", headers={"Accept-Language": lang})
             page = body.decode()
             self.assertEqual(status, 200)
