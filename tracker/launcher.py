@@ -17,6 +17,10 @@ CRASH_LIMIT, CRASH_WINDOW = 3, 600  # столько падений current за
 MUTEX_NAME = "Local\\DotaTrackerLauncher"
 WINDOW_TITLE, WINDOW_CLASS = "DotaImprove", "TkTopLevel"  # окно клиента (installed.py), класс Tk-окна верхнего уровня
 FIND_FOR = 5  # столько секунд ждём окно уже запущенного клиента: он мог только начать запускаться
+# Именованное событие «покажи окно»: окно клиента бывает скрыто (withdraw — закрыт крестиком, пока идёт проверка
+# обновлений), и тогда поднять его может только сам Tk — ShowWindow снаружи Tk не заметил бы. Клиент ждёт событие.
+SHOW_EVENT = "Local\\DotaImproveShowWindow"
+MB_SETFOREGROUND, MB_TOPMOST = 0x10000, 0x40000  # сообщение лаунчера не должно прятаться под другими окнами
 _mutex = None
 # Запасные строки на случай, если i18n.py установленной версии не загрузился. Основные — в tracker/i18n.py.
 FALLBACK = {"launch.running": "DotaImprove уже запущен, но его окно не найдено. Подождите несколько секунд и "  # i18n-ok
@@ -203,14 +207,65 @@ def top_windows():
     return found
 
 
-def show_running(windows=None, wait=FIND_FOR, clock=time.monotonic, sleep=time.sleep):
-    """Поднять окно уже запущенного клиента. True — нашли и показали; False — окна нет (запускается или
-    закрывается). Вне Windows — False."""
+def _kernel():
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateEventW.restype = kernel.OpenEventW.restype = wintypes.HANDLE
+    kernel.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.OpenEventW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.SetEvent.argtypes = kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    return kernel
+
+
+class ShowSignal:
+    """Сторона клиента: событие SHOW_EVENT с автосбросом. poll() — True, если лаунчер просил показать окно.
+    Дескриптор живёт, пока жив процесс; вне Windows и при ошибке — всегда False."""
+
+    def __init__(self, name=SHOW_EVENT):
+        self.handle = None
+        if sys.platform == "win32":
+            self.handle = _kernel().CreateEventW(None, False, False, name) or None
+
+    def poll(self):
+        return bool(self.handle) and _kernel().WaitForSingleObject(self.handle, 0) == 0  # WAIT_OBJECT_0
+
+    def close(self):
+        if self.handle:
+            _kernel().CloseHandle(self.handle)
+            self.handle = None
+
+
+def ask_to_show(name=SHOW_EVENT):
+    """Сторона лаунчера: попросить запущенный клиент показать окно. False — события нет (клиент ещё
+    запускается, уже закрылся или старой версии)."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    ctypes.windll.user32.AllowSetForegroundWindow(-1)  # ASFW_ANY: клиент вправе вывести окно вперёд сам
+    kernel = _kernel()
+    handle = kernel.OpenEventW(0x0002, False, name)  # EVENT_MODIFY_STATE
+    if not handle:
+        return False
+    try:
+        return bool(kernel.SetEvent(handle))
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def show_running(windows=None, wait=FIND_FOR, clock=time.monotonic, sleep=time.sleep, ask=None):
+    """Поднять окно уже запущенного клиента, в том числе скрытое. True — окно видно и выведено вперёд;
+    False — окна нет (запускается или закрывается). Вне Windows — False."""
     if sys.platform != "win32" and windows is None:
         return False
     windows = windows or top_windows
+    ask = ask or ask_to_show
+    asked = False
     deadline = clock() + wait
     while True:
+        asked = asked or ask()  # пока клиент не завёл событие, спрашиваем снова: он мог только запускаться
         hwnd = pick_window(windows())
         if hwnd:
             break
@@ -258,10 +313,14 @@ def text(root, key, **params):
     return FALLBACK[key].format(**params)
 
 
-def message_box(body, icon):
-    if sys.platform == "win32":
+def message_box(body, icon, box=None):
+    """Сообщение поверх всех окон: без MB_TOPMOST оно пряталось под окнами, а лаунчер висел, ожидая нажатия."""
+    if box is None:
+        if sys.platform != "win32":
+            return
         import ctypes
-        ctypes.windll.user32.MessageBoxW(0, body, "DotaImprove", icon)
+        box = ctypes.windll.user32.MessageBoxW
+    box(0, body, "DotaImprove", icon | MB_TOPMOST | MB_SETFOREGROUND)
 
 
 def main(argv=None, mutex=None, show=None, alert=None):

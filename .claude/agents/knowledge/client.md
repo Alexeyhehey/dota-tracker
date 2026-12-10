@@ -42,8 +42,13 @@
 - Ошибки: `$why` (hash/space/running) или HResult цепочки (диск полон, нет доступа/занято), стадия download → «нет
   связи с GitHub»; язык — `Get-UICulture` (ru/uk/be/kk → ru). Ссылка на issues, сырой текст строкой ниже.
 - `launcher.pyw` обновлением не меняется (только установщиком): новая логика лаунчера доходит до игроков лишь через
-  повторный запуск установщика. Второй запуск: `show_running` ищет видимое окно класса `TkTopLevel` с заголовком
-  `DotaImprove` (браузер с сайтом/Проводник — другие классы) до 5 с, иначе MessageBox. Строки — `launch.*` из
+  повторный запуск установщика. Второй запуск: `show_running` подаёт событие `Local\DotaImproveShowWindow`
+  (`ask_to_show`; клиент держит его `ShowSignal`, опрашивает в `Panel.tick` раз в 1 с и делает `Panel.show`:
+  deiconify+lift+focus_force и отмена `close_requested`), затем ждёт видимое окно класса `TkTopLevel` с заголовком
+  `DotaImprove` (браузер с сайтом/Проводник — другие классы) до 5 с, иначе MessageBox с MB_TOPMOST|MB_SETFOREGROUND
+  (без них сообщение пряталось, лаунчер висел). Окно скрыто (withdraw), когда крестик нажат во время проверки
+  обновлений; ShowWindow снаружи Tk не годится — Tk считал бы окно скрытым. Тесты событий берут своё имя, чтобы не
+  дёрнуть настоящий клиент на машине разработчика. Строки — `launch.*` из
   `versions\<current>\tracker\i18n.py` (лаунчер лежит в корне без tracker), запасной текст — в launcher.py.
 - `matchend.Reporter`: ответ match_end `{"queued": false, "reason": seat|consent}` запоминается (`declined`), окно
   пишет «Матч N не разобран: …», а не «отправлен на разбор».
