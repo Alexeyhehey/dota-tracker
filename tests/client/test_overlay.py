@@ -112,7 +112,7 @@ class OverlayTest(unittest.TestCase):
         cfg = overlay.load_json(Path(overlay.ROOT, "config.json"))
         stages = cfg["heroes"]["8"]["stages"]
         timing = {"bfury": 14, "maelstrom": 12, "manta": 24}
-        for farm in ("bfury", "maelstrom", "mjollnir", "gleipnir"):
+        for farm in ("bfury", "maelstrom", "mjollnir", "gungir"):
             items = {"phase_boots", farm}
             later = overlay.stage_frame(stages, 21, items, timing, {})
             self.assertEqual((later["next"]["key"], later["next"]["status"]), ("manta", "у про к 24:00"))
