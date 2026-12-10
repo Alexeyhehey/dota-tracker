@@ -1,4 +1,5 @@
 """Тонкий клиент публичного API OpenDota: пауза под лимит 60 запросов/мин, повторы, кэш по желанию."""
+import email.utils
 import json
 import os
 import tempfile
@@ -23,6 +24,7 @@ LIMIT_RETRIES = 2            # повторов после первого 429: �
 LIMIT_PAUSE = 10             # секунд перед первым повтором, дальше вдвое дольше
 COOLDOWN_BASE = 15 * 60      # первая пауза после упрямого 429; каждый следующий подряд — вдвое дольше
 COOLDOWN_MAX = 4 * 3600
+COOLDOWN_MIN = 60            # нижняя граница паузы по Retry-After: повторы 10 и 20 с уже были
 
 
 def _cooldown_path():
@@ -53,12 +55,32 @@ def _day_left(headers):
         return None
 
 
+def _retry_after(headers):
+    """Секунды из заголовка Retry-After (число или HTTP-дата); None — заголовка нет или он непонятен."""
+    try:
+        value = (headers.get("Retry-After") or "").strip()
+    except AttributeError:
+        return None
+    if not value:
+        return None
+    if value.isdigit():
+        return int(value)
+    try:
+        return email.utils.parsedate_to_datetime(value).timestamp() - time.time()
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+
+
 def _start_cooldown(headers):
-    """Пауза после упрямого 429. Заголовок остатка за сутки равен нулю — до полуночи UTC (сброс суточного лимита),
+    """Пауза после упрямого 429. Заголовок остатка за сутки равен нулю — до полуночи UTC (сброс суточного лимита);
+    есть Retry-After — столько, сколько просит OpenDota (не меньше минуты и не дольше четырёх часов);
     иначе 15 минут, 30, 60… (не дольше четырёх часов), пока запрос не пройдёт."""
     now = time.time()
     _, strikes = _read_cooldown()
     until = now + min(COOLDOWN_BASE * 2 ** strikes, COOLDOWN_MAX)
+    asked = _retry_after(headers)
+    if asked is not None:
+        until = now + min(max(asked, COOLDOWN_MIN), COOLDOWN_MAX)
     left = _day_left(headers)
     if left is not None and left <= 0:
         until = (now // 86400 + 1) * 86400 + 5
