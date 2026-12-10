@@ -16,6 +16,9 @@ _lang = "ru"
 RU = {
     # ---- окно клиента ----
     "win.waiting": "Ждём данные игры",
+    "launch.running": "DotaImprove уже запущен, но его окно не найдено. Подождите несколько секунд и откройте "
+                      "ярлык снова.",
+    "launch.failed": "Не удалось запустить приложение. Подробности: {log}",
     "win.restart_note": "Сохранено. Изменения применятся после перезапуска DotaImprove.",
     "win.tip.overlay": "Счётчик FPS поверх полосы героев закрывает портреты — перенесите его вниз экрана "
                        "(MSI Afterburner / RivaTuner, Steam, NVIDIA).",
@@ -66,6 +69,9 @@ RU = {
     "win.note.latest": "новой версии нет",
     "win.match.sent": "Матч {id} отправлен на разбор",
     "win.match.wait": "Матч {id} ждёт сети",
+    "win.match.seat": "Матч {id} не разобран: бета по приглашениям, ты в очереди",
+    "win.match.consent": "Матч {id} не разобран: прими условия на сайте",
+    "win.match.skipped": "Матч {id} получен, но сервер не поставил его на разбор",
     "err.foreign": "Файл {path} уже есть и сделан не нами, поэтому я его не трогаю.",
     "err.keyvalues": "Не удалось прочитать файл настроек Steam.",
     "err.token": "Ключ связи с игрой повреждён.",
@@ -237,6 +243,9 @@ RU = {
 EN = {
     # ---- window ----
     "win.waiting": "Waiting for game data",
+    "launch.running": "DotaImprove is already running, but its window was not found. Wait a few seconds and "
+                      "open the shortcut again.",
+    "launch.failed": "Could not start the app. Details: {log}",
     "win.restart_note": "Saved. The changes apply after DotaImprove restarts.",
     "win.tip.overlay": "An FPS counter over the hero bar covers the portraits — move it to the bottom of the screen "
                        "(MSI Afterburner / RivaTuner, Steam, NVIDIA).",
@@ -287,6 +296,9 @@ EN = {
     "win.note.latest": "no new version",
     "win.match.sent": "Match {id} sent for analysis",
     "win.match.wait": "Match {id} is waiting for the network",
+    "win.match.seat": "Match {id} not analysed: the beta is invite-only, you're in the queue",
+    "win.match.consent": "Match {id} not analysed: accept the terms on the site",
+    "win.match.skipped": "Match {id} received, but the server didn't queue it for analysis",
     "err.foreign": "The file {path} already exists and wasn't made by us, so I'm leaving it alone.",
     "err.keyvalues": "Couldn't read the Steam settings file.",
     "err.token": "The game connection key is damaged.",
