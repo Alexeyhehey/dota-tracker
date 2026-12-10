@@ -148,6 +148,16 @@ def link_ask(lang, note):
                 ' <button>%s</button></p></form>%s' % (texts.tr(lang, "link.enter"), texts.tr(lang, "link.next"), note))
 
 
+def home_link(lang):
+    """Тихая ссылка «На главную» под текстом служебной страницы: вошедшего главная переводит в кабинет."""
+    return '<p><a href="/">%s</a></p>' % texts.tr(lang, "nav.home")
+
+
+def not_found_page(lang):
+    return page(lang, "", "<h2>%s</h2><p>%s</p>%s" % (texts.tr(lang, "notfound.h"), texts.tr(lang, "notfound.text"),
+                                                     home_link(lang)))
+
+
 def waiting_page(lang, error):
     return page(lang, '<meta http-equiv="refresh" content="10">', "<h2>%s</h2><p>%s</p>%s" % (
         texts.tr(lang, "wait.h"), texts.tr(lang, "wait.text"), error))
@@ -482,6 +492,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(304, ctype=ctype, headers=headers)
         self.send(200, body, ctype, headers, entry)
 
+    def not_found(self):
+        """404: странице — короткая страница со ссылкой на главную, данным и API — текст, как раньше. Тело одно на все
+        причины (нет такого игрока, профиль закрыт, не админ): закрытое неотличимо от несуществующего."""
+        path = urllib.parse.urlsplit(self.path).path
+        ext = os.path.splitext(path.rsplit("/", 1)[-1])[1].lower()
+        if path.startswith(("/api/", "/admin/health")) or ext not in ("", ".html"):
+            return self.send(404, b"not found\n")
+        self.send(404, not_found_page(self.lang()).encode(), TYPES[".html"], [("Cache-Control", "no-store")])
+
     def cookie(self, name, value, max_age):
         c = f"{name}={value}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}"
         return ("Set-Cookie", c + ("; Secure" if self.server.cfg.base_url.startswith("https://") else ""))
@@ -556,26 +575,26 @@ class Handler(BaseHTTPRequestHandler):
                 account_id, rest = USER_PATH.match(url.path).groups()
                 owner = db.execute("SELECT * FROM users WHERE account_id=?", (int(account_id),)).fetchone()
                 if not accounts.can_read(owner, self.viewer(db)):
-                    return self.send(404, b"not found\n")  # закрытый профиль неотличим от несуществующего
+                    return self.not_found()  # закрытый профиль неотличим от несуществующего
                 self.player(db, owner, rest, "/u/%d/" % owner["account_id"])
             elif SHARE_PATH.match(url.path):
                 share, rest = SHARE_PATH.match(url.path).groups()
                 owner = db.execute("SELECT * FROM users WHERE share_token=?", (share,)).fetchone()
                 if owner is None or not accounts.can_read(owner, self.viewer(db), share):
-                    return self.send(404, b"not found\n")
+                    return self.not_found()
                 self.player(db, owner, rest, "/s/%s/" % share)
             elif STATUS_PATH.match(url.path):
                 owner = db.execute("SELECT * FROM users WHERE account_id=?",
                                    (int(STATUS_PATH.match(url.path).group(1)),)).fetchone()
                 if not accounts.can_read(owner, self.viewer(db)):
-                    return self.send(404, b"not found\n")
+                    return self.not_found()
                 self.json(status(db, owner["account_id"]))
             elif url.path == "/link":
                 self.link(db, urllib.parse.parse_qs(url.query).get("code", [""])[0])
             elif url.path == "/admin":
                 u = user_of(db, self.token("sid"), int(time.time()))
                 if u is None or u["role"] != "admin":
-                    return self.send(404, b"not found\n")  # страницу оператора чужим не показываем вовсе
+                    return self.not_found()  # страницу оператора чужим не показываем вовсе
                 body = page("ru", "", admin.page(db, base_url=self.server.cfg.base_url, cfg=self.server.cfg)
                             ).replace(WHO, who(u))  # только по-русски
                 self.send(200, body.encode(), TYPES[".html"], [("Cache-Control", "no-store"),
@@ -608,12 +627,12 @@ class Handler(BaseHTTPRequestHandler):
         """/admin/players и /admin/players/<account_id>: только role=admin, иначе 404 (как /admin)."""
         u = user_of(db, self.token("sid"), int(time.time()))
         if u is None or u["role"] != "admin":
-            return self.send(404, b"not found\n")
+            return self.not_found()
         m = ADMIN_PLAYER.match(url.path)
         if m:
             inner = admin.card_html(self.server.cfg, db, int(m.group(1)))
             if inner is None:
-                return self.send(404, b"not found\n")
+                return self.not_found()
         else:
             inner = admin.players_html(self.server.cfg, db, {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()})
         body = page("ru", "", inner).replace(WHO, who(u))
@@ -624,7 +643,7 @@ class Handler(BaseHTTPRequestHandler):
         как у несуществующего пути."""
         secret = self.server.cfg.health_token
         if not secret or not hmac.compare_digest(self.bearer().encode(), secret.encode()):
-            return self.send(404, b"not found\n")
+            return self.not_found()
         now = int(time.time())
         oldest = db.execute("SELECT MIN(run_at) FROM jobs WHERE state='queued' AND run_at <= ?", (now,)).fetchone()[0]
         self.json({"failed_24h": db.execute("SELECT COUNT(*) FROM jobs WHERE state='failed' AND finished >= ?",
@@ -638,6 +657,14 @@ class Handler(BaseHTTPRequestHandler):
         если согласие уже есть), гостю — код ждёт входа через Steam в cookie (7 дней)."""
         now = int(time.time())
         u = user_of(db, self.token("sid"), now)
+        row = db.execute("SELECT used_by FROM invites WHERE code=?", (code,)).fetchone()
+        if row is None or row["used_by"] not in (None, u and u["id"]):
+            # код неизвестен или погашен другим: не каркас «Тебя пригласили» (место всё равно не дадут), а объяснение
+            lang = self.lang(u)
+            body = page(lang, "", "<p>%s</p>%s" % (texts.tr(lang, "join.bad"), home_link(lang)))
+            if u is not None:
+                body = body.replace(WHO, who(u, lang))
+            return self.send(404, body.encode(), TYPES[".html"], [("Cache-Control", "no-store")])
         if u is not None:
             beta.grant(db, u["id"], now, code=code)
             u = db.execute("SELECT * FROM users WHERE id=?", (u["id"],)).fetchone()
@@ -655,7 +682,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             entry = self.server.files.get(full)
         except OSError:
-            return self.send(404, b"not found\n")
+            return self.not_found()
         self.send_file(entry.body, JSON, "public, max-age=31536000, immutable", entry)
 
     def home(self, db, url):
@@ -723,7 +750,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(401, b"login required\n")
         state = accounts.export_state(self.server.cfg, db, u["account_id"])
         if not state or not state.get("ready"):
-            return self.send(404, b"not found\n")
+            return self.not_found()
         with open(accounts.export_path(self.server.cfg, u["account_id"]), "rb") as f:
             body = f.read()
         self.send(200, body, "application/zip", [
@@ -776,7 +803,10 @@ class Handler(BaseHTTPRequestHandler):
             code = device_code(code)
             url = "/auth/steam" + ("?device=" + code if code else "")
             lang = self.lang()
-            body = page(lang, "", f'<p><a href="{url}">{texts.tr(lang, "link.login")}</a></p>')
+            if code:
+                body = page(lang, "", f'<p><a class="btn" href="{url}">{texts.tr(lang, "link.login")}</a></p>')
+            else:  # без кода вход ничего не привяжет: объясняем, откуда берётся эта страница
+                body = page(lang, "", "<p>%s</p>%s" % (texts.tr(lang, "link.guest"), home_link(lang)))
             return self.send(200, body.encode(), TYPES[".html"], [("Cache-Control", "no-store")])
         row = devices.pending(db, code, now) if code else None
         lang = self.lang(u)
@@ -896,7 +926,7 @@ class Handler(BaseHTTPRequestHandler):
             stem = rest[6:-5] if rest.endswith(".json") else ""
             path = os.path.join(folder, stem + ".json")
             if stem not in DATA_FILES + (own,) or not (os.path.isfile(path) or stem == "votes"):
-                return self.send(404, b"not found\n")
+                return self.not_found()
             try:
                 entry = self.server.files.get(path)
             except OSError:  # votes.json ещё нет (или файл исчез между проверкой и чтением)
@@ -935,11 +965,11 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:  # нулевой байт или другой диск
             inside = False
         if not inside:
-            return self.send(404, b"not found\n")
+            return self.not_found()
         try:
             entry = self.server.files.get(full)
         except OSError:
-            return self.send(404, b"not found\n")
+            return self.not_found()
         body = entry.body
         if absolute:
             for old, new in ABSOLUTE:
@@ -970,7 +1000,7 @@ class Handler(BaseHTTPRequestHandler):
         if path not in ("/api/logout", "/api/sync", "/api/device/approve", "/api/device/revoke", "/api/vote",
                         "/api/me/export", "/api/me/delete", "/api/me/undelete", "/api/me/consent", "/admin/invites"
                         ) and not ADMIN_PLAYER_POST.match(path):
-            return self.send(404, b"not found\n")
+            return self.not_found()
         db = dbm.connect(self.server.cfg.db)
         try:
             if path == "/api/logout":
@@ -985,13 +1015,19 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/device/approve":
                 ok = devices.approve(db, (self.body() or {}).get("code", ""), u["id"], now)
                 lang = self.lang(u)
-                text = texts.tr(lang, "link.done" if ok else "link.notfound")
-                body = page(lang, "", "<p>%s</p>" % text).replace(WHO, who(u, lang))
+                if ok:  # дальше игроку в кабинет: там согласие с условиями, без него сбор не идёт
+                    text = "<p>%s</p>%s<p><a class=\"btn\" href=\"/u/%d/\">%s</a></p>" % (
+                        texts.tr(lang, "link.done"),
+                        "" if u["consent_version"] else '<p class="muted">%s</p>' % texts.tr(lang, "link.consent"),
+                        u["account_id"], texts.tr(lang, "link.cabinet"))
+                else:
+                    text = "<p>%s</p>%s" % (texts.tr(lang, "link.notfound"), home_link(lang))
+                body = page(lang, "", text).replace(WHO, who(u, lang))
                 return self.send(200 if ok else 410, body.encode(), TYPES[".html"])
             if path == "/api/device/revoke":
                 data = self.body() or {}
                 ok = type(data.get("id")) is int and devices.revoke_own(db, data["id"], u["id"])
-                return self.send(200, b'{"ok": true}', JSON) if ok else self.send(404, b"not found\n")
+                return self.send(200, b'{"ok": true}', JSON) if ok else self.not_found()
             if path == "/api/vote":
                 return self.vote(db, u, self.body(), now)
             if path == "/api/me/export":
@@ -1010,7 +1046,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.consent(db, u, now)
             if path == "/admin/invites":
                 if u["role"] != "admin":
-                    return self.send(404, b"not found\n")
+                    return self.not_found()
                 beta.create_invite(db, (self.body() or {}).get("note"), now)
                 return self.send(303, headers=[("Location", "/admin")])
             if ADMIN_PLAYER_POST.match(path):
@@ -1029,11 +1065,11 @@ class Handler(BaseHTTPRequestHandler):
     def admin_player_post(self, db, u, path, now):
         """Формы карточки игрока: статус CRM и заметка. Только admin (иначе 404); Origin уже проверен."""
         if u["role"] != "admin":
-            return self.send(404, b"not found\n")
+            return self.not_found()
         account_id, action = ADMIN_PLAYER_POST.match(path).groups()
         player = db.execute("SELECT id FROM users WHERE account_id=?", (int(account_id),)).fetchone()
         if player is None:
-            return self.send(404, b"not found\n")
+            return self.not_found()
         data = self.body() or {}
         ok = (crm.set_status(db, player["id"], data.get("status")) if action == "status"
               else crm.add_note(db, player["id"], data.get("text"), now))

@@ -176,10 +176,51 @@ class ServerRulesTest(AccountCase):
         self.assertEqual(status, 200)
         self.assertIn(s["user_code"].encode(), page)
         self.assertIn(b'action="/api/device/approve"', page)
-        self.assertIn("Код не найден".encode(), self.req("/link?code=AAAA-AAAA", headers=cookie)[2])
+        self.assertIn("Код устарел или не найден".encode(), self.req("/link?code=AAAA-AAAA", headers=cookie)[2])
         self.assertIn(b"/auth/steam", self.req("/link?code=" + s["user_code"])[2])  # без входа — сначала вход
         self.db.execute("UPDATE device_codes SET name='<script>x</script>'")
         self.assertNotIn(b"<script>x", self.req("/link?code=" + s["user_code"], headers=cookie)[2])
+
+    def post_approve(self, code):
+        return self.req("/api/device/approve", "POST", body="code=" + code, headers={
+            "Cookie": "sid=" + self.sid, "Origin": self.base,
+            "Content-Type": "application/x-www-form-urlencoded"})
+
+    def test_approve_stale_code_explains_and_links_home(self):
+        """Устаревший код: 410 со словами «нажмите вход в приложении ещё раз» и ссылкой на сайт, а не тупик."""
+        for lang, words in (("ru", "Нажмите «Войти через Steam» в приложении ещё раз"),
+                            ("en", "Click “Sign in with Steam” in the app again")):
+            self.db.execute("UPDATE users SET lang=?", (lang,))
+            status, _, body = self.post_approve("AAAAAAAA")
+            page = body.decode()
+            self.assertEqual(status, 410)
+            self.assertIn(words, page)
+            self.assertIn('<a href="/">', page)
+
+    def test_approve_done_links_to_account_and_terms(self):
+        """Успех привязки: ссылка «Открыть кабинет»; без согласия — подсказка принять условия (клиент так и пишет)."""
+        aid = self.db.execute("SELECT account_id FROM users").fetchone()[0]
+        status, _, body = self.post_approve(self.start()["user_code"])
+        page = body.decode()
+        self.assertEqual(status, 200)
+        self.assertIn('<a class="btn" href="/u/%d/">Открыть кабинет</a>' % aid, page)
+        self.assertNotIn("принять условия", page)  # согласие уже дано при входе (login(consent=True))
+        self.db.execute("UPDATE users SET consent_version=NULL")
+        page = self.post_approve(self.start()["user_code"])[2].decode()
+        self.assertIn("принять условия", page)
+        self.assertIn('href="/u/%d/"' % aid, page)
+
+    def test_link_guest_without_code_explains(self):
+        """/link без кода и без входа: объяснение, откуда берётся страница, и ссылка на главную; с кодом — вход."""
+        for lang, words in (("ru", "откройте DotaImprove на компьютере"), ("en", "open DotaImprove on your computer")):
+            status, _, body = self.req("/link", headers={"Accept-Language": lang})
+            page = body.decode()
+            self.assertEqual(status, 200)
+            self.assertIn(words, page)
+            self.assertIn('<a href="/">', page)
+            self.assertNotIn("/auth/steam", page)
+        code = self.start()["user_code"]
+        self.assertIn(b'class="btn" href="/auth/steam?device=' + code.replace("-", "").encode(), self.req("/link?code=" + code)[2])
 
     def test_parallel_polls_give_one_token(self):
         s = self.start()

@@ -388,6 +388,27 @@ class TestStatic(ServerCase):
         self.assertEqual(self.req("/nope.js")[0], 404)
         self.assertEqual(self.req("/data")[0], 404)  # каталог
 
+    def test_not_found_page(self):
+        """404 страницы — простая страница со ссылкой на главную (ru/en); данные и API — прежний текст. Закрытый
+        профиль отвечает тем же телом, что несуществующий."""
+        for lang, words in (("ru", "Страница не найдена"), ("en", "Page not found")):
+            status, r, body = self.req("/no-such-page", headers={"Accept-Language": lang})
+            page = body.decode()
+            self.assertEqual(status, 404)
+            self.assertTrue(r.getheader("Content-Type").startswith("text/html"))
+            self.assertIn('<html lang="%s">' % lang, page)
+            self.assertIn(words, page)
+            self.assertIn('<a href="/">', page)
+        for path in ("/nope.js", "/api/nope", "/catalog/v1/index.json", "/u/123/data/x.json"):
+            self.assertEqual(self.req(path)[2], b"not found\n", path)
+        missing = self.req("/u/424242/")
+        sid = self.login()
+        aid = self.db.execute("SELECT account_id FROM users").fetchone()[0]
+        self.db.execute("UPDATE users SET visibility='private'")
+        hidden = self.req("/u/%d/" % aid)
+        self.assertEqual((hidden[0], hidden[2]), (missing[0], missing[2]))
+        self.assertEqual(self.req("/u/%d/" % aid, headers={"Cookie": "sid=" + sid})[0], 200)
+
     def test_no_escape(self):
         secret = os.path.join(app.ROOT, "README.md")
         with open(secret, "rb") as f:
