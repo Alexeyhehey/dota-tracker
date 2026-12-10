@@ -1002,7 +1002,8 @@ class TestAccount(ServerCase):
         from tracker import i18n
         with open(os.path.join(self.srv.cfg.site, "app.js"), encoding="utf-8") as f:
             app_js = f.read()
-        for lang, smart in (("ru", "Подробнее"), ("en", "More info")):
+        # оба окна Windows: синее SmartScreen и «Предупреждение системы безопасности» с кнопкой «Запустить»
+        for lang, smart in (("ru", "Подробнее"), ("ru", "«Запустить»"), ("en", "More info"), ("en", "“Run”")):
             page = landing.page(lang, self.base, None, self.srv.cfg.site)
             block = re.search(r'<details class="install"><summary>[^<]+</summary><ol>(.*?)</ol></details>', page)
             self.assertIsNotNone(block, lang)
