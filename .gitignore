@@ -6,3 +6,13 @@ docs/data/ai.sample.json
 .claude/*
 !.claude/agents/
 dist/
+# секреты и базы сюда не попадают даже случайно
+.env
+.env.*
+*.pem
+*.key
+*.pass
+*.pfx
+*.db
+*.sqlite
+*.sqlite3
