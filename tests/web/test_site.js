@@ -1134,6 +1134,30 @@ test("Чистая победа 9129679117: цель «закрепи» по ч�
   assert.match(t.viewMatch(id).textContent, /Make it your usual: 152\+ last hits by minute 20.*142your usual→152goal/);
 });
 
+/* Пример разбора на главной (server/landing.py EXAMPLE, снимки tools/landing_shots.py) — матч, где тренер нашёл ошибку. */
+const EXAMPLE = JSON.parse(readFileSync(__dirname + "/../fixtures/match_9117724250.json", "utf8"));
+test("Пример главной 9117724250: в простом виде цель — смерти 8 → 4 с советом про станы, сверху находки, а не «закрепи»", () => {
+  for (const lang of ["ru", "en"]) {
+    const t = setup();
+    t.stored.delete("dt_detail");
+    if (lang === "en") t.useLang("en");
+    t.S.p.matches = [structuredClone(EXAMPLE.match)];
+    t.S.p.heroes[67] = structuredClone(EXAMPLE.hero);
+    t.S.p.profile = structuredClone(EXAMPLE.profile);
+    const page = t.viewMatch("9117724250");
+    const goal = find(page, (n) => n.className === "match-next-goal");
+    assert.match(goal.textContent, lang === "ru"
+      ? /Перед входом в драку проверь, какие станы враг уже потратил\. Закончи следующую игру с числом смертей не больше 4\./
+      : /Before you jump into a fight, check which stuns the enemy has already used\. Finish the next game with no more than 4 deaths\./);
+    assert.equal(find(goal, (n) => n.className === "goal-pair num").textContent,
+      lang === "ru" ? "8в этой игре→4цель" : "8this game→4goal");
+    assert.doesNotMatch(page.textContent, /Закрепи|Make it your usual/);
+    const items = [...find(page, (n) => n.className === "review-observations").walk()].filter((n) => n.tag === "li");
+    assert.deepEqual(items.map((li) => li.childNodes[0].className), ["sev bad", "sev warn", "sev warn"]);
+    assert.match(items[1].textContent, lang === "ru" ? /Крипы к 10-й: 42 \(медиана профи 50/ : /Last hits at 10 min: 42 \(pro median 50/);
+  }
+});
+
 test("«Закрепи» — только на чистой катке: предупреждение, которого разбор не показывает, его отменяет", () => {
   const t = setup();
   const id = spectre(t);

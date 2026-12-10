@@ -5,7 +5,8 @@
                                    --blur x,y,w,h ...]
 
 Сайт поднимай статикой из docs/ (`python -m http.server 8095 --bind 127.0.0.1`): данные — docs/data/p149662075.json,
-матч 9129679117 (Spectre 10/1/17), герой 67. Снимки — в 2x от показа на главной (WebP, quality 82): страница матча —
+матч 9117724250 (Spectre, поражение 5/8/22: цель «не больше 4 смертей»), герой 67
+(тот же, что landing.EXAMPLE). Снимки — в 2x от показа на главной (WebP, quality 82): страница матча —
 окно 1100 px, график и цели — 640 px (ровно колонка главной), телефон — 390 px. Кадр игры с оверлеем (--frame) —
 обрезка до области с оверлеем (--crop; полосу счётчика FPS/RTSS сверху — отрезать), для телефона — отдельная
 обрезка по самой панели (--crop-m → game-<lang>-m.webp); ники игроков при нужде размываются (--blur).
@@ -20,7 +21,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "docs" / "shots"
-MATCH, HERO = 9129679117, 67
+MATCH, HERO = 9117724250, 67  # = server/landing.py EXAMPLE
 QUALITY = 82
 # Панели оверлея: имя на главной → имя файла overlay_shot.py
 PANELS = {"draft": "1-выбор-героев", "strategy": "2-стратегия", "midgame": "4-матч-25-минута"}

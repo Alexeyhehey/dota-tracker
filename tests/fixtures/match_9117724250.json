@@ -1,0 +1,370 @@
+{
+ "_note": "Снимок открытого профиля 149662075 (живой файл сервера, 10.12.2026): поражение на Spectre 5/8/22 — пример разбора на главной (server/landing.py EXAMPLE). Флаги bad/warn: 8 смертей, контроль врага без BKB, крипы ниже медианы профи.",
+ "match": {
+  "id": 9117724250,
+  "t": 1796358661,
+  "hero": 67,
+  "win": false,
+  "dur": 3016,
+  "k": 5,
+  "d": 8,
+  "a": 22,
+  "lh": 387,
+  "dn": 21,
+  "gpm": 519,
+  "xpm": 736,
+  "ranked": false,
+  "party": 2,
+  "lane_role": 1,
+  "items": [
+   "blade_mail",
+   "ward_dispenser",
+   "basher",
+   "manta",
+   "monkey_king_bar",
+   "radiance"
+  ],
+  "hd": 38353,
+  "td": 149,
+  "rank": 44,
+  "lobby_mmr": null,
+  "dv": 3,
+  "parsed": true,
+  "lh5": [
+   21,
+   42,
+   67,
+   108,
+   164,
+   212,
+   257,
+   306,
+   355,
+   387
+  ],
+  "dn10": 11,
+  "lane_eff": 57,
+  "nt": "chipped_vest",
+  "buys": {
+   "magic_wand": 4.7,
+   "power_treads": 8.7,
+   "ward_sentry": 12.8,
+   "dust": 15.2,
+   "relic": 18.6,
+   "talisman_of_evasion": 22.6,
+   "radiance": 23.2,
+   "blade_of_alacrity": 23.9,
+   "yasha": 26.9,
+   "diadem": 27.0,
+   "manta": 30.6,
+   "broadsword": 33.6,
+   "blade_mail": 34.0,
+   "mithril_hammer": 36.3,
+   "basher": 39.5,
+   "blitz_knuckles": 43.9,
+   "demon_edge": 46.0,
+   "monkey_king_bar": 46.2
+  },
+  "en": [
+   20,
+   55,
+   6,
+   121,
+   32
+  ],
+  "al": [
+   37,
+   26,
+   15,
+   97
+  ],
+  "eni": {
+   "20": [
+    "pers",
+    "yasha",
+    "ultimate_scepter",
+    "dragon_lance",
+    "boots",
+    "ward_dispenser"
+   ],
+   "55": [
+    "magic_wand",
+    "pipe",
+    "guardian_greaves",
+    "heart",
+    "radiance",
+    "ultimate_scepter"
+   ],
+   "6": [
+    "hurricane_pike",
+    "power_treads",
+    "silver_edge",
+    "butterfly",
+    "desolator",
+    "wraith_band"
+   ],
+   "121": [
+    "solar_crest",
+    "glimmer_cape",
+    "tranquil_boots",
+    "aether_lens",
+    "magic_wand",
+    "bloodslinger"
+   ],
+   "32": [
+    "disperser",
+    "black_king_bar",
+    "power_treads",
+    "manta",
+    "nullifier",
+    "orb_of_corrosion"
+   ]
+  },
+  "nw": 22285,
+  "gsrc": {
+   "kill": 5423,
+   "farm": 15047,
+   "other": 1851
+  },
+  "ec": {
+   "hero": 6,
+   "lh": 357,
+   "nw": 30828,
+   "gpm": 638,
+   "k": 10,
+   "d": 8,
+   "lh5": [
+    11,
+    25,
+    44,
+    61,
+    97,
+    142,
+    191,
+    252,
+    306,
+    356
+   ]
+  },
+  "dis": [],
+  "pos": 1,
+  "pos_guess": null,
+  "tk": 45,
+  "kp": 60,
+  "obs": 8,
+  "sen": 8,
+  "stk": 2,
+  "fetched": 1796835457,
+  "flags": [
+   {
+    "id": "R-CS10",
+    "sev": "warn",
+    "text": "Крипы к 10-й: 42 (медиана профи 50, лучшая четверть профи 57).",
+    "text_en": "Last hits at 10 min: 42 (pro median 50, pro top quarter 57).",
+    "ev": {
+     "lh10": 42,
+     "pro_p50": 50,
+     "pro_p75": 57
+    }
+   },
+   {
+    "id": "R-CS20",
+    "sev": "warn",
+    "text": "Крипы к 20-й: 108 (медиана профи 131, лучшая четверть профи 152).",
+    "text_en": "Last hits at 20 min: 108 (pro median 131, pro top quarter 152).",
+    "ev": {
+     "lh20": 108,
+     "pro_p50": 131,
+     "pro_p75": 152
+    }
+   },
+   {
+    "id": "R-CS30",
+    "sev": "warn",
+    "text": "Крипы к 30-й: 212 (медиана профи 240, лучшая четверть профи 284).",
+    "text_en": "Last hits at 30 min: 212 (pro median 240, pro top quarter 284).",
+    "ev": {
+     "lh30": 212,
+     "pro_p50": 240,
+     "pro_p75": 284
+    }
+   },
+   {
+    "id": "R-CORE",
+    "sev": "warn",
+    "text": "Radiance на 23,2-й минуте (у профи 18,2).",
+    "text_en": "Radiance at min 23.2 (pros: 18.2).",
+    "ev": {
+     "item": "radiance",
+     "minute": 23.2,
+     "pro_median": 18.2
+    }
+   },
+   {
+    "id": "R-DEATHS",
+    "sev": "bad",
+    "text": "8 смертей. У профи на этом герое: 3,6 в победах, 7,0 в поражениях.",
+    "text_en": "8 deaths. Pros on this hero: 3.6 in wins, 7.0 in losses.",
+    "ev": {
+     "deaths": 8,
+     "pro_win": 3.6,
+     "pro_loss": 7.0
+    }
+   },
+   {
+    "id": "R-GPM",
+    "sev": "warn",
+    "text": "GPM 519 — на 22 % ниже твоей нормы (662).",
+    "text_en": "GPM 519 — 22% below your usual (662).",
+    "ev": {
+     "gpm": 519,
+     "baseline": 662
+    }
+   },
+   {
+    "id": "R-CONTROL",
+    "sev": "warn",
+    "text": "У врага 3 героев с сильным контролем (Vengeful Spirit, Dark Seer, Grimstroke), BKB не было, смертей 8.",
+    "text_en": "The enemy has 3 heroes with heavy control (Vengeful Spirit, Dark Seer, Grimstroke), no BKB, 8 deaths.",
+    "ev": {
+     "disablers": 3,
+     "deaths": 8
+    }
+   },
+   {
+    "id": "R-GOLDSRC",
+    "sev": "info",
+    "text": "Золото: 24 % от убийств героев (108 GPM), фарм крипов и леса — 299 GPM.",
+    "text_en": "Gold: 24% from hero kills (108 GPM), creep and jungle farm — 299 GPM.",
+    "ev": {
+     "kill_gpm": 108,
+     "farm_gpm": 299,
+     "kill_share": 24
+    }
+   },
+   {
+    "id": "R-CARRY",
+    "sev": "info",
+    "text": "Лидер врагов по нетворсу, Drow Ranger: 357 крипов, нетворс 30.8k — у тебя 387 крипов, 22.3k. К 10-й минуте: 42 против 25.",
+    "text_en": "Enemy net worth leader, Drow Ranger: 357 last hits, net worth 30.8k — you had 387 last hits, 22.3k. At 10 min: 42 vs 25.",
+    "ev": {
+     "enemy": 6,
+     "enemy_lh": 357,
+     "enemy_nw": 30828,
+     "lh": 387,
+     "nw": 22285
+    }
+   }
+  ],
+  "rv": "r7"
+ },
+ "hero": {
+  "avg": {
+   "all": {
+    "gpm": 638.8,
+    "lh10": 48.8,
+    "lh20": 123.2,
+    "lh30": 229.2,
+    "d": 5.9,
+    "core": 19.5,
+    "boots": 7.6
+   },
+   "last10": {
+    "gpm": 624.1,
+    "lh10": 49.5,
+    "lh20": 129.2,
+    "lh30": 238.1,
+    "d": 5.4,
+    "core": 19.1,
+    "boots": 7.5
+   }
+  },
+  "goals": [
+   {
+    "key": "lh10",
+    "label": "Крипы к 10-й минуте",
+    "target": 50,
+    "target_note": "медиана профи",
+    "norm": 57,
+    "norm_note": "лучшая четверть профи",
+    "level": 0,
+    "streak": 0,
+    "step_note": "ступень 1 из 2: 5 игр подряд не ниже 50 — и цель станет 57 (лучшая четверть профи); засчитано 0",
+    "label_en": "Last hits by minute 10",
+    "target_note_en": "pro median",
+    "norm_note_en": "pro top quarter",
+    "step_note_en": "step 1 of 2: 5 games in a row at 50 or above — then the goal becomes 57 (pro top quarter); counted 0",
+    "value": 53.0,
+    "n": 5,
+    "more": true,
+    "ok": true
+   },
+   {
+    "key": "lh20",
+    "label": "Крипы к 20-й минуте",
+    "target": 131,
+    "target_note": "медиана профи",
+    "norm": 152,
+    "norm_note": "лучшая четверть профи",
+    "level": 0,
+    "streak": 3,
+    "step_note": "ступень 1 из 2: 5 игр подряд не ниже 131 — и цель станет 152 (лучшая четверть профи); засчитано 3",
+    "label_en": "Last hits by minute 20",
+    "target_note_en": "pro median",
+    "norm_note_en": "pro top quarter",
+    "step_note_en": "step 1 of 2: 5 games in a row at 131 or above — then the goal becomes 152 (pro top quarter); counted 3",
+    "value": 137.8,
+    "n": 5,
+    "more": true,
+    "ok": true
+   },
+   {
+    "key": "lh30",
+    "label": "Крипы к 30-й минуте",
+    "target": 240,
+    "target_note": "медиана профи",
+    "norm": 284,
+    "norm_note": "лучшая четверть профи",
+    "level": 0,
+    "streak": 3,
+    "step_note": "ступень 1 из 2: 5 игр подряд не ниже 240 — и цель станет 284 (лучшая четверть профи); засчитано 3",
+    "label_en": "Last hits by minute 30",
+    "target_note_en": "pro median",
+    "norm_note_en": "pro top quarter",
+    "step_note_en": "step 1 of 2: 5 games in a row at 240 or above — then the goal becomes 284 (pro top quarter); counted 3",
+    "value": 255.2,
+    "n": 5,
+    "more": true,
+    "ok": true
+   },
+   {
+    "key": "core",
+    "label": "Radiance, минута",
+    "target": 18.2,
+    "target_note": "медиана профи",
+    "norm": null,
+    "label_en": "Radiance, minute",
+    "target_note_en": "pro median",
+    "value": 18.7,
+    "more": false,
+    "ok": false
+   },
+   {
+    "key": "d",
+    "label": "Смертей за игру",
+    "target": 4,
+    "target_note": "личная цель",
+    "label_en": "Deaths per game",
+    "target_note_en": "personal goal",
+    "norm": null,
+    "value": 4.8,
+    "more": false,
+    "ok": false
+   }
+  ]
+ },
+ "profile": {
+  "name": "AMAHASLA",
+  "avatar": "https://avatars.steamstatic.com/3c680f5c8effb7263071551383dfdae3479dc570_medium.jpg"
+ }
+}
