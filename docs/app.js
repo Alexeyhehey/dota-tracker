@@ -513,8 +513,9 @@ const RU = {
   "waitlist.title": "Бета по приглашениям",
   "waitlist.queue": "Ты в очереди: № {n}.",
   "waitlist.nonum": "Ты в списке ожидания.",
-  "waitlist.text": "Места в бете выдаются понемногу, чтобы всем хватало данных и скорости. Твоё место в очереди сохранено — загляни позже.",
-  "waitlist.invite": "Если у тебя есть ссылка-приглашение, открой её — место закрепится за тобой.",
+  "waitlist.text": "Места в бете выдаются понемногу, чтобы всем хватало данных и скорости. Место даёт ссылка-приглашение: открой её, войдя в этот аккаунт.",
+  "waitlist.next": "Как только место твоё, сайт сам начнёт собирать твои матчи, а разбор и цель появятся здесь. Больше ничего делать не нужно.",
+  "waitlist.client": "Клиент можно поставить уже сейчас: подсказки на драфте и в игре работают и без места, а разбор матчей начнётся, когда место появится.",
   "waitlist.recheck": "Проверить снова",
   "waitlist.same": "Пока без изменений.",
   "waitlist.fail": "Не получилось проверить. Попробуй позже.",
@@ -556,7 +557,7 @@ const RU = {
   "start.s2.text": "Скачай установщик, запусти его и привяжи клиент к своему аккаунту.",
   "start.s2.link": "Привязать по коду",
   "gate.client.h": "Клиент с подсказками в игре",
-  "start.smart": "Windows может предупредить об установщике: у него нет цифровой подписи. Нажми «Подробнее» → «Выполнить в любом случае». Код установщика открыт на GitHub.",
+  "start.smart": "Браузер и Windows могут предупредить об установщике: у него нет цифровой подписи. В браузере подтверди, что сохраняешь файл, а в окне Windows нажми «Подробнее» → «Выполнить в любом случае». Код установщика открыт на GitHub.",
   "start.s3.text": "В клиенте нажми «Настроить Dota». В Steam открой Dota 2 → Свойства → Параметры запуска и добавь:",
   "start.s3.text2": "В настройках Dota на вкладке Video выбери режим окна «Borderless Window» (окно без рамки) и перезапусти игру. Отметка появится, когда клиент получит первые данные игры.",
   "start.s4.text": "Сыграй обычную партию. Через несколько минут после её конца здесь появится разбор и цель на следующую игру.",
@@ -1082,8 +1083,9 @@ const EN = {
   "waitlist.title": "Invitation-only beta",
   "waitlist.queue": "You're in the queue: No. {n}.",
   "waitlist.nonum": "You're on the waiting list.",
-  "waitlist.text": "Beta seats are given out gradually so there is enough data and speed for everyone. Your place in the queue is saved; come back later.",
-  "waitlist.invite": "If you have an invitation link, open it and a seat will be held for you.",
+  "waitlist.text": "Beta seats are given out gradually so there is enough data and speed for everyone. A seat comes with an invitation link: open it while signed in to this account.",
+  "waitlist.next": "Once the seat is yours, the site starts collecting your matches by itself, and the review and goal appear here. You don't need to do anything else.",
+  "waitlist.client": "You can install the client now: draft and in-game tips work without a seat, and match reviews start once you get one.",
   "waitlist.recheck": "Check again",
   "waitlist.same": "No change yet.",
   "waitlist.fail": "Couldn't check. Please try later.",
@@ -1125,7 +1127,7 @@ const EN = {
   "start.s2.text": "Download the installer, run it and link the client to your account.",
   "start.s2.link": "Link by code",
   "gate.client.h": "The in-game coaching client",
-  "start.smart": "Windows may warn about the installer because it has no digital signature. Click “More info” → “Run anyway”. The installer's code is open on GitHub.",
+  "start.smart": "Your browser and Windows may warn about the installer because it has no digital signature. In the browser, confirm that you want to keep the file; in the Windows window, click “More info” → “Run anyway”. The installer's code is open on GitHub.",
   "start.s3.text": "In the client press “Set up Dota”. In Steam open Dota 2 → Properties → Launch options and add:",
   "start.s3.text2": "In the Dota settings, on the Video tab, choose the “Borderless Window” display mode and restart the game. The tick appears when the client receives the first game data.",
   "start.s4.text": "Play a normal match. A few minutes after it ends, the review and the goal for your next game appear here.",
@@ -3037,8 +3039,10 @@ function viewWaitlist() {
     else { paint(); if (S.me.beta?.queue === old) msg(t("waitlist.same")); }
     again.disabled = false;
   });
-  return gate(h("h1", null, t("waitlist.title")), title, h("p", null, t("waitlist.text")),
-    h("p", "muted", t("waitlist.invite")), add(h("div", "links"), again, signOut(msg)), line);
+  // Что будет дальше и что клиент можно ставить уже сейчас: без этого игрок видел только номер и уходил.
+  // Клиент без места ждёт честно: match_end отвечает queued:false, reason:"seat", окно и оверлей пишут про очередь.
+  return add(h("div"), gate(h("h1", null, t("waitlist.title")), title, h("p", null, t("waitlist.text")),
+    h("p", null, t("waitlist.next")), add(h("div", "links"), again, signOut(msg)), line), clientOffer(t("waitlist.client")));
 }
 // /join/<код>: сервер запоминает код и после входа через Steam даёт место; тут — только приглашение и вход.
 function viewJoin() {
@@ -3065,8 +3069,10 @@ const importStatus = async (aid) => {
   } catch { return null; }
 };
 // Клиент можно поставить, пока матчи ещё не видны: без этого блока новичок на экране поиска не находил установщик.
-function clientOffer() {
-  return add(h("section", "panel gate gate-client"), h("h2", null, t("gate.client.h")), h("p", null, t("start.s2.text")),
+// note — строка о том, чего клиент пока не даст (лист ожидания: разбор начнётся с местом).
+function clientOffer(note) {
+  return add(h("section", "panel gate gate-client"), h("h2", null, t("gate.client.h")), note ? h("p", null, note) : null,
+    h("p", null, t("start.s2.text")),
     add(h("div", "links"), link(DL + "DotaImprove-Setup.cmd", t("acct.dl"), "btn", true), link("/link", t("start.s2.link"))),
     h("p", "muted", t("start.smart")));
 }
