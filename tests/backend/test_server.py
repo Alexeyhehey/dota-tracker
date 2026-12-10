@@ -983,6 +983,41 @@ class TestAccount(ServerCase):
             f.write(b"<html>")
         self.assertNotIn("match-ru", landing.page("ru", self.base, None, site))
 
+    def test_landing_says_beta_seats_from_the_same_setting_as_server(self):
+        from server import landing
+        site = self.srv.cfg.site
+        # строка у входа — из того же beta.json "open", что решает сервер (beta.grant), а не хардкодом
+        closed = landing.page("ru", self.base, None, site, beta_open=False)
+        self.assertEqual(closed.count("Бета сейчас по приглашениям"), 2)  # у первой и у второй кнопки входа
+        self.assertNotIn("Мест в бете немного", closed)
+        opened = landing.page("en", self.base, None, site, beta_open=True)
+        self.assertIn("Beta seats are limited", opened)
+        self.assertNotIn("invite-only", opened)
+        with patch.object(beta, "settings", return_value=dict(beta.DEFAULTS, open=True)):
+            self.assertIn("Мест в бете немного", landing.page("ru", self.base, None, site))
+        with patch.object(beta, "settings", return_value=dict(beta.DEFAULTS, open=False)):
+            self.assertIn("Бета сейчас по приглашениям", self.req("/")[2].decode())
+
+    def test_landing_install_steps_next_to_download(self):
+        import html as htmlmod
+        from server import landing
+        from tracker import i18n
+        with open(os.path.join(self.srv.cfg.site, "app.js"), encoding="utf-8") as f:
+            app_js = f.read()
+        for lang, smart in (("ru", "Подробнее"), ("en", "More info")):
+            page = landing.page(lang, self.base, None, self.srv.cfg.site)
+            block = re.search(r'<details class="install"><summary>[^<]+</summary><ol>(.*?)</ol></details>', page)
+            self.assertIsNotNone(block, lang)
+            self.assertLess(page.index(landing.SETUP_URL), block.start())  # сразу под кнопкой скачивания
+            steps = re.findall(r"<li>(.*?)</li>", block.group(1))
+            self.assertEqual(len(steps), 4)
+            self.assertIn("DotaImprove-Setup.cmd", steps[0])
+            # подсказка о предупреждениях — та же строка, что в кабинете (start.smart из app.js), без копии в texts
+            self.assertIn(smart, steps[2])
+            self.assertIn(json.dumps(htmlmod.unescape(steps[2]), ensure_ascii=False), app_js)
+            # имя кнопки — как в окне клиента
+            self.assertIn({"ru": i18n.RU, "en": i18n.EN}[lang]["win.steam.signin"], htmlmod.unescape(steps[3]))
+
     def test_webp_size_reads_all_header_kinds(self):
         from server import landing
         vp8x = b"RIFF\0\0\0\0WEBPVP8X" + b"\0" * 8 + (1759).to_bytes(3, "little") + (989).to_bytes(3, "little")
