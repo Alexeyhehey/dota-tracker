@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 import unittest.mock
@@ -217,8 +218,34 @@ class PanelViewTest(unittest.TestCase):
         self.assertEqual(view["summary"], "Dota на связи — панель работает.")
 
     def test_missing_dota_is_said_plainly(self):
-        view = installed.panel_view(view_state(dota_ok=None))
-        self.assertEqual(view["steps"][1]["text"], "Dota 2 не найдена в библиотеках Steam.")
+        view = installed.panel_view(view_state(dota_ok=None, steam=True))
+        self.assertIn("Steam есть, но Dota 2 нет в его библиотеках", view["steps"][1]["text"])
+        self.assertIn("Хранилище", view["steps"][1]["text"])
+
+    def test_missing_steam_is_said_before_any_press(self):
+        """Чистая Windows без Steam: шаг Dota сразу (без нажатия «Настроить Dota») называет причину и шаг."""
+        for lang, cause, step in (("ru", "Steam не найден на этом ПК", "нажми «Настроить Dota»"),
+                                  ("en", "Steam wasn't found on this PC", "press “Set up Dota”")):
+            with self.subTest(lang=lang):
+                installed.i18n.set_lang(lang)
+                self.addCleanup(installed.i18n.set_lang, "ru")
+                text = installed.panel_view(view_state(dota_ok=None, steam=False))["steps"][1]["text"]
+                self.assertIn(cause, text)
+                self.assertIn(step, text)
+
+    def test_steam_found_needs_the_folder_not_just_the_registry(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertTrue(installed.steam_found([root]))
+            self.assertFalse(installed.steam_found([os.path.join(root, "нет")]))
+            self.assertFalse(installed.steam_found([]))
+
+    def test_window_fits_the_work_area(self):
+        area = (0, 0, 1024, 728)  # 1024×768 минус панель задач
+        self.assertEqual(installed.fit_window(600, 40, 50, area), (600, False, None))
+        height, scroll, top = installed.fit_window(900, 40, 50, area)
+        self.assertEqual((height, scroll, top), (688, True, 0))
+        self.assertEqual(installed.fit_window(600, 40, 200, area), (600, False, 88))  # низ ушёл за край — вверх
+        self.assertEqual(installed.fit_window(900, 40, 50, None), (900, False, None))
 
     def test_busy_account_disables_its_buttons_but_not_the_dashboard(self):
         view = installed.panel_view(view_state(profile=LINKED, busy=True, notes={"steam": "Запрашиваем код…"}))
@@ -287,6 +314,7 @@ class PanelWindowTest(unittest.TestCase):
         self.signal_name = "Local\\DotaImproveShowWindowPanelTest%d" % id(self)
         self.panel = installed.Panel(self.tk_root, self.client, lambda: self.idle)
         self.panel.notes = {}
+        self.panel.steam = True  # не зависеть от Steam на машине тестов
         self.panel.refresh()
 
     def destroy(self):
@@ -339,6 +367,16 @@ class PanelWindowTest(unittest.TestCase):
                         self.assertFalse(overlap, "«%s» и «%s»" % (ta, tb))
                 for x0, y0, x1, y1, action in self.panel.hits:
                     self.assertEqual(self.panel.hit((x0 + x1) / 2, (y0 + y1) / 2), action)
+
+    def test_window_without_steam_says_so_at_once(self):
+        """Окно открыто на ПК без Steam: «Steam не найден» видно сразу, «Настроить Dota» не нажимали."""
+        with unittest.mock.patch.object(installed, "steam_found", lambda *a, **k: False):
+            self.panel.steam = installed.steam_found()
+        self.panel.dota_ok = None
+        self.panel.refresh()
+        c = self.panel.canvas
+        texts = [c.itemcget(i, "text") for i in c.find_all() if c.type(i) == "text"]
+        self.assertTrue(any("Steam не найден на этом ПК" in t for t in texts), texts)
 
     def test_clicks_reach_actions_and_settings_are_saved_at_once(self):
         self.press("link")

@@ -270,6 +270,7 @@ def panel_view(st):
         {"key": "dota", "title": "Dota 2", "done": dota_done,
          "text": notes.get("dota") or (
              i18n.t("win.dota.ok") if dota_done
+             else i18n.t("win.dota.no_steam") if st["dota_ok"] is None and st.get("steam") is False
              else i18n.t("win.dota.none") if st["dota_ok"] is None
              else i18n.t("win.dota.fix") if st["dota_ok"] and blocking
              else i18n.t("win.dota.todo")),
@@ -348,12 +349,62 @@ def dark_title(window):
         pass
 
 
-def dota_missing_note(roots):
-    """Что сказать игроку, когда Dota не нашлась: без Steam — поставить Steam; Steam есть — где искать Dota.
+def steam_found(roots=None):
+    """Steam стоит на этом ПК. Путь в реестре остаётся и после удаления Steam, поэтому «есть» — только если его
+    папка на месте. Ошибка чтения — считаем, что есть (не пугать игрока «Steam не найден» зря)."""
+    try:
+        roots = gsi_setup.steam_roots() if roots is None else roots
+        return any(os.path.isdir(root) for root in roots)
+    except (OSError, ValueError):
+        return True
 
-    Путь в реестре остаётся и после удаления Steam, поэтому «Steam есть» — только если его папка на месте."""
-    steam = any(os.path.isdir(root) for root in roots)
-    return i18n.t("win.note.no_dota" if steam else "win.note.no_steam")
+
+def dota_missing_note(roots):
+    """Что сказать игроку, когда Dota не нашлась: без Steam — поставить Steam; Steam есть — где искать Dota."""
+    return i18n.t("win.note.no_dota" if steam_found(roots) else "win.note.no_steam")
+
+
+def work_area(hwnd=0):
+    """Рабочая область экрана окна (без панели задач): (left, top, right, bottom) в пикселях или None."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
+                        ("dwFlags", wintypes.DWORD)]
+        user32 = ctypes.windll.user32
+        user32.MonitorFromWindow.restype = wintypes.HANDLE
+        user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MONITORINFO)]
+        info = MONITORINFO()
+        info.cbSize = ctypes.sizeof(MONITORINFO)
+        monitor = user32.MonitorFromWindow(hwnd, 2) if hwnd else None  # MONITOR_DEFAULTTONEAREST
+        if monitor and user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            r = info.rcWork
+        else:
+            r = wintypes.RECT()
+            if not user32.SystemParametersInfoW(0x30, 0, ctypes.byref(r), 0):  # SPI_GETWORKAREA
+                return None
+        return (r.left, r.top, r.right, r.bottom) if r.bottom > r.top else None
+    except Exception:  # noqa: BLE001 — не Windows
+        return None
+
+
+def fit_window(content_h, frame_h, top, area):
+    """Окно в рабочей области: (высота холста, нужна ли прокрутка, новый верх окна или None — не двигать).
+
+    content_h — высота содержимого, frame_h — рамка с заголовком (снаружи холста), top — верх окна сейчас,
+    area — (left, top, right, bottom) рабочей области или None (не знаем — как раньше)."""
+    if not area:
+        return content_h, False, None
+    room = area[3] - area[1] - frame_h
+    height = max(1, min(content_h, room))
+    outer = height + frame_h
+    new_top = None
+    if top + outer > area[3] or top < area[1]:
+        new_top = max(area[1], area[3] - outer)
+    return height, height < content_h, new_top
 
 
 class Panel:
@@ -375,6 +426,7 @@ class Panel:
         self.close_requested = False
         self.notes = {"steam": i18n.t("win.note.steam")}
         self.gsi_text = i18n.t("win.waiting")
+        self.steam = steam_found()  # без Steam шаг Dota сразу говорит «поставь Steam», а не «Dota не найдена»
         self.dota_ok = dota_configured(client.settings["gsi_port"], client.gsi_token)
         self.files = None          # чек-лист: параметры запуска, режим окна, старые cfg (читается в фоне)
         self.files_at = None
@@ -389,10 +441,19 @@ class Panel:
         self.window.protocol("WM_DELETE_WINDOW", self.close)
         self.k = float(root.tk.call("tk", "scaling")) / (96 / 72)  # масштаб отступов вслед за шрифтами
         self.width = round(WIDTH * self.k)
-        self.canvas = tk.Canvas(self.window, width=self.width, height=10, bg=BG, bd=0, highlightthickness=0)
-        self.canvas.pack()
-        self.canvas.bind("<Button-1>", lambda e: self.click(e.x, e.y))
-        self.canvas.bind("<Motion>", lambda e: self.canvas.configure(cursor="hand2" if self.hit(e.x, e.y) else ""))
+        self.canvas = tk.Canvas(self.window, width=self.width, height=10, bg=BG, bd=0, highlightthickness=0,
+                                yscrollincrement=round(24 * self.k))
+        # прокрутка — только если окно выше рабочей области экрана (1024×768): иначе её не видно
+        self.scrollbar = tk.Scrollbar(self.window, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=self.scrollbar.set)
+        self.scrolling = False
+        self.canvas.pack(side="left")
+        cx, cy = self.canvas.canvasx, self.canvas.canvasy
+        self.canvas.bind("<Button-1>", lambda e: self.click(cx(e.x), cy(e.y)))
+        self.canvas.bind("<Motion>", lambda e: self.canvas.configure(
+            cursor="hand2" if self.hit(cx(e.x), cy(e.y)) else ""))
+        self.window.bind("<MouseWheel>", lambda e: self.scrolling and self.canvas.yview_scroll(
+            -1 if e.delta > 0 else 1, "units"))
         families = set(tkfont.families(root))
         self.sans = next((n for n in ("Segoe UI", "Inter", "Noto Sans", "DejaVu Sans") if n in families),
                          "TkDefaultFont")
@@ -406,12 +467,14 @@ class Panel:
         self.window.update_idletasks()
         dark_title(self.window)
         root.after(300, lambda: dark_title(self.window))  # если рамка окна появилась позже первой попытки
+        root.after(350, lambda: self.fit(self.content_h))  # окно уже на экране: рамка и место известны точно
         self.show_signal = launcher.ShowSignal()  # второй клик по ярлыку просит показать окно, даже скрытое
         root.after(250, self.tick)
 
     # --- состояние ---
     def state(self):
         return {"profile": self.profile, "busy": self.busy, "dota_ok": self.dota_ok, "gsi": self.gsi_text,
+                "steam": getattr(self, "steam", None),
                 "notes": self.notes, "form": self.form,
                 "restart": any(self.form[k] != self.at_start[k] for k in self.form if k != "usage"),  # usage — сразу
                 "idle": self.idle(), "checking": self.client.checking, "pending": self.client.pending,
@@ -548,6 +611,7 @@ class Panel:
         port, token = self.client.settings["gsi_port"], self.client.gsi_token
         try:
             roots = gsi_setup.steam_roots()
+            self.steam = steam_found(roots)
             dirs = gsi_setup.dota_dirs(roots)
             if not dirs:
                 self.dota_ok, self.notes["dota"] = None, dota_missing_note(roots)
@@ -900,4 +964,31 @@ class Panel:
         bottom = max(text_bottom, y + 2 * half)
         c.move(note, 0, (bottom - text_bottom) / 2)
         self.draw_buttons(buttons, W - pad, (y + bottom) / 2)
-        c.configure(height=round(bottom + pad))
+        self.fit(round(bottom + pad))
+
+    def fit(self, content_h):
+        """Высота холста — не выше рабочей области экрана; лишнее прокручивается, окно сдвигается вверх."""
+        c, w = self.canvas, self.window
+        self.content_h = content_h
+        try:
+            w.update_idletasks()
+            hwnd = w.wm_frame()
+            hwnd = int(hwnd, 16) if isinstance(hwnd, str) else int(hwnd)
+            area = work_area(hwnd)
+            mapped = w.winfo_ismapped()
+            # рамка Windows: заголовок и края — разница внешней и внутренней высоты; до показа — оценка
+            frame_h = (w.winfo_rooty() - w.winfo_y() + (w.winfo_rootx() - w.winfo_x())) if mapped else 0
+            frame_h = frame_h if frame_h > 0 else round(40 * self.k)
+            top = w.winfo_y()
+        except Exception:  # noqa: BLE001 — не Windows / окно закрывается
+            area, frame_h, top = None, 0, 0
+        height, scroll, new_top = fit_window(content_h, frame_h, top, area)
+        c.configure(height=height, scrollregion=(0, 0, self.width, content_h))
+        if scroll and not self.scrolling:
+            self.scrollbar.pack(side="right", fill="y")
+        elif not scroll and self.scrolling:
+            self.scrollbar.pack_forget()
+            c.yview_moveto(0)
+        self.scrolling = scroll
+        if new_top is not None:
+            w.geometry("+%d+%d" % (w.winfo_x(), new_top))
