@@ -53,10 +53,10 @@ STRINGS = {
         "landing.cap.match": "Разбор матча и цель на следующую",
         "landing.cap.chart": "Крипы по минутам против медианы профи",
         "landing.cap.goals": "Цели по герою: что уже получается",
-        "landing.alt.match": "Страница матча: Spectre, победа 10/1/17, цель на следующую игру — 152 крипа "
-                             "к 20-й минуте",
-        "landing.alt.chart": "График крипов по минутам: 58, 156 и 241 против медианы профи",
-        "landing.alt.goals": "Цели по Spectre: крипы к 10, 20 и 30-й минуте и Radiance выполнены, смерти в работе",
+        "landing.alt.match": "Страница матча: Spectre, поражение 5/8/22, цель на следующую игру — не больше "
+                             "4 смертей; крипы к 10-й и 20-й ниже медианы профи",
+        "landing.alt.chart": "График крипов по минутам: 42, 108 и 212 против медианы профи",
+        "landing.alt.goals": "Цели по Spectre: крипы к 10, 20 и 30-й минуте выполнены, Radiance и смерти в работе",
         "landing.steps": "Как начать",
         "landing.step1": "Открой общедоступную историю матчей в Dota 2",
         "landing.step2": "Войди через Steam — пароль к нам не попадает",
@@ -121,9 +121,10 @@ STRINGS = {
         "landing.cap.match": "Match review and your next goal",
         "landing.cap.chart": "Last hits by minute vs the pro median",
         "landing.cap.goals": "Hero goals: what's already working",
-        "landing.alt.match": "Match page: Spectre, win 10/1/17, goal for the next game is 152 last hits by minute 20",
-        "landing.alt.chart": "Last hits by minute: 58, 156 and 241 against the pro median",
-        "landing.alt.goals": "Spectre goals: last hits at 10, 20 and 30 minutes and Radiance done, deaths in progress",
+        "landing.alt.match": "Match page: Spectre, loss 5/8/22, goal for the next game is no more than 4 deaths; "
+                             "last hits at 10 and 20 min below the pro median",
+        "landing.alt.chart": "Last hits by minute: 42, 108 and 212 against the pro median",
+        "landing.alt.goals": "Spectre goals: last hits at 10, 20 and 30 minutes done, Radiance and deaths in progress",
         "landing.steps": "Getting started",
         "landing.step1": "Turn on Expose Public Match Data in Dota 2",
         "landing.step2": "Sign in with Steam — your password never reaches us",

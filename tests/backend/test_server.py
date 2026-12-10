@@ -853,12 +853,19 @@ class TestAccount(ServerCase):
         landing._cache.clear()
 
     def real_example_match(self):
+        """Настоящий матч примера из живого файла игрока (фикстура): тот же, что на снимках главной."""
         from server import landing
-        aid = landing.EXAMPLE["account_id"]
-        with open(os.path.join(os.path.dirname(__file__), "..", "..", "docs", "data", "p%d.json" % aid), encoding="utf-8") as f:
-            snap = json.load(f)
-        self.assertEqual(snap["account_id"], aid)
-        return next(m for m in snap["matches"] if m["id"] == landing.EXAMPLE["match_id"])
+        path = os.path.join(os.path.dirname(__file__), "..", "fixtures", "match_%d.json" % landing.EXAMPLE["match_id"])
+        with open(path, encoding="utf-8") as f:
+            m = json.load(f)["match"]
+        self.assertEqual(m["id"], landing.EXAMPLE["match_id"])
+        return m
+
+    def test_landing_example_shows_a_mistake(self):
+        # решение владельца 10.12: пример разбора — матч, где тренер нашёл ошибку, а не чистая победа
+        m = self.real_example_match()
+        self.assertIn("bad", {f["sev"] for f in m["flags"]})
+        self.assertFalse(m["win"])
 
     def test_landing_example_link_only_to_open_profile(self):
         from server import landing
