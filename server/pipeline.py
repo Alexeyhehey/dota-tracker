@@ -24,6 +24,8 @@ ANCHOR = ("mmr_anchor", "anchor_time", "mmr_per_game", "mmr_target")
 FIRST_FETCH = 60  # первый sync нового игрока качает подробности не больше стольких матчей (config.json → max_fetch)
 EVENTS_KEEP = 90 * 86400  # synced/analyzed старше — удаляются ночью (последнее событие игрока остаётся)
 METER = os.path.join(ROOT, "server", "od_meter.py")
+OD_COOLDOWN = "od-cooldown.json"  # = tracker/od.COOLDOWN_FILE: пауза после упрямого 429, {"until": unix, ...}
+PAUSE_MARGIN = 30  # задача после паузы OpenDota встаёт в очередь чуть позже её конца
 
 
 player_dir = accounts.player_dir  # один на весь сервер; имя здесь — для старых вызовов pipeline.player_dir
@@ -157,8 +159,24 @@ def spawn(cfg, path, args, env, timeout):
     if r.returncode:
         if refused and prio is not None:  # упал на бюджете (признак od_meter), а не на чём-то ещё
             raise jobs.Defer(budget.next_day(prio), budget.REASON)
+        until = od_pause(cache)
+        if until and "OpenDota" in (r.stderr or "") + (r.stdout or ""):
+            # 429 и пауза OpenDota — не сбой скрипта: задача ждёт конца паузы без попытки очереди (раньше пять
+            # таких «попыток» за час переводили catalog_refresh в failed); сделанное скрипт сохранил сам
+            raise jobs.Defer(until + PAUSE_MARGIN, "пауза OpenDota до %s UTC"
+                             % time.strftime("%d.%m %H:%M", time.gmtime(until)))
         raise RuntimeError("%s: %s" % (os.path.basename(path), (r.stderr or r.stdout).strip()[-400:]))
     return r.stdout
+
+
+def od_pause(cache, now=None):
+    """Конец идущей паузы OpenDota по файлу tracker/od в кэше сервера; паузы нет или файл битый — None."""
+    try:
+        with open(os.path.join(cache, OD_COOLDOWN), encoding="utf-8") as f:
+            until = float(json.load(f).get("until") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    return int(until) if until > (now if now is not None else time.time()) else None
 
 
 def run(cfg, account_id, script, args=(), timeout=900, keys=False):

@@ -79,8 +79,10 @@ class CacheTest(unittest.TestCase):
             self.assertEqual([], os.listdir(tmp))
 
 
-def limit_error(url, left=None):
+def limit_error(url, left=None, retry_after=None):
     headers = {"X-Rate-Limit-Remaining-Day": str(left)} if left is not None else {}
+    if retry_after is not None:
+        headers["Retry-After"] = retry_after
     return urllib.error.HTTPError(url, 429, "Too Many Requests", headers, io.BytesIO(b'{"error":"limit"}'))
 
 
@@ -96,9 +98,23 @@ class LimitTest(unittest.TestCase):
             self.addCleanup(patcher.stop)
         self.cooldown = os.path.join(self.tmp.name, od.COOLDOWN_FILE)
 
-    def refuse(self, left=None):
+    def refuse(self, left=None, retry_after=None):
         return patch.object(od.urllib.request, "urlopen", side_effect=lambda req, timeout=0: (_ for _ in ()).throw(
-            limit_error(req.full_url, left)))
+            limit_error(req.full_url, left, retry_after)))
+
+    def test_retry_after_sets_the_pause_within_bounds(self):
+        import email.utils
+        http_date = email.utils.formatdate(time.time() + 600, usegmt=True)
+        for header, expect in (("300", 300), ("5", od.COOLDOWN_MIN), ("999999", od.COOLDOWN_MAX),
+                               (http_date, 600), ("чепуха", od.COOLDOWN_BASE), ("²", od.COOLDOWN_BASE)):
+            with self.subTest(header=header):
+                if os.path.exists(self.cooldown):
+                    os.unlink(self.cooldown)
+                with self.refuse(retry_after=header):
+                    with self.assertRaises(od.OpenDotaLimit):
+                        od._req(od.API + "matches/1")
+                with open(self.cooldown, encoding="utf-8") as f:
+                    self.assertAlmostEqual(time.time() + expect, json.load(f)["until"], delta=5)
 
     def test_stubborn_429_raises_once_and_starts_cooldown(self):
         with self.refuse() as urlopen:

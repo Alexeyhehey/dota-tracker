@@ -368,6 +368,74 @@ class TestMeter(DbCase):
         self.assertEqual(budget.used(self.db), 10)
 
 
+    PAUSED = ("import sys\nsys.path.insert(0, %r)\nimport od\ntry:\n    od._start_cooldown({})\n"
+              "except od.OpenDotaLimit as e:\n    sys.exit('каталог не собран до конца: %%s' %% e)\n"
+              % os.path.join(pipeline.ROOT, "tracker"))
+
+    def env(self):
+        return dict({k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TEMP", "TMP") if os.environ.get(k)},
+                    PYTHONIOENCODING="utf-8")
+
+    def test_opendota_pause_defers_catalog_until_it_ends_without_attempt(self):
+        """429 посреди сборки каталога: задача ждёт конца паузы OpenDota, а не тратит попытку очереди (раньше пять
+        «попыток» за час переводили catalog_refresh в failed, и каталог на сервере оставался старым)."""
+        import threading
+        path = self.script(self.PAUSED)
+        stop = threading.Event()
+        caught = []
+
+        def run_catalog(cfg):
+            stop.set()  # рабочий поток выйдет после этой задачи
+            try:
+                return pipeline.spawn(cfg, path, [], self.env(), 60)
+            except jobs.Defer as d:
+                caught.append(d)
+                raise
+        job_id = jobs.enqueue(self.db, "catalog_refresh", "weekly")
+        jobs.worker(self.cfg.db, pipeline.handlers(self.cfg, run_catalog=run_catalog), stop)
+        until = pipeline.od_pause(os.path.join(self.cfg.data, "_cache"))
+        self.assertIsNotNone(until)  # настоящий tracker/od записал паузу туда, где её ищет сервер
+        self.assertEqual(len(caught), 1)
+        self.assertIn("пауза OpenDota", caught[0].reason)
+        row = self.db.execute("SELECT state, attempts, run_at, error FROM jobs WHERE id=?", (job_id,)).fetchone()
+        self.assertEqual((row["state"], row["attempts"]), ("queued", 0))
+        self.assertEqual(row["run_at"], until + pipeline.PAUSE_MARGIN)
+        self.assertIn("пауза OpenDota", row["error"])
+
+    def test_unrelated_failure_during_pause_is_a_failure(self):
+        cache = os.path.join(self.cfg.data, "_cache")
+        os.makedirs(cache, exist_ok=True)
+        with open(os.path.join(cache, pipeline.OD_COOLDOWN), "w", encoding="utf-8") as f:
+            json.dump({"until": time.time() + 900, "strikes": 1}, f)
+        path = self.script("raise ValueError('битый конфиг')\n")
+        with self.assertRaises(RuntimeError) as ctx:
+            pipeline.spawn(self.cfg, path, [], self.env(), 60)
+        self.assertNotIsInstance(ctx.exception, jobs.Defer)
+
+    def test_failure_after_pause_ended_is_a_failure(self):
+        """Пауза уже кончилась: падение с текстом про OpenDota — обычная попытка очереди, а не новая отсрочка."""
+        cache = os.path.join(self.cfg.data, "_cache")
+        os.makedirs(cache, exist_ok=True)
+        with open(os.path.join(cache, pipeline.OD_COOLDOWN), "w", encoding="utf-8") as f:
+            json.dump({"until": time.time() - 5, "strikes": 1}, f)
+        path = self.script("import sys\nsys.exit('OpenDota: лимит запросов исчерпан')\n")
+        with self.assertRaises(RuntimeError) as ctx:
+            pipeline.spawn(self.cfg, path, [], self.env(), 60)
+        self.assertNotIsInstance(ctx.exception, jobs.Defer)
+
+    def test_od_pause_reads_only_running_pause(self):
+        with tempfile.TemporaryDirectory() as cache:
+            self.assertIsNone(pipeline.od_pause(cache))
+            path = os.path.join(cache, pipeline.OD_COOLDOWN)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"until": 1000.5}, f)
+            self.assertIsNone(pipeline.od_pause(cache, now=1001))
+            self.assertEqual(pipeline.od_pause(cache, now=999), 1000)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("{битый")
+            self.assertIsNone(pipeline.od_pause(cache, now=0))
+
+
 class TestBetaApi(ServerCase):
     def setUp(self):
         super().setUp()
