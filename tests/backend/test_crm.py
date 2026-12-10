@@ -338,9 +338,10 @@ class TestHttp(ServerCase):
     def test_guest_visits_counted_without_address(self):
         self.srv.cfg.trust_proxy = True
         for ip in ("203.0.113.9", "198.51.100.7"):
-            self.assertEqual(self.req("/", headers={**self.UA, "X-Real-IP": ip,
-                                                    "Referer": "https://www.youtube.com/watch?v=1"})[0], 200)
-        self.assertEqual(self.req("/terms?utm_source=tg", headers={**self.UA, "X-Real-IP": "203.0.113.9"})[0], 200)
+            status, r, _ = self.req("/", headers={**self.UA, "X-Real-IP": ip, "Referer": "https://www.youtube.com/watch?v=1"})
+            self.assertEqual((status, r.getheader("Set-Cookie")), (200, None))  # политика: для счёта cookie нет
+        status, r, _ = self.req("/terms?utm_source=tg", headers={**self.UA, "X-Real-IP": "203.0.113.9"})
+        self.assertEqual((status, r.getheader("Set-Cookie")), (200, None))
         self.assertEqual(self.wait_visits(3), 3)
         rows = sorted(tuple(r) for r in self.db.execute("SELECT section, ref, utm, n FROM visits"))
         self.assertEqual(rows, [("/", "youtube.com", "", 1), ("/", "youtube.com", "", 1), ("/terms", "", "tg", 1)])

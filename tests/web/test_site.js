@@ -1775,18 +1775,31 @@ test("Условия и конфиденциальность: ru и en, верс
   assert.match(t.viewLegal("privacy").textContent, /Public profile[^]*open to everyone/);
 });
 
-test("Политика (версия 2026-12-10): события по аккаунту, заметки админа, гости без cookie, срок 48 ч и 90 дней — ru и en", () => {
+test("Политика (версия 2026-12-10): события по аккаунту, заметки админа, гости без cookie для счёта, срок 48 ч и 90 дней — ru и en", () => {
   const t = beta();
   assert.equal(t.TERMS_VERSION, "2026-12-10");
   const ru = t.viewLegal("privacy").textContent;
-  assert.match(ru, /События по твоему аккаунту[^]*Видит их только администратор[^]*Заметки администратора[^]*Гости сайта[^]*не ставим cookie[^]*через 48 часов[^]*Global Privacy Control/);
+  assert.match(ru, /События по твоему аккаунту[^]*Видит их только администратор[^]*Заметки администратора[^]*Гости сайта[^]*cookie для счёта визитов не ставятся[^]*через 48 часов[^]*Global Privacy Control/);
   assert.match(ru, /Чего мы не собираем[^]*IP-адреса[^]*Рекламы, сторонней аналитики/);
   assert.match(ru, /включая события и заметки администратора[^]*События по аккаунту хранятся 90 дней/);
   assert.doesNotMatch(ru, /Обезличенные события|Сырые события/);
+  // сервер ставит гостю cookie lang (?lang= и переключатель), join (/join/<код>) и login_* (вход через Steam):
+  // политика их называет и не обещает «гостям cookie не ставятся»
+  assert.match(ru, /Гости сайта[^]*переключил язык[^]*ссылку-приглашение[^]*вход через Steam/);
+  assert.match(ru, /Cookie только рабочие: вход, выбранный язык[^]*код приглашения/);
+  assert.doesNotMatch(ru, /не ставим cookie|гостям при визите они не ставятся/);
+  // выключатель в клиенте не останавливает отметку связи клиента
+  assert.match(ru, /В клиенте можно выключить отправку событий[^]*Когда клиент выходил на связь, записывается всегда/);
+  assert.doesNotMatch(ru, /в клиенте их можно выключить/);
   t.useLang("en");
   const en = t.viewLegal("privacy").textContent;
-  assert.match(en, /Events on your account[^]*Only the administrator[^]*Administrator's notes[^]*Site visitors[^]*set no cookies[^]*48 hours[^]*Global Privacy Control/);
+  assert.match(en, /Events on your account[^]*Only the administrator[^]*Administrator's notes[^]*Site visitors[^]*no cookies are set to count visits[^]*48 hours[^]*Global Privacy Control/);
   assert.match(en, /including events and the administrator's notes[^]*Account events are kept for 90 days/);
+  assert.match(en, /Site visitors[^]*switching the language[^]*invite link[^]*Steam sign-in/);
+  assert.match(en, /Cookies are functional only: sign-in, the chosen language[^]*invite code/);
+  assert.doesNotMatch(en, /we set no cookies|visitors who aren't signed in get none/);
+  assert.match(en, /In the client you can turn off sending events[^]*When the client was last online is always recorded/);
+  assert.doesNotMatch(en, /in the client you can turn them off/);
 });
 
 test("Страницы /terms, /privacy и #/terms: маршрут по адресу, а хэш главнее", () => {
