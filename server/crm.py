@@ -59,6 +59,12 @@ def _forget(key):
         _seen["keys"].discard(key)
 
 
+def _busy(e):
+    """Только «база занята»: остальные OperationalError (нет таблицы или столбца) — настоящая поломка."""
+    text = str(e).lower()
+    return "locked" in text or "busy" in text
+
+
 def mark_user(db, user_id, kind, now=None):
     """Отметка «игрок был сегодня на сайте / в клиенте» (kind: site | client): одна запись в сутки."""
     now = int(now if now is not None else time.time())
@@ -70,7 +76,9 @@ def mark_user(db, user_id, kind, now=None):
         # имя столбца — из двух констант выше, не из запроса
         db.execute("INSERT INTO user_days(user_id, day, %s) VALUES (?, ?, 1) "
                    "ON CONFLICT(user_id, day) DO UPDATE SET %s=1" % (col, col), (user_id, now // DAY))
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as e:
+        if not _busy(e):
+            raise  # поломка схемы не должна молча обнулять сводку
         _forget(key)  # база занята дольше busy_timeout: отметка второстепенна, ответ не роняем — повтор потом
         return False
     return True
@@ -96,7 +104,9 @@ def touch_device(db, token_hash, version=None, now=None):
     try:
         db.execute("UPDATE devices SET last_seen=?, version=COALESCE(?, version) WHERE token_hash=?",
                    (now, version, token_hash))
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as e:
+        if not _busy(e):
+            raise
         _forget(key)  # база занята: как в mark_user
         return False
     return True
