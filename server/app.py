@@ -252,7 +252,7 @@ def status(db, account_id):
 
 
 def gsi_ok(db, u):
-    """Время первого матча с оверлеем (событие gsi_ok, иначе первый overlay_match в сырой статистике) или None:
+    """Когда клиент впервые увидел игру (событие gsi_ok: первый game_link или overlay_match; иначе первый overlay_match в сырой статистике) или None:
     шаг «Dota настроена» в кабинете."""
     t = db.execute("SELECT MIN(t) FROM events WHERE account_id=? AND kind='gsi_ok'", (u["account_id"],)).fetchone()[0]
     if t is None:
@@ -772,10 +772,11 @@ class Handler(BaseHTTPRequestHandler):
               else accounts.allow(db, "usage_dev:" + device, 60, 3600, now))
         if not ok:
             return self.too_often()
-        usage.record(db, u["id"], kind, props, now)
-        if kind == "overlay_match" and not db.execute("SELECT 1 FROM events WHERE account_id=? AND kind='gsi_ok' "
+        if kind != "game_link":  # связь с игрой — только отметка gsi_ok ниже, в сырую статистику не пишется
+            usage.record(db, u["id"], kind, props, now)
+        if kind in ("overlay_match", "game_link") and not db.execute("SELECT 1 FROM events WHERE account_id=? AND kind='gsi_ok' "
                                                       "LIMIT 1", (u["account_id"],)).fetchone():
-            pipeline.event(db, u["account_id"], "gsi_ok", now=now)  # первый матч с оверлеем: Dota настроена
+            pipeline.event(db, u["account_id"], "gsi_ok", now=now)  # клиент впервые увидел игру: Dota настроена
         self.json({"ok": True})
 
     def site_usage(self, db, now):

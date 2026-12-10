@@ -34,7 +34,7 @@ Ctrl+C останавливает). Тесты: `python -m unittest tests.test_s
 источнику идут по очереди.
 
 Статистика (`usage.py`): `POST /api/usage` (сайт, `Origin`; `visit`, `goal_shown`) и `POST /api/v1/client/usage`
-(токен устройства; `overlay_match`, `client_error`, `client_update`) принимают только виды и поля из `usage.KINDS`,
+(токен устройства; `overlay_match`, `client_error`, `client_update`, `game_link`) принимают только виды и поля из `usage.KINDS`,
 неизвестный вид — 400. `goal_check` после каждого сбора пишет `goal_result` (цель с сайта против следующего матча на
 том же герое). Ночью (после 02:00 UTC) — `usage_rollup` (вчерашнее в `usage_daily`, сырые события старше 90 дней
 удаляются) и `backup`. Страница оператора — `/admin` (только `role='admin'`, остальным 404).

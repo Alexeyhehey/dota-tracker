@@ -33,6 +33,7 @@ class Stats:
         self.spawn = spawn or self._thread
         self.lock = threading.Lock()
         self.matches = set()
+        self.linked = False  # сообщение «связь с игрой есть» уже поставлено в очередь в этом запуске
         self.errors = {}   # день -> сколько ошибок уже поставлено
 
     @staticmethod
@@ -55,6 +56,14 @@ class Stats:
         self.matches.add(match_id)
         return self._put({"kind": "overlay_match", "match_id": match_id, "version": self.version,
                           "picks": bool(picks), "winprob": bool(winprob)}, key="overlay:%d" % match_id)
+
+    def game_link(self):
+        """Клиент получил данные игры: Dota настроена (сервер ставит отметку шага «Настроить Dota»).
+        Один раз за запуск; False — отправка выключена или клиент не привязан, тогда повторить позже."""
+        if self.linked:
+            return True
+        self.linked = self._put({"kind": "game_link", "version": self.version}, key="game_link")
+        return self.linked
 
     def error(self, where, exc):
         """Ошибка в месте where (gsi, capture, render/draw, update); не больше 20 в сутки."""

@@ -41,10 +41,11 @@ KINDS = {
                       "picks": (_bool, False), "winprob": (_bool, False)},
     "client_error": {"version": (_match(VERSION), False), "place": (_enum("gsi", "capture", "draw", "update"), True),
                      "code": (_match(CODE), True)},
+    "game_link": {"version": (_match(VERSION), False)},  # клиент получил данные игры: Dota настроена
     "client_update": {"from": (_match(VERSION), False), "to": (_match(VERSION), True), "ok": (_bool, True)},
 }
 SITE_KINDS = ("visit", "goal_shown")
-CLIENT_KINDS = ("overlay_match", "client_error", "client_update")
+CLIENT_KINDS = ("overlay_match", "client_error", "client_update", "game_link")
 
 
 def clean(kind, data):

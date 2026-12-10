@@ -72,6 +72,7 @@ SAMPLE_PATH = os.path.join(paths.CACHE_DIR, "gsi_draft_sample.json")
 SAMPLE_MAX = 64 * 1024
 STALE_SEC = 35        # heartbeat GSI — 30 секунд, ещё 5 секунд на задержку
 POST_GAME_SEC = 30    # после конца игры окно ещё висит столько секунд
+LINK_RETRY_SEC = 60   # как часто повторять «данные игры пришли», пока сообщение не принято в очередь
 IDLE_AFTER_SEC = 900  # столько секунд без единого пакета GSI — Dota закрыта, матча нет
 
 RENDER_MS = 250       # цикл опроса модели; окно перерисовывается только при изменении кадра
@@ -294,8 +295,10 @@ class OverlayModel:
 
     def __init__(self, config=None, bench=None, levels=None, item_ru=None, last_goals=None, clock=time.monotonic,
                  const=None, draft_data=None, sample_path=SAMPLE_PATH, screen_draft=None, publisher=None,
-                 winprob_model=None, ender=None, catalog=None, me_refresh=None):
+                 winprob_model=None, ender=None, catalog=None, me_refresh=None, linker=None):
         self.clock = clock
+        self.linker = linker          # Stats.game_link в установленном клиенте: «данные игры пришли» — серверу
+        self._link_try = None         # когда linker звали в последний раз; None после успеха не трогаем
         self.winprob = winprob_model  # коэффициенты шанса победы; None — строки шанса нет
         self._reset_forecast()
         self.publisher = publisher    # publish_after_game в настоящем запуске; в тестах и демо — None
@@ -373,11 +376,24 @@ class OverlayModel:
         except Exception as exc:  # noqa: BLE001 — кривой пакет не должен ронять поток GSI и спамить stderr
             log_error("gsi", exc)
 
+    def _link(self):
+        """Первый пакет игры — сообщить серверу, что Dota настроена. Пока не принято (клиент не привязан,
+        отправка выключена) — повтор не чаще раза в LINK_RETRY_SEC; ошибка отправителя оверлею не мешает."""
+        if self.linker is None or (self._link_try is not None and self.clock() - self._link_try < LINK_RETRY_SEC):
+            return
+        self._link_try = self.clock()
+        try:
+            if self.linker():
+                self.linker = None
+        except Exception as exc:  # noqa: BLE001
+            log_error("gsi", exc)
+
     def _handle(self, state):
         with self.lock:
             stamp = (state.get("provider") or {}).get("timestamp")
             if isinstance(stamp, (int, float)) and self._provider_time is not None and stamp < self._provider_time:
                 return
+            self._link()
             key = relevant_key(state)
             if key == self._key:
                 self._update_screen_draft(state, self.match_id)
@@ -2054,7 +2070,8 @@ def main():
     me = client.me if client and not args.demo else None
     model = OverlayModel(screen_draft=screen_draft, publisher=publisher,
                          winprob_model=winprob.load() if chance_on else None,
-                         ender=ender, me_refresh=me.refresh if me else None)
+                         ender=ender, me_refresh=me.refresh if me else None,
+                         linker=client.stats.game_link if client and not args.demo else None)
     if model.book is not None:
         overlay_trace.emit("catalog", version=model.book.catalog.version, heroes=len(model.book.catalog.index["heroes"]))
     if me is not None:

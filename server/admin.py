@@ -549,7 +549,7 @@ def timeline(db, u, usage_rows, devs, notes, first):
             add(r["day"], "обновление клиента → %s%s" % (p.get("to", "?"), "" if p.get("ok") else " (сбой)"))
         elif r["kind"] in names:
             add(r["day"], names[r["kind"]])
-    ev = {"synced": "сбор матчей", "match_seen": "новый матч", "gsi_ok": "первый матч с оверлеем",
+    ev = {"synced": "сбор матчей", "match_seen": "новый матч", "gsi_ok": "Dota настроена",
           "analyzed": "разбор"}
     for r in db.execute("SELECT t, kind FROM events WHERE account_id=? AND t >= ?", (u["account_id"], first * DAY)):
         if r["kind"] in ev:
