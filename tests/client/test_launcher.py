@@ -187,12 +187,54 @@ class SecondLaunchTest(unittest.TestCase):
         def sleep(seconds):
             now[0] += seconds
 
-        self.assertTrue(launcher.show_running(windows, wait=5, clock=lambda: now[0], sleep=sleep))
+        self.assertTrue(launcher.show_running(windows, wait=5, clock=lambda: now[0], sleep=sleep, ask=lambda: False))
         self.assertEqual(len(calls), 3)
         now[0], calls[:] = 0.0, []
         self.assertFalse(launcher.show_running(lambda: calls.append(1) or [], wait=1, clock=lambda: now[0],
-                                               sleep=sleep))
+                                               sleep=sleep, ask=lambda: False))
         self.assertEqual(len(calls), 5)  # 1 с по 0,25 с — и сдаёмся с сообщением
+
+    def test_hidden_window_is_asked_to_show_itself(self):
+        """Окно закрыто крестиком во время проверки обновлений (withdraw): видимого нет, лаунчер просит клиента
+        показать его, и как только клиент сделал deiconify — выводит вперёд. Раньше здесь был тупик."""
+        now, asks = [0.0], []
+
+        def ask():
+            asks.append(now[0])
+            return True
+
+        hidden, visible = [(3, "TkTopLevel", "DotaImprove", False)], [(3, "TkTopLevel", "DotaImprove", True)]
+        hidden_then_shown = iter([hidden, hidden, visible])
+        self.assertTrue(launcher.show_running(lambda: next(hidden_then_shown), wait=5, clock=lambda: now[0],
+                                               sleep=lambda s: now.__setitem__(0, now[0] + s), ask=ask))
+        self.assertEqual(len(asks), 1)  # событие подано один раз, дальше только ждём окно
+        # клиент ещё не завёл событие (запускается) — спрашиваем на каждом круге, пока не выйдет
+        tries, now[0] = [], 0.0
+        self.assertFalse(launcher.show_running(lambda: [], wait=0.5, clock=lambda: now[0],
+                                               sleep=lambda s: now.__setitem__(0, now[0] + s),
+                                               ask=lambda: tries.append(1) or False))
+        self.assertEqual(len(tries), 3)
+
+    @unittest.skipUnless(sys.platform == "win32", "именованные события Windows")
+    def test_show_event_reaches_the_client(self):
+        name = "Local\\DotaImproveShowWindowTest%d" % os.getpid()  # своё имя: не задеть настоящий клиент
+        self.assertFalse(launcher.ask_to_show(name))  # клиента нет — лаунчер покажет сообщение
+        signal = launcher.ShowSignal(name)
+        self.addCleanup(signal.close)
+        self.assertFalse(signal.poll())
+        self.assertTrue(launcher.ask_to_show(name))
+        self.assertTrue(signal.poll())
+        self.assertFalse(signal.poll())  # автосброс: одна просьба — один показ
+        signal.close()
+        self.assertFalse(signal.poll())
+
+    def test_message_box_stays_on_top(self):
+        calls = []
+        launcher.message_box("текст", 0x40, box=lambda *a: calls.append(a))
+        self.assertEqual(calls[0][:3], (0, "текст", "DotaImprove"))
+        self.assertEqual(calls[0][3] & (launcher.MB_TOPMOST | launcher.MB_SETFOREGROUND),
+                         launcher.MB_TOPMOST | launcher.MB_SETFOREGROUND)
+        self.assertEqual(calls[0][3] & 0xF0, 0x40)
 
     def test_message_text_follows_language_setting(self):
         with TemporaryDirectory() as root:

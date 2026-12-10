@@ -398,6 +398,7 @@ class Panel:
         self.window.update_idletasks()
         dark_title(self.window)
         root.after(300, lambda: dark_title(self.window))  # если рамка окна появилась позже первой попытки
+        self.show_signal = launcher.ShowSignal()  # второй клик по ярлыку просит показать окно, даже скрытое
         root.after(250, self.tick)
 
     # --- состояние ---
@@ -415,6 +416,14 @@ class Panel:
         view = panel_view(self.state())
         if view != self.drawn:
             self.draw(view)
+
+    def show(self):
+        """Показать окно по просьбе лаунчера: оно могло быть скрыто крестиком во время проверки обновлений —
+        игрок передумал закрывать. deiconify делает сам Tk, иначе он считал бы окно скрытым."""
+        self.close_requested = False
+        self.window.deiconify()
+        self.window.lift()
+        self.window.focus_force()
 
     def close(self):
         if self.client.checking:
@@ -650,6 +659,9 @@ class Panel:
 
     def tick(self):
         self.poll()
+        signal = getattr(self, "show_signal", None)  # заглушки окна в тестах его не заводят
+        if signal is not None and signal.poll():
+            self.show()
         if self.close_requested and not self.client.checking:
             self.root.destroy()
             return

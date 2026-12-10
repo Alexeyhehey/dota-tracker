@@ -103,6 +103,16 @@ class InstalledUpdateTest(unittest.TestCase):
         self.assertEqual(self.client.exit_code, launcher.RESTART)
         panel.root.destroy.assert_called_once()
 
+    def test_tick_shows_the_window_when_the_launcher_asks(self):
+        panel = SimpleNamespace(client=self.client, poll=Mock(), close_requested=False, idle=lambda: True, busy=False,
+                                gsi_status=None, root=Mock(), refresh=Mock(), tick=Mock(), profile=None, matchend=None,
+                                show=Mock(), show_signal=SimpleNamespace(poll=lambda: False))
+        installed.Panel.tick(panel)
+        panel.show.assert_not_called()
+        panel.show_signal.poll = lambda: True
+        installed.Panel.tick(panel)
+        panel.show.assert_called_once_with()
+
     def test_tick_retries_unsent_match_end_only_when_linked(self):
         panel = SimpleNamespace(client=self.client, poll=Mock(), close_requested=False, idle=lambda: True, busy=False,
                                 gsi_status=None, root=Mock(), refresh=Mock(), tick=Mock(), profile=None,
@@ -267,11 +277,14 @@ class PanelWindowTest(unittest.TestCase):
         self.addCleanup(self.destroy)
         for target, name, value in ((installed, "dota_configured", lambda *a, **k: False),
                                     (installed, "read_dota_files", lambda *a, **k: FILES_BAD),
-                                    (installed.Panel, "run_account", lambda panel, action: self.actions.append(action))):
+                                    (installed.Panel, "run_account", lambda panel, action: self.actions.append(action)),
+                                    # своё имя события: не перехватить просьбу «покажи окно» у настоящего клиента
+                                    (installed.launcher, "ShowSignal", lambda real=launcher.ShowSignal: real(self.signal_name))):
             patcher = unittest.mock.patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
         self.actions = []
+        self.signal_name = "Local\\DotaImproveShowWindowPanelTest%d" % id(self)
         self.panel = installed.Panel(self.tk_root, self.client, lambda: self.idle)
         self.panel.notes = {}
         self.panel.refresh()
@@ -346,3 +359,21 @@ class PanelWindowTest(unittest.TestCase):
         self.panel.refresh()
         self.press("restart")
         self.assertEqual(self.client.exit_code, launcher.RESTART)
+
+    def test_window_hidden_by_close_comes_back_on_second_launch(self):
+        """Крестик во время проверки обновлений прячет окно (withdraw); второй клик по ярлыку — событие лаунчера —
+        возвращает его, и закрытие отменяется: игрок передумал."""
+        self.client.checking = True
+        self.panel.close()
+        self.tk_root.update()
+        self.assertEqual(self.panel.window.state(), "withdrawn")
+        self.assertTrue(self.panel.close_requested)
+        self.assertTrue(launcher.ask_to_show(self.signal_name))
+        with unittest.mock.patch.object(self.panel.window, "focus_force"):  # фокус у игрока не отнимаем
+            self.panel.tick()
+        self.tk_root.update()
+        self.assertEqual(self.panel.window.state(), "normal")
+        self.assertFalse(self.panel.close_requested)
+        self.client.checking = False
+        self.panel.tick()  # проверка закончилась — окно не закрывается само
+        self.assertEqual(self.panel.window.state(), "normal")
