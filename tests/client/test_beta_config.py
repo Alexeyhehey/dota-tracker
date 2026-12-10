@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -329,6 +330,71 @@ class SetupScriptTest(unittest.TestCase):
             self.assertIn("DotaImprove %s is already installed" % version, out)
             self.assertEqual((home / "launcher.pyw").read_text(encoding="utf-8"), "old " + version)
             self.assertEqual(sorted(p.name for p in target.iterdir()), ["DotaImprove", "DotaImprove.lnk"])
+
+
+    @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    def test_setup_interrupted_between_renames_keeps_player_data(self):
+        # Обрыв после «DotaImprove -> .old-*», но до «.new -> DotaImprove»: папки DotaImprove нет.
+        # Следующий запуск берёт profile и state.json из копии и не удаляет её, пока данные не перенесены.
+        target = self.tmp / "оборвалась"
+        target.mkdir()
+        home = self.fake_install(target, "1.2.2", {"current": "1.2.2", "max_seq": 7, "install_id": "abc"})
+        home.rename(target / "DotaImprove.old-20261210-120000")
+        (target / "DotaImprove.old-20200101-000000" / "profile").mkdir(parents=True)  # ещё более старая, без лаунчера
+        (target / "DotaImprove.old-20200101-000000" / "profile" / "settings.json").write_text("{}", encoding="utf-8")
+        code, out = self.run_setup_out(self.serve(), target)
+        self.assertEqual(code, 0, out)
+        self.assertIn("damaged (DotaImprove is missing)", out)
+        self.assert_profile_kept(home)
+        state = json.loads((home / "state.json").read_text(encoding="utf-8"))
+        self.assertEqual((state["current"], state["max_seq"], state["install_id"]), ("1.2.3", 7, "abc"))
+        olds = sorted(p.name for p in target.iterdir() if p.name.startswith("DotaImprove.old-"))
+        self.assertEqual(olds, [])  # данные перенесены — копии больше не нужны
+
+    @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    def test_setup_puts_old_folder_back_when_new_one_cannot_take_its_place(self):
+        # Вторая попытка переименования не удалась: прежняя установка возвращается на место целой.
+        # Вместо 30 с ожидания — сразу ошибка: на месте DotaImprove.new стоит файл, Rename-Item падает.
+        target = self.tmp / "назад"
+        target.mkdir()
+        home = self.fake_install(target, "1.2.2", {"current": "1.2.2", "max_seq": 7, "install_id": "abc"})
+        script = self.tmp / "DotaImprove-Setup.cmd"
+        text = build_beta.setup_script(self.archive, self.serve(), "1.2.3")
+        text = text.replace("try { Rename-Item $new 'DotaImprove'; break }",
+                            "try { throw [IO.IOException]'test: new folder is locked' }")
+        self.assertIn("test: new folder is locked", text)
+        script.write_bytes(text.encode("utf-8"))
+        env = dict(os.environ, DOTAIMPROVE_TEST=str(target), DOTAIMPROVE_LANG="en")
+        done = subprocess.run(["cmd", "/c", str(script)], env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=180)
+        out = done.stdout.decode("ascii", "replace")
+        self.assertEqual(done.returncode, 1, out)
+        self.assertIn("test: new folder is locked", out)
+        self.assertEqual((home / "launcher.pyw").read_text(encoding="utf-8"), "old 1.2.2")
+        self.assert_profile_kept(home)
+        self.assertEqual(json.loads((home / "state.json").read_text(encoding="utf-8"))["install_id"], "abc")
+        self.assertEqual([p.name for p in target.iterdir() if p.name.startswith("DotaImprove.old-")], [])
+
+    @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    def test_setup_handles_unknown_and_huge_installed_versions(self):
+        # Лаунчер есть, а versions пуст: версию не узнать — ставим заново без «Version . is installed».
+        target = self.tmp / "без-версий"
+        target.mkdir()
+        home = self.fake_install(target, "1.2.2", {"current": "bad"})
+        shutil.rmtree(home / "versions" / "1.2.2")
+        code, out = self.run_setup_out(self.serve(), target)
+        self.assertEqual(code, 0, out)
+        self.assertIn("Could not tell which version is installed. Installing DotaImprove 1.2.3", out)
+        self.assertNotIn("Version . is", out)
+        self.assert_profile_kept(home)
+        # Номер больше int32 — это версия, а не ошибка установщика: битая установка чинится.
+        target = self.tmp / "огромная"
+        target.mkdir()
+        home = self.fake_install(target, "1.4294967296", missing=("runtime/python.exe",))
+        code, out = self.run_setup_out(self.serve(), target)
+        self.assertEqual(code, 0, out)
+        self.assertIn("damaged (runtime\\python.exe is missing)", out)
+        self.assertTrue((home / "runtime" / "python.exe").is_file())
 
 
 if __name__ == "__main__":

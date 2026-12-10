@@ -32,7 +32,10 @@
   сама). Старее вшитой или нет ключевого файла (`launcher.pyw`, `client.json`, `runtime\python(w).exe`,
   `versions\<current>\tracker\overlay.py`) → ставит заново с SHA-256: `profile\` КОПИРУЕТ в `.new`, пишет
   state.json (install_id, max_seq — прежние; current = вшитая; UTF-8 без BOM, иначе лаунчер пересоздаст state и
-  потеряет их), прежняя папка → `DotaImprove.old-<время>`, старше последней — удаляются.
+  потеряет их), прежняя папка → `DotaImprove.old-<время>`, старше последней — удаляются (копия с `profile\`
+  — только если profile перенесён). Провал `.new → DotaImprove` возвращает старую папку на место; нет
+  `DotaImprove` (обрыв между переименованиями) → profile и state.json берутся из новейшей `.old-*` с лаунчером.
+  Версии сравниваются строкой с дополнением нулями (без `[int]`: число > int32 роняло ветку «fix» в «other»).
 - При мьютексе лаунчера переустановку не начинает («закройте приложение»). В проверке сборки (`DOTAIMPROVE_TEST`)
   мьютекс берётся из `DOTAIMPROVE_TEST_MUTEX`, иначе живой клиент Лёши ломал бы тесты; `DOTAIMPROVE_LANG=en` —
   ASCII-вывод (труба PowerShell 5.1 — в OEM), `DOTAIMPROVE_TEST_NEED_MB` — проверка «нет места».
