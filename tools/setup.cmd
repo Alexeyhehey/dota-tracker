@@ -33,6 +33,7 @@ $T = @{
         have = 'DotaImprove {0} уже установлен. Обновляю ярлыки и запускаю.'
         fix = 'Установка повреждена (нет файла {0}). Ставлю DotaImprove {1} заново, настройки и вход сохранятся.'
         old = 'Установлена версия {0}. Ставлю DotaImprove {1}, настройки и вход сохранятся.'
+        unknown = 'Не удалось узнать установленную версию. Ставлю DotaImprove {0}, настройки и вход сохранятся.'
         get = 'Скачиваю DotaImprove {0}, около 15 МБ...'
         unpack = 'Распаковываю...'
         done = 'Готово. Ярлык DotaImprove лежит на рабочем столе и в меню «Пуск».'
@@ -51,6 +52,7 @@ $T = @{
         have = 'DotaImprove {0} is already installed. Updating shortcuts and starting it.'
         fix = 'The installation is damaged ({0} is missing). Reinstalling DotaImprove {1}; your settings and sign-in are kept.'
         old = 'Version {0} is installed. Installing DotaImprove {1}; your settings and sign-in are kept.'
+        unknown = 'Could not tell which version is installed. Installing DotaImprove {0}; your settings and sign-in are kept.'
         get = 'Downloading DotaImprove {0}, about 15 MB...'
         unpack = 'Unpacking...'
         done = 'Done. The DotaImprove shortcut is on the desktop and in the Start menu.'
@@ -69,13 +71,19 @@ $T = @{
 function Say($key) { Write-Host ($T[$key] -f $args) }
 
 function VersionKey($text) {
-    # «0.1.13» -> «00000.00001.00013»: строки сравниваются как версии; не версия -> $null
-    if ($text -notmatch '^\d+(\.\d+)*$') { return $null }
-    (($text -split '\.') | ForEach-Object { ([int]$_).ToString('00000') }) -join '.'
+    # «0.1.13» -> «000…000.000…001.000…013»: строки сравниваются как версии; не версия -> $null.
+    # Части дополняются нулями строкой, без [int]: число больше int32 не роняет установщик.
+    if ("$text" -notmatch '^\d+(\.\d+)*$') { return $null }
+    $parts = foreach ($part in ("$text" -split '\.')) {
+        $part = $part.TrimStart('0')
+        if ($part.Length -gt 20) { return $null }
+        $part.PadLeft(20, '0')
+    }
+    $parts -join '.'
 }
 
-function Read-State {
-    $path = Join-Path $dir 'state.json'
+function Read-State($from) {
+    $path = Join-Path $from 'state.json'
     try { return [IO.File]::ReadAllText($path) | ConvertFrom-Json } catch { return $null }
 }
 
@@ -129,14 +137,27 @@ $needMB = 200
 try {
     $state = $null
     $reason = $null
+    $src = $null    # откуда берём profile и state.json прежней установки
     if (Test-Path $dir) {
-        $state = Read-State
+        $src = $dir
+    } else {
+        # Прошлая установка оборвалась между переименованиями: DotaImprove уже в .old-*, а .new ещё не на месте.
+        # Данные игрока — в самой новой копии с лаунчером; без них игрок потерял бы вход, токен GSI и настройки.
+        $src = Get-ChildItem $base -Directory -Filter 'DotaImprove.old-*' -ErrorAction SilentlyContinue |
+            Where-Object { Test-Path (Join-Path $_.FullName 'launcher.pyw') } |
+            Sort-Object Name | Select-Object -Last 1 | ForEach-Object { $_.FullName }
+        if ($src) { $reason = 'fix'; $missing = 'DotaImprove' }
+    }
+    if ($src) { $state = Read-State $src }
+    if (Test-Path $dir) {
         $have = Installed-Version $state
         $missing = Missing-File $have
         if (-not (Test-Path (Join-Path $dir 'launcher.pyw'))) {
             $reason = $null    # папка без лаунчера — след прерванной установки: ставим как впервые
         } elseif ($missing) {
             $reason = 'fix'
+        } elseif (-not $have) {
+            $reason = 'unknown'    # лаунчер есть, а версии не найти: ставим заново
         } elseif ((VersionKey $have) -lt (VersionKey $version)) {
             $reason = 'old'
         } else {
@@ -148,6 +169,7 @@ try {
     } else {
         if ($reason -eq 'fix') { Say fix $missing $version }
         elseif ($reason -eq 'old') { Say old $have $version }
+        elseif ($reason -eq 'unknown') { Say unknown $version }
         if ($reason -and (App-Running)) { $why = 'running'; throw 'app is running' }
         if ($test -and $env:DOTAIMPROVE_TEST_NEED_MB) { $needMB = [double]$env:DOTAIMPROVE_TEST_NEED_MB }
         if ((Free-MB $base) -lt $needMB -or (Free-MB $env:TEMP) -lt $needMB) { $why = 'space'; throw "free < $needMB MB" }
@@ -174,24 +196,40 @@ try {
         Remove-Item $zip -Force
         # Данные игрока (вход, токен GSI, настройки, журналы) живут в profile: копируем, а не переносим —
         # оборвётся установка, прежняя папка останется целой. Копия старой папки — в DotaImprove.old-<время>.
-        $oldProfile = Join-Path $dir 'profile'
-        if (Test-Path $oldProfile) { Copy-Item $oldProfile (Join-Path $new 'profile') -Recurse -Force }
+        $carried = $false
+        if ($src) {
+            $oldProfile = Join-Path $src 'profile'
+            if (Test-Path $oldProfile) { Copy-Item $oldProfile (Join-Path $new 'profile') -Recurse -Force; $carried = $true }
+        }
         Save-State $state
         $stamp = 'DotaImprove.old-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+        $moved = $false
         # Антивирус проверяет свежие файлы и на секунды запрещает переименование: ждём до 30 с.
         if (Test-Path $dir) {
             for ($n = 1; ; $n++) {
-                try { Rename-Item $dir $stamp; break }
+                try { Rename-Item $dir $stamp; $moved = $true; break }
                 catch { if ($n -ge 60) { throw }; Start-Sleep -Milliseconds 500 }
             }
         }
-        for ($n = 1; ; $n++) {
-            try { Rename-Item $new 'DotaImprove'; break }
-            catch { if ($n -ge 60) { throw }; Start-Sleep -Milliseconds 500 }
+        try {
+            for ($n = 1; ; $n++) {
+                try { Rename-Item $new 'DotaImprove'; break }
+                catch { if ($n -ge 60) { throw }; Start-Sleep -Milliseconds 500 }
+            }
+        } catch {
+            # Новая папка не встала на место — возвращаем прежнюю, чтобы клиент запускался как раньше.
+            # Не вышло и это — следующий запуск найдёт данные игрока в .old-* (см. начало).
+            if ($moved) {
+                for ($n = 1; $n -le 20; $n++) {
+                    try { Rename-Item (Join-Path $base $stamp) 'DotaImprove'; break } catch { Start-Sleep -Milliseconds 500 }
+                }
+            }
+            throw
         }
-        # Старые копии копятся с каждой переустановкой: оставляем только последнюю.
+        # Старые копии копятся с каждой переустановкой: оставляем только последнюю. Копию с profile удаляем,
+        # только если данные игрока перенесены в новую установку: иначе это единственное место, где они есть.
         Get-ChildItem $base -Directory -Filter 'DotaImprove.old-*' -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -ne $stamp } |
+            Where-Object { $_.Name -ne $stamp -and ($carried -or -not (Test-Path (Join-Path $_.FullName 'profile'))) } |
             ForEach-Object { Remove-Item $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
     }
     $places = if ($test) { @($test) } else { 'Desktop', 'Programs' | ForEach-Object { [Environment]::GetFolderPath($_) } }

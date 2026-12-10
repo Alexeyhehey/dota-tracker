@@ -205,6 +205,14 @@ class SecondLaunchTest(unittest.TestCase):
                 json.dump({"lang": "ru"}, f)
             self.assertIn("уже запущен", launcher.text(root, "launch.running"))
 
+    def test_message_text_survives_odd_current_in_state(self):
+        # current числом или списком — не повод уронить сообщение об ошибке запуска
+        for current in (5, ["1.0.0"], {"v": 1}):
+            with TemporaryDirectory() as root:
+                with open(os.path.join(root, "state.json"), "w", encoding="utf-8") as f:
+                    json.dump({"current": current}, f)
+                self.assertIn("DotaImprove", launcher.text(root, "launch.running"))
+
     def test_installed_launcher_reads_dictionary_of_current_version(self):
         """В установке launcher.pyw лежит в корне без i18n.py рядом: словарь — из versions/<current>/tracker."""
         here = os.path.dirname(os.path.abspath(launcher.__file__))

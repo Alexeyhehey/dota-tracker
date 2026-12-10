@@ -235,12 +235,12 @@ def text(root, key, **params):
             current = json.load(f).get("current")
         if current and version_key(current):
             candidates.append(os.path.join(root, "versions", current, "tracker", "i18n.py"))
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, TypeError):
         pass
     try:
         with open(os.path.join(root, "profile", "settings.json"), encoding="utf-8") as f:
             setting = json.load(f).get("lang", "auto")
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, TypeError):
         setting = "auto"
     for path in candidates:
         if not os.path.isfile(path):

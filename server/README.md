@@ -15,6 +15,9 @@ Ctrl+C останавливает). Тесты: `python -m unittest tests.test_s
 - `DT_DB` — файл SQLite, по умолчанию `.cache/server/dota.db`.
 - `DT_DATA` — каталог снимков игроков, по умолчанию `.cache/server/data`.
 - `DT_ADMIN_STEAM_IDS` — SteamID64 админов через запятую.
+- `DT_DEV_LOGIN=1` — тестовый вход без Steam, только для локальной проверки. Сервер с ним не стартует (выход 2),
+  если `DT_HOST` не `127.0.0.1`/`::1`, `DT_BASE_URL` не localhost или задан `DT_TRUST_PROXY=1` (прокси и туннели
+  наружу запрещены); запросы с `Host` не из `DT_BASE_URL` получают 400 (защита от DNS rebinding).
 
 - `GROQ_API_KEY`, `GEMINI_API_KEY` — ключи разбора. Нет ключей — сервер готовит факты, и игрок разбирает катку
   своим ключом в браузере.
