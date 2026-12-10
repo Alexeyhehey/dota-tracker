@@ -101,8 +101,12 @@ class SetupScriptTest(unittest.TestCase):
         script.write_bytes(build_beta.setup_script(self.archive, url, "1.2.3").encode("utf-8"))
         env = dict(os.environ, DOTAIMPROVE_TEST=str(target))
         env.update({name.upper(): value for name, value in extra.items()})  # os.environ в Windows хранит имена заглавными
-        return subprocess.run(["cmd", "/c", str(script)], env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                              timeout=120).returncode
+        done = subprocess.run(["cmd", "/c", str(script)], env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=120)
+        if done.returncode:  # без вывода установщика падение теста на чужой машине не разобрать
+            print("установщик, код %d:" % done.returncode, (done.stdout + done.stderr)[-1500:].decode("utf-8", "replace"),
+                  file=sys.stderr)
+        return done.returncode
 
     def serve(self):
         class Quiet(http.server.SimpleHTTPRequestHandler):
