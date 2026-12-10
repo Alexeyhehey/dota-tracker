@@ -199,7 +199,7 @@ def page(db, now=None, base_url="", cfg=None):
 # ---------- мини-CRM: сводка, игроки, карточка ----------
 
 STAGES = (("login", "Вошёл"), ("consent", "Принял условия"), ("client", "Клиент привязан"),
-          ("match", "Первый матч разобран"), ("overlay", "Матч с оверлеем"), ("goal", "Цель выполнена"))
+          ("match", "Первый матч разобран"), ("overlay", "Dota настроена"), ("goal", "Цель выполнена"))
 STAGE_NAMES = dict(STAGES)
 STATUS_NAMES = {"new": "новый", "contacted": "написали", "active": "активный", "tester": "тестер",
                 "churned": "ушёл"}
