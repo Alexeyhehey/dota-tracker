@@ -74,11 +74,9 @@ function VersionKey($text) {
     # «0.1.13» -> «000…000.000…001.000…013»: строки сравниваются как версии; не версия -> $null.
     # Части дополняются нулями строкой, без [int]: число больше int32 не роняет установщик.
     if ("$text" -notmatch '^\d+(\.\d+)*$') { return $null }
-    $parts = foreach ($part in ("$text" -split '\.')) {
-        $part = $part.TrimStart('0')
-        if ($part.Length -gt 20) { return $null }
-        $part.PadLeft(20, '0')
-    }
+    # Длинная часть — до цикла: return внутри «$parts = foreach» не отменяет уже выведенные части.
+    if (("$text" -split '\.') | Where-Object { $_.TrimStart('0').Length -gt 20 }) { return $null }
+    $parts = foreach ($part in ("$text" -split '\.')) { $part.TrimStart('0').PadLeft(20, '0') }
     $parts -join '.'
 }
 
