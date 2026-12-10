@@ -486,6 +486,17 @@ header.top .who { color: var(--muted); font-size: 14px; min-width: 0; overflow: 
 header.top form.who { margin: 0; }
 header.top form.who button { font: inherit; font-size: 14px; padding: 4px 10px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--bg); color: var(--text); cursor: pointer; }
+header.top .cabinet { font-size: 14px; }
+header.top form.lang-switch { margin: 0 0 0 auto; }
+button.btn { font: inherit; font-weight: 600; cursor: pointer; }
+/* поле кода на /link: подпись над полем, поле во всю ширину, поле и кнопка не ниже 44 px */
+.code-form { max-width: 420px; }
+.code-form p { margin: 0 0 8px; }
+.code-form label { display: block; margin-bottom: 6px; }
+.code-form input { display: block; width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; }
+.code-form .btn, main form .btn { min-height: 44px; }
+.home-link a { display: inline-flex; align-items: center; min-height: 40px; }
 
 /* кабинет, шапка с аккаунтом, голосование на сервере */
 header.top .acct { margin-left: auto; display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -589,5 +600,6 @@ select.pos-select { font: inherit; padding: 6px 10px; border-radius: 8px; border
 /* телефон: цели нажатия не меньше 40 px (язык, ссылки рядом с кнопками) */
 @media (max-width: 600px) {
   .lang-btn { min-width: 44px; min-height: 40px; padding: 8px 12px; }
+  header.top .cabinet { display: inline-flex; align-items: center; min-height: 40px; }
   .panel .links a:not(.btn), .gate-foot a, .gate-foot button { display: inline-flex; align-items: center; min-height: 40px; }
 }

@@ -41,10 +41,12 @@ ADMIN_PLAYER_POST = re.compile(r"^/admin/players/(\d{1,10})/(status|note)$")
 CATALOG_PATH = re.compile(r"^/catalog/(v\d{1,6})/(index|heroes/\d{1,4})\.json$")
 JOIN_TTL = 7 * 86400  # столько код приглашения ждёт входа через Steam в cookie
 VOTE_VALUES = ("A", "B", "=")
+# куда вернуть после переключателя языка: только путь этого сайта (не //чужой.сайт и не /\чужой.сайт)
+BACK = re.compile(r"/(?![/\\])[^\s\\]{0,300}")
 WHO = '<!--who-->'  # место строки «Вы вошли как …» в шапке
-PAGE = ('<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">%s<title>DotaImprove</title>'
+PAGE = ('<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">%s<title>%s</title>'
         '<link rel="stylesheet" href="' + landing.STYLE + '"></head><body><header class="top"><a class="brand" href="/">DotaImprove</a>'
-        + WHO + '</header><main><h1>DotaImprove</h1>%s</main></body></html>')
+        + WHO + '%s</header><main><h1>DotaImprove</h1>%s</main></body></html>')
 SETUP_URL = landing.SETUP_URL
 GZIP_TYPES = ("text/", "application/json", "image/svg")
 # index.html ссылается на скрипт и стили относительно (так он работает и на GitHub Pages под /dota-tracker/). Под
@@ -134,29 +136,47 @@ class LazyDB:
             self.db = None
 
 
-def page(lang, head, body):
-    """Служебная страница сервера; внизу всегда ссылка «На главную» (вошедшего главная переводит в кабинет)."""
-    return PAGE % (lang, head, body + home_link(lang))
+def page(lang, head, body, title=None, back=None):
+    """Служебная страница сервера; внизу всегда ссылка «На главную» (вошедшего главная переводит в кабинет).
+    title — смысловая часть заголовка вкладки («… — DotaImprove»); back — адрес этой страницы: с ним в шапке
+    переключатель RU/EN (POST /api/lang вернёт игрока сюда же); "" — переключатель без адреса (вернёт по Referer)."""
+    full = "%s — DotaImprove" % html.escape(title) if title else "DotaImprove"
+    return PAGE % (lang, head, full, "" if back is None else lang_switch(lang, back), body + home_link(lang))
 
 
-def link_page(lang, name, shown):
+def lang_switch(lang, back):
+    """Переключатель RU/EN служебной страницы — без скрипта: форма POST /api/lang ставит ту же cookie lang, что
+    и переключатель сайта (её читает texts.pick), у вошедшего меняет и язык аккаунта, затем 303 назад на back.
+    back едет в адресе формы, а не скрытым полем: страница 404 одинакова для любого адреса (закрытый профиль
+    неотличим от несуществующего), поэтому там back пустой и возврат идёт по Referer."""
+    buttons = "".join('<button class="lang-btn" name="lang" value="%s" lang="%s" aria-pressed="%s">%s</button>' % (
+        code, code, "true" if code == lang else "false", code.upper()) for code in texts.LANGS)
+    action = "/api/lang" + ("?" + urllib.parse.urlencode({"back": back}) if back else "")
+    return '<form class="lang-switch" method="post" action="%s" role="group" aria-label="%s">%s</form>' % (
+        html.escape(action, quote=True), texts.tr(lang, "lang.label"), buttons)
+
+
+def link_page(lang, name, shown, back=None):
     """Подтверждение кода устройства; name — уже экранированное имя приложения."""
     return page(lang, "", '<p>%s</p><p class="muted">%s</p><form method="post" action="/api/device/approve">'
-                '<input type="hidden" name="code" value="%s"><button>%s</button></form>' % (
+                '<input type="hidden" name="code" value="%s"><button class="btn">%s</button></form>' % (
                     texts.tr(lang, "link.ask") % name, texts.tr(lang, "link.warn") % shown, shown,
-                    texts.tr(lang, "link.button")))
+                    texts.tr(lang, "link.button")), texts.tr(lang, "link.title"), back)
 
 
-def link_ask(lang, note="", value=""):
+def link_ask(lang, note="", value="", back=None):
     """Поле кода устройства. note — ошибка (с id="code-err"), value — введённое игроком: после ошибки не стирается.
-    Шрифт поля 16 px: мельче iOS приближает страницу при фокусе."""
+    Шрифт поля 16 px: мельче iOS приближает страницу при фокусе. required — пустую форму браузер не отправит
+    (а отправленную пустой сервер встретит той же ошибкой role="alert", что и неверный код)."""
     described = "code-hint code-err" if note else "code-hint"
-    return page(lang, "", '<form method="get" action="/link"><p><label for="code">%s</label> '
-                '<input id="code" name="code" value="%s" autocomplete="off" autocapitalize="characters" '
-                'spellcheck="false" maxlength="12" placeholder="XXXX-XXXX" aria-describedby="%s" '
-                'style="font-size:16px"> <button>%s</button></p><p class="muted" id="code-hint">%s</p></form>%s' % (
-                    texts.tr(lang, "link.enter"), html.escape(value[:12], quote=True), described,
-                    texts.tr(lang, "link.next"), texts.tr(lang, "link.hint"), note))
+    invalid = ' aria-invalid="true"' if note else ""
+    return page(lang, "", '<form class="code-form" method="get" action="/link"><p><label for="code">%s</label>'
+                '<input id="code" name="code" value="%s" required autocomplete="off" autocapitalize="characters" '
+                'spellcheck="false" maxlength="12" placeholder="XXXX-XXXX" aria-describedby="%s"%s '
+                'style="font-size:16px"></p><p class="muted" id="code-hint">%s</p>%s<p><button class="btn">%s</button>'
+                '</p></form>' % (
+                    texts.tr(lang, "link.enter"), html.escape(value[:12], quote=True), described, invalid,
+                    texts.tr(lang, "link.hint"), note, texts.tr(lang, "link.next")), texts.tr(lang, "link.title"), back)
 
 
 def error_note(text, ident="code-err"):
@@ -166,33 +186,36 @@ def error_note(text, ident="code-err"):
 
 def home_link(lang):
     """Тихая ссылка «На главную» под текстом служебной страницы: вошедшего главная переводит в кабинет."""
-    return '<p><a href="/">%s</a></p>' % texts.tr(lang, "nav.home")
+    return '<p class="home-link"><a href="/">%s</a></p>' % texts.tr(lang, "nav.home")
 
 
-def join_bad_page(lang):
+def join_bad_page(lang, back=None):
     """Ссылка приглашения не подошла (неизвестный, погашенный или неверный по виду код): объяснение, а не общий 404."""
-    return page(lang, "", "<p>%s</p>" % texts.tr(lang, "join.bad"))
+    return page(lang, "", "<p>%s</p>" % texts.tr(lang, "join.bad"), texts.tr(lang, "join.title"), back)
 
 
-def not_found_page(lang):
-    return page(lang, "", "<h2>%s</h2><p>%s</p>" % (texts.tr(lang, "notfound.h"), texts.tr(lang, "notfound.text")))
+def not_found_page(lang, back=None):
+    return page(lang, "", "<h2>%s</h2><p>%s</p>" % (texts.tr(lang, "notfound.h"), texts.tr(lang, "notfound.text")),
+                texts.tr(lang, "notfound.h"), back)
 
 
 def waiting_page(lang, error):
     return page(lang, '<meta http-equiv="refresh" content="10">', "<h2>%s</h2><p>%s</p>%s" % (
-        texts.tr(lang, "wait.h"), texts.tr(lang, "wait.text"), error))
+        texts.tr(lang, "wait.h"), texts.tr(lang, "wait.text"), error), texts.tr(lang, "wait.h"))
 
 
 def import_failed_page(lang, error):
     return page(lang, "", "<h2>%s</h2>%s<p>%s</p><p><a class=\"btn\" href=\"/auth/steam\">%s</a></p>" % (
-        texts.tr(lang, "fail.h"), error, texts.tr(lang, "fail.text"), texts.tr(lang, "fail.retry")))
+        texts.tr(lang, "fail.h"), error, texts.tr(lang, "fail.text"), texts.tr(lang, "fail.retry")),
+        texts.tr(lang, "fail.h"))
 
 
-def who(u, lang="ru"):
-    """Строка шапки «Вы вошли как …» с кнопкой выхода (обычная форма: работает и без скриптов)."""
-    return ('<span class="who">%s</span><form class="who" method="post" action="/api/logout">'
-            '<button>%s</button></form>' % (texts.tr(lang, "who") % html.escape(u["name"] or str(u["account_id"])),
-                                            texts.tr(lang, "logout")))
+def who(u, lang="ru", cabinet=True):
+    """Строка шапки «Вы вошли как …», ссылка в кабинет и кнопка выхода (обычная форма: работает и без скриптов)."""
+    link = '<a class="cabinet" href="/u/%d/">%s</a>' % (u["account_id"], texts.tr(lang, "nav.cabinet")) if cabinet else ""
+    return ('<span class="who">%s</span>%s<form class="who" method="post" action="/api/logout"><button>%s</button>'
+            '</form>' % (texts.tr(lang, "who") % html.escape(u["name"] or str(u["account_id"])), link,
+                         texts.tr(lang, "logout")))
 
 
 def device_code(raw):
@@ -519,7 +542,7 @@ class Handler(BaseHTTPRequestHandler):
         ext = os.path.splitext(path.rsplit("/", 1)[-1])[1].lower()
         if path.startswith(("/api/", "/admin/health")) or ext not in ("", ".html"):
             return self.send(404, b"not found\n")
-        self.send(404, not_found_page(self.lang()).encode(), TYPES[".html"], [("Cache-Control", "no-store")])
+        self.send(404, not_found_page(self.lang(), "").encode(), TYPES[".html"], [("Cache-Control", "no-store")])
 
     def cookie(self, name, value, max_age):
         c = f"{name}={value}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}"
@@ -610,13 +633,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self.not_found()
                 self.json(status(db, owner["account_id"]))
             elif url.path == "/link":
-                self.link(db, urllib.parse.parse_qs(url.query).get("code", [""])[0])
+                # пустое поле (?code=) — не то же, что заход без кода: parse_qs без keep_blank_values его теряет
+                self.link(db, urllib.parse.parse_qs(url.query, keep_blank_values=True).get("code", [None])[0])
             elif url.path == "/admin":
                 u = user_of(db, self.token("sid"), int(time.time()))
                 if u is None or u["role"] != "admin":
                     return self.not_found()  # страницу оператора чужим не показываем вовсе
-                body = page("ru", "", admin.page(db, base_url=self.server.cfg.base_url, cfg=self.server.cfg)
-                            ).replace(WHO, who(u))  # только по-русски
+                body = page("ru", "", admin.page(db, base_url=self.server.cfg.base_url, cfg=self.server.cfg),
+                            texts.tr("ru", "admin.title")).replace(WHO, who(u, cabinet=False))  # только по-русски
                 self.send(200, body.encode(), TYPES[".html"], [("Cache-Control", "no-store"),
                                                                 ("X-Robots-Tag", "noindex")])
             elif url.path == "/admin/players" or ADMIN_PLAYER.match(url.path):
@@ -656,7 +680,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.not_found()
         else:
             inner = admin.players_html(self.server.cfg, db, {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()})
-        body = page("ru", "", inner).replace(WHO, who(u))
+        body = page("ru", "", inner, texts.tr("ru", "admin.title")).replace(WHO, who(u, cabinet=False))
         self.send(200, body.encode(), TYPES[".html"], [("Cache-Control", "no-store"), ("X-Robots-Tag", "noindex")])
 
     def health(self, db):
@@ -683,7 +707,7 @@ class Handler(BaseHTTPRequestHandler):
         if row is None or row["used_by"] not in (None, u and u["id"]):
             # код неизвестен или погашен другим: не каркас «Тебя пригласили» (место всё равно не дадут), а объяснение
             lang = self.lang(u)
-            body = join_bad_page(lang)
+            body = join_bad_page(lang, self.path)
             if u is not None:
                 body = body.replace(WHO, who(u, lang))
             return self.send(404, body.encode(), TYPES[".html"], [("Cache-Control", "no-store")])
@@ -814,29 +838,35 @@ class Handler(BaseHTTPRequestHandler):
         code = device_code(self.token("login_device"))
         again = "/auth/steam?" + urllib.parse.urlencode({"lang": lang, **({"device": code} if code else {})})
         body = page(lang, "", '<p>%s</p><p><a class="btn" href="%s">%s</a></p>' % (
-            texts.tr(lang, "login.cancelled"), html.escape(again), texts.tr(lang, "login.again")))
+            texts.tr(lang, "login.cancelled"), html.escape(again), texts.tr(lang, "login.again")),
+            texts.tr(lang, "login.title"))
         self.send(403, body.encode(), TYPES[".html"], [("Cache-Control", "no-store")])
 
     def link(self, db, code):
-        """Страница подтверждения кода устройства; без входа — сначала вход."""
+        """Страница подтверждения кода устройства; без входа — сначала вход. code: None — заход без кода,
+        "" — отправлено пустое поле (та же ошибка role="alert", что у неверного кода, а не немая перезагрузка)."""
         now = int(time.time())
         u = user_of(db, self.token("sid"), now)
+        back = self.path
         if u is None:
-            code = device_code(code)
+            code = device_code(code or "")
             url = "/auth/steam" + ("?device=" + code if code else "")
             lang = self.lang()
+            title = texts.tr(lang, "link.title")
             if code:
-                body = page(lang, "", f'<p><a class="btn" href="{url}">{texts.tr(lang, "link.login")}</a></p>')
+                body = page(lang, "", f'<p><a class="btn" href="{url}">{texts.tr(lang, "link.login")}</a></p>',
+                            title, back)
             else:  # без кода вход ничего не привяжет: объясняем, откуда берётся эта страница
-                body = page(lang, "", "<p>%s</p>" % texts.tr(lang, "link.guest"))
+                body = page(lang, "", "<p>%s</p>" % texts.tr(lang, "link.guest"), title, back)
             return self.send(200, body.encode(), TYPES[".html"], [("Cache-Control", "no-store")])
         row = devices.pending(db, code, now) if code else None
         lang = self.lang(u)
         if row is None:
-            note = error_note(texts.tr(lang, "link.notfound")) if code else ""
-            return self.send(200, link_ask(lang, note, code).replace(WHO, who(u, lang)).encode(), TYPES[".html"])
+            note = "" if code is None else error_note(texts.tr(lang, "link.notfound" if code.strip() else "link.empty"))
+            return self.send(200, link_ask(lang, note, code or "", back).replace(WHO, who(u, lang)).encode(),
+                             TYPES[".html"])
         shown = row["user_code"][:4] + "-" + row["user_code"][4:]
-        body = link_page(lang, html.escape(row["name"] or "Dota Tracker"), shown)
+        body = link_page(lang, html.escape(row["name"] or "Dota Tracker"), shown, back)
         self.send(200, body.replace(WHO, who(u, lang)).encode(), TYPES[".html"])
 
     def bearer(self):
@@ -1020,8 +1050,8 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 db.close()
         if path not in ("/api/logout", "/api/sync", "/api/device/approve", "/api/device/revoke", "/api/vote",
-                        "/api/me/export", "/api/me/delete", "/api/me/undelete", "/api/me/consent", "/admin/invites"
-                        ) and not ADMIN_PLAYER_POST.match(path):
+                        "/api/me/export", "/api/me/delete", "/api/me/undelete", "/api/me/consent", "/admin/invites",
+                        "/api/lang") and not ADMIN_PLAYER_POST.match(path):
             return self.not_found()
         db = dbm.connect(self.server.cfg.db)
         try:
@@ -1031,6 +1061,21 @@ class Handler(BaseHTTPRequestHandler):
                 if self.headers.get("Content-Type", "").startswith("application/x-www-form-urlencoded"):
                     return self.send(303, headers=[("Location", "/"), self.cookie("sid", "", 0)])  # форма из шапки
                 return self.send(200, b'{"ok": true}', JSON, [self.cookie("sid", "", 0)])
+            if path == "/api/lang":  # переключатель RU/EN служебных страниц (форма, без скрипта)
+                data = self.body() or {}
+                code = data.get("lang", "")
+                if code not in texts.LANGS:
+                    return self.send(400, b"bad lang\n")
+                back = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("back", [""])[0]
+                if not back:  # страница 404: адрес возврата — из Referer, только этого же сайта
+                    ref = self.headers.get("Referer", "")
+                    if ref.startswith(self.server.cfg.base_url + "/"):
+                        back = ref[len(self.server.cfg.base_url):]
+                u = user_of(db, token, now)
+                if u is not None and u["lang"] != code:
+                    accounts.update_settings(db, u, {"lang": code})
+                return self.send(303, headers=[("Location", back if BACK.fullmatch(back) else "/"),
+                                               self.lang_cookie(code)])
             u = user_of(db, token, now)
             if u is None:
                 return self.send(401, b"login required\n")
@@ -1044,7 +1089,7 @@ class Handler(BaseHTTPRequestHandler):
                         u["account_id"], texts.tr(lang, "link.cabinet"))
                 else:
                     text = error_note(texts.tr(lang, "link.notfound"), "link-err")
-                body = page(lang, "", text).replace(WHO, who(u, lang))
+                body = page(lang, "", text, texts.tr(lang, "link.title")).replace(WHO, who(u, lang))
                 return self.send(200 if ok else 410, body.encode(), TYPES[".html"])
             if path == "/api/device/revoke":
                 data = self.body() or {}
