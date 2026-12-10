@@ -348,6 +348,14 @@ def dark_title(window):
         pass
 
 
+def dota_missing_note(roots):
+    """Что сказать игроку, когда Dota не нашлась: без Steam — поставить Steam; Steam есть — где искать Dota.
+
+    Путь в реестре остаётся и после удаления Steam, поэтому «Steam есть» — только если его папка на месте."""
+    steam = any(os.path.isdir(root) for root in roots)
+    return i18n.t("win.note.no_dota" if steam else "win.note.no_steam")
+
+
 class Panel:
     """Окно клиента на одном Canvas: три шага подключения, настройки панели, версия. Состояние -> panel_view ->
     draw; нажатия ловит один обработчик по списку областей self.hits. Настройки сохраняются сразу."""
@@ -539,9 +547,10 @@ class Panel:
     def setup_dota(self):
         port, token = self.client.settings["gsi_port"], self.client.gsi_token
         try:
-            dirs = gsi_setup.dota_dirs(gsi_setup.steam_roots())
+            roots = gsi_setup.steam_roots()
+            dirs = gsi_setup.dota_dirs(roots)
             if not dirs:
-                self.dota_ok, self.notes["dota"] = None, None
+                self.dota_ok, self.notes["dota"] = None, dota_missing_note(roots)
                 return
             gsi_setup.install(dirs, port, token)
             self.dota_ok = dota_configured(port, token, dirs)
