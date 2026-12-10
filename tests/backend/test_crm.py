@@ -114,6 +114,27 @@ class TestVisits(DbCase):
         crm.prune(self.db, NOW + 2 * DAY)  # повтор ничего не теряет
         self.assertEqual(self.db.execute("SELECT uniques FROM traffic_daily WHERE kind='all'").fetchone()[0], 1)
 
+    def test_late_visit_keeps_salt_and_rolled_up_day(self):
+        """Поток взял время до полуночи, а записал после смены суток: соль не откатывается (и после перезапуска),
+        визит идёт в текущие сутки; строка прошлых суток, появившаяся после свёртки, прибавляется к сводке."""
+        for i in range(3):
+            crm.count_visit(self.db, "/", "203.0.113.%d" % i, "UA", "", "", "x", now=NOW)
+        crm.count_visit(self.db, "/", "198.51.100.1", "UA", "", "", "x", now=(TODAY + 1) * DAY)  # первый хит суток
+        salt = self.db.execute("SELECT value FROM kv WHERE key='visit_salt'").fetchone()[0]
+        for restart in (False, True):
+            if restart:
+                crm._salts.clear()  # перезапуск процесса: соль есть только в kv
+            crm.count_visit(self.db, "/", "203.0.113.0", "UA", "", "", "x", now=(TODAY + 1) * DAY - 1)
+            self.assertEqual(self.db.execute("SELECT value FROM kv WHERE key='visit_salt'").fetchone()[0], salt)
+        self.assertEqual([r[0] for r in self.db.execute("SELECT DISTINCT day FROM visits")], [TODAY + 1])
+        self.assertEqual(tuple(self.db.execute("SELECT SUM(n), COUNT(DISTINCT hash) FROM visits").fetchone()), (3, 2))
+        # INSERT прошлых суток ждал блокировку, пока другой поток сворачивал сутки: сводка не затирается
+        self.db.execute("INSERT INTO visits(day, hash, section) VALUES (?, 'late', '/')", (TODAY,))
+        crm.prune(self.db, NOW + DAY)
+        self.assertEqual(tuple(self.db.execute("SELECT visits, uniques FROM traffic_daily WHERE day=? AND kind='all'",
+                                               (TODAY,)).fetchone()), (4, 4))
+        self.assertEqual(self.db.execute("SELECT value FROM kv WHERE key='visit_salt'").fetchone()[0], salt)
+
     def test_rollup_job_prunes_visits(self):
         crm.count_visit(self.db, "/", "203.0.113.9", "UA", "", "", "x", now=NOW)
         usage.rollup(self.cfg, self.db, now=NOW + DAY)

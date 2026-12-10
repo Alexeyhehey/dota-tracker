@@ -157,30 +157,34 @@ def countable(headers):
 
 
 def _salt(db, day):
-    """Соль суток: из памяти, иначе из kv; новые сутки — новая соль, прошлые сутки свёрнуты и стёрты."""
+    """(день, соль) текущих суток: из памяти, иначе из kv; новые сутки — новая соль, прошлые сутки свёрнуты и стёрты.
+    Соль назад не откатывается: запрос, взявший время до полуночи, а соль — после смены суток, получает текущие
+    сутки (иначе kv получил бы соль прошлого дня, следующий хит — ещё одну новую, и уникальные дня удвоились бы)."""
     path = _db_path(db)
     with _lock:
         hit = _salts.get(path)
-    if hit and hit[0] == day:
-        return hit[1]
+    if hit and hit[0] >= day:
+        return hit
     db.execute("BEGIN IMMEDIATE")
     try:
         row = db.execute("SELECT value FROM kv WHERE key='visit_salt'").fetchone()
         stored = json.loads(row[0]) if row else {}
-        if stored.get("day") == day and isinstance(stored.get("salt"), str):
-            salt = stored["salt"]
+        if type(stored.get("day")) is int and stored["day"] >= day and isinstance(stored.get("salt"), str):
+            hit = (stored["day"], stored["salt"])
         else:
-            salt = secrets.token_hex(16)
+            hit = (day, secrets.token_hex(16))
             db.execute("INSERT INTO kv(key, value) VALUES ('visit_salt', ?) ON CONFLICT(key) DO UPDATE SET "
-                       "value=excluded.value", (json.dumps({"day": day, "salt": salt}),))
+                       "value=excluded.value", (json.dumps({"day": hit[0], "salt": hit[1]}),))
             _rollover(db, day)
         db.execute("COMMIT")
     except BaseException:
         db.execute("ROLLBACK")
         raise
     with _lock:
-        _salts[path] = (day, salt)
-    return salt
+        cur = _salts.get(path)
+        if cur is None or cur[0] <= hit[0]:
+            _salts[path] = hit
+    return hit
 
 
 def visit_key(salt, addr, ua):
@@ -190,39 +194,41 @@ def visit_key(salt, addr, ua):
 def count_visit(db, sec, addr, ua, referer, query, own_host, now=None):
     """Хит каркаса сайта гостем: одна строка visits на (сутки, ключ, раздел), повторы увеличивают n."""
     now = int(now if now is not None else time.time())
-    day = now // DAY
-    key = visit_key(_salt(db, day), addr, ua)
+    day, salt = _salt(db, now // DAY)
     db.execute("INSERT INTO visits(day, hash, section, ref, utm, n) VALUES (?, ?, ?, ?, ?, 1) "
                "ON CONFLICT(day, hash, section) DO UPDATE SET n = visits.n + 1",
-               (day, key, sec, referrer(referer, own_host), utm_of(query)))
+               (day, visit_key(salt, addr, ua), sec, referrer(referer, own_host), utm_of(query)))
 
 
 def _rollover(db, today):
-    """Внутри транзакции: сырые визиты прошлых суток → traffic_daily, сами строки удаляются."""
+    """Внутри транзакции: сырые визиты прошлых суток → traffic_daily (прибавлением: если за свёрнутые сутки
+    вдруг появилась строка, сводка не затирается), сами строки удаляются."""
     days = [r[0] for r in db.execute("SELECT DISTINCT day FROM visits WHERE day < ?", (today,)).fetchall()]
     for day in days:
-        db.execute("DELETE FROM traffic_daily WHERE day=?", (day,))
         rows = [("all", "") + tuple(db.execute(
             "SELECT SUM(n), COUNT(DISTINCT hash) FROM visits WHERE day=?", (day,)).fetchone())]
         for kind, col in (("section", "section"), ("ref", "ref"), ("utm", "utm")):
             rows += [(kind,) + tuple(r) for r in db.execute(
                 "SELECT %s, SUM(n), COUNT(DISTINCT hash) FROM visits WHERE day=? GROUP BY %s" % (col, col), (day,))
                 if kind != "utm" or r[0]]
-        db.executemany("INSERT INTO traffic_daily(day, kind, key, visits, uniques) VALUES (?, ?, ?, ?, ?)",
-                       [(day,) + r for r in rows])
+        db.executemany("INSERT INTO traffic_daily(day, kind, key, visits, uniques) VALUES (?, ?, ?, ?, ?) "
+                       "ON CONFLICT(day, kind, key) DO UPDATE SET visits = traffic_daily.visits + excluded.visits, "
+                       "uniques = traffic_daily.uniques + excluded.uniques", [(day,) + r for r in rows])
     db.execute("DELETE FROM visits WHERE day < ?", (today,))
 
 
 def prune(db, now=None):
-    """Ночная уборка (usage_rollup): визиты прошлых суток свёрнуты, соль прошлых суток стёрта, user_days старше
-    90 дней удалены. Нужна, когда после полуночи гостей не было (иначе это делает первый визит суток)."""
+    """Ночная уборка (usage_rollup) и открытие /admin: визиты прошлых суток свёрнуты и стёрты, соль прошлых суток
+    стёрта, user_days старше 90 дней удалены. Нужна, когда после полуночи гостей не было (иначе свёртку делает первый
+    визит суток)."""
     now = int(now if now is not None else time.time())
     today = now // DAY
     db.execute("BEGIN IMMEDIATE")
     try:
         _rollover(db, today)
         row = db.execute("SELECT value FROM kv WHERE key='visit_salt'").fetchone()
-        if row and json.loads(row[0]).get("day") != today:
+        day = json.loads(row[0]).get("day") if row else None
+        if row and not (type(day) is int and day >= today):
             db.execute("DELETE FROM kv WHERE key='visit_salt'")
         db.execute("DELETE FROM user_days WHERE day < ?", (today - KEEP_DAYS,))
         db.execute("COMMIT")
@@ -230,7 +236,9 @@ def prune(db, now=None):
         db.execute("ROLLBACK")
         raise
     with _lock:
-        _salts.pop(_db_path(db), None)
+        hit = _salts.get(_db_path(db))
+        if hit and hit[0] < today:  # соль прошлых суток больше не нужна
+            _salts.pop(_db_path(db), None)
 
 
 # ---------- источник и статус ----------
