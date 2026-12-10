@@ -157,6 +157,16 @@ def goal_met(goal, nxt):
     return _num(t) and t <= target
 
 
+# Режимы игры с обычным темпом (копия rules.ORDINARY_MODES тренера; тест следит за совпадением). Матч особого режима
+# (Turbo и др.) хранится в снимке с ключом gm и целей не даёт: ни как «прошлая игра», ни как «следующая».
+ORDINARY_MODES = frozenset({0, 1, 2, 3, 4, 5, 8, 12, 13, 14, 16, 17, 22})
+
+
+def ordinary(m):
+    gm = m.get("gm")
+    return gm is None or gm in ORDINARY_MODES
+
+
 def goal_check(cfg, db, account_id, run=None, now=None):
     """Задача goal_check: для каждой пары «матч с целью → следующий матч на том же герое», сыгранной после
     регистрации и ещё не проверенной, пишет goal_result. Проверенные пары отмечаются в events (goal_checked)."""
@@ -168,7 +178,8 @@ def goal_check(cfg, db, account_id, run=None, now=None):
             snap = json.load(f)
     except (OSError, ValueError):
         return 0
-    matches = [m for m in snap.get("matches") or [] if isinstance(m, dict) and _int(m.get("id")) and _num(m.get("t"))]
+    matches = [m for m in snap.get("matches") or [] if isinstance(m, dict) and _int(m.get("id")) and _num(m.get("t"))
+               and ordinary(m)]
     matches.sort(key=lambda m: m["t"])
     done = {r[0] for r in db.execute("SELECT match_id FROM events WHERE account_id=? AND kind='goal_checked'",
                                      (account_id,))}

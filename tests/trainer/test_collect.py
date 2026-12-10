@@ -235,6 +235,68 @@ class CollectTest(unittest.TestCase):
         self.assertEqual((goals["lh30"]["value"], goals["lh30"].get("n")), (233.3, 3))
 
 
+TURBO = 23
+
+
+class GameModeTest(unittest.TestCase):
+    """Turbo и другие особые режимы не попадают в цели, флаги, сборку и позицию героя (ключ gm в матче)."""
+    collect = CollectTest.collect
+
+    def recent(self, mid, **kw):
+        return {**row(mid), "start_time": int(time.time()) - 3600 - mid, "lobby_type": 0, "game_mode": 22, **kw}
+
+    def test_list_asks_for_game_mode_and_turbo_match_stays_lite_without_detail_request(self):
+        self.assertIn("project=game_mode", collect.list_query(1))
+        out, _, requests = self.collect([self.recent(1), self.recent(2, game_mode=TURBO)],
+                                        {1: {**detail(1), "game_mode": 22, "start_time": self.recent(1)["start_time"]}})
+        by_id = {m["id"]: m for m in out["matches"]}
+        self.assertEqual(requests.count("matches/1"), 1)
+        self.assertNotIn("matches/2", requests)                # подробности Turbo не качаем: бюджет OpenDota общий
+        self.assertEqual((by_id[2]["gm"], by_id[2]["lite"]), (TURBO, True))
+        self.assertNotIn("gm", by_id[1])                       # у обычной игры ключа нет — файл не растёт
+
+    def test_old_detailed_record_gets_mode_from_the_list_without_refetch_and_leaves_goals(self):
+        def old(mid, buys, d):
+            m = collect.lite(self.recent(mid), {})
+            m.pop("lite")
+            m.update(parsed=True, dv=collect.DETAIL_VERSION, buys=buys, d=d, lh5=[10, 40, 60, 90, 120, 150], gpm=600,
+                     win=True, fetched=1)
+            return m
+        saved = [old(1, {"radiance": 18.0}, 3), old(2, {"radiance": 19.0}, 2),
+                 old(3, {"diffusal_blade": 4.7, "desolator": 8.0}, 12)]      # третий — Turbo, но в записи режима ещё нет
+        hero = {"67": {**HERO_CFG, "lane_role": 1}}
+        listing = [self.recent(1), self.recent(2), self.recent(3, game_mode=TURBO)]
+        cfg = {**CFG, "heroes": hero}
+        out, _, requests = self.collect(listing, {}, old=saved, cfg=cfg)
+        self.assertEqual([u for u in requests if u.startswith("matches/")], [])        # перекачки ради поля нет
+        by_id = {m["id"]: m for m in out["matches"]}
+        self.assertEqual(by_id[3]["gm"], TURBO)
+        self.assertEqual((by_id[3]["flags"], by_id[3]["rv"]), ([], rules.RULES_VERSION))
+        block = out["heroes"]["67"]
+        self.assertEqual(block["games"], 2)                                            # Turbo в цели не идёт
+        self.assertEqual(sorted(s["id"] for s in block["series"]), [1, 2])
+        self.assertNotEqual((block.get("build") or {}).get("core"), "diffusal_blade")
+
+    def test_refetched_match_takes_mode_from_match_details(self):
+        d = {**detail(1), "game_mode": TURBO}
+        out, refetched, _ = self.collect([row(1)], {1: d}, refetch={1})
+        self.assertEqual(refetched, {1})
+        self.assertEqual(out["matches"][0]["gm"], TURBO)
+        out, _, _ = self.collect([row(1)], {1: {**detail(1), "game_mode": 22}}, refetch={1})
+        self.assertNotIn("gm", out["matches"][0])
+
+    def test_catalog_pool_does_not_count_special_modes_and_old_records_without_mode_stay_ordinary(self):
+        self.assertTrue(rules.ordinary({}))                      # старые записи без gm — как раньше
+        self.assertTrue(rules.ordinary({"gm": 22}) and rules.ordinary({"gm": 1}) and rules.ordinary({"gm": 0}))
+        for gm in (23, 18, 11, 21, 20, 19, 24, 15, 99):
+            self.assertFalse(rules.ordinary({"gm": gm}), gm)
+        now = time.time()
+        rows = [{"hero_id": 67, "start_time": now - 100, "game_mode": TURBO, "lane_role": 1}] * 9 +                [{"hero_id": 8, "start_time": now - 100, "game_mode": 22, "lane_role": 1}]
+        with patch.object(collect.catalog_pack, "load_current", return_value=("f", {"version": "v1", "heroes": {"67": {}, "8": {}}})),                 patch.object(collect.catalog_pack, "load_hero", side_effect=lambda f, h: {"hero_id": h, "roles": {}}),                 patch.object(collect.catalog_pack, "hero_config", return_value=({}, None)):
+            _, heroes, _ = collect.catalog_pool({"players": [PLAYER]}, "root", listing={1: rows})
+        self.assertEqual(list(heroes), ["8"])
+
+
 class BenchTest(unittest.TestCase):
     def test_fallback_role_and_nulls_are_used_in_compiled_flags(self):
         row = {"hero_id": 67, "lane_role": 3, "n": 12, "g50": None, "g75": None, "dw": None, "dl": None}

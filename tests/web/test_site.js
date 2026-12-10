@@ -1874,6 +1874,9 @@ test("Нет матчей: ищем, потом «Expose Public Match Data» с 
   await tick();
   assert.match(root.textContent, /Включи «Expose Public Match Data»/);
   assert.match(root.textContent, /шестерёнки[^]*вкладку Social[^]*Options[^]*Expose Public Match Data[^]*Проверить снова/);
+  // установщик виден и без матчей: иначе новичку негде скачать клиент
+  assert.ok(hrefs(root).some(([text, href]) => text === "Скачать установщик" && /DotaImprove-Setup\.cmd$/.test(href)));
+  assert.match(root.textContent, /Клиент с подсказками в игре/);
   await click(root, "Проверить снова");
   await tick(); await tick();
   assert.deepEqual(t.calls.filter((c) => c.method === "POST").map((c) => c.url), ["/api/sync"]);
@@ -2138,4 +2141,35 @@ test("Импорт: на каждый error_code сервера (source, failed,
   }
   t.useLang("ru");
   assert.match(t.t("imp.err.budget"), /обновим завтра/);
+});
+
+test("Особый режим игры (m.gm): метка в списке и на странице матча, вместо разбора — строка про режим, цели нет", () => {
+  const t = setup();
+  const SKIP = /Особый режим — в цели и разбор не входит/;
+  t.S.p.matches = [{ id: 1, t: 200, hero: 67, win: true, ranked: true, parsed: true, k: 5, d: 1, a: 3, gpm: 500, flags: [] },
+    { id: 2, t: 100, hero: 67, win: false, gm: 23, k: 9, d: 4, a: 2, gpm: 800, flags: [] },
+    { id: 3, t: 50, hero: 8, win: true, gm: 99, flags: [] }];
+  const rows = [...t.viewMatches(new URLSearchParams()).walk()].filter((n) => n.tag === "tr");
+  assert.match(rows[1].textContent, /Spectre/);
+  assert.doesNotMatch(rows[1].textContent, /Turbo|Особый режим/);               // обычный матч — как раньше
+  assert.match(rows[2].textContent, /Turbo/);
+  assert.match(rows[3].textContent, /Особый режим/);                           // неизвестный код — общее название
+  const badge = find(rows[2], (n) => /\bbadge\b/.test(n.className || ""));
+  assert.doesNotMatch(badge.className, /\brk\b/);                              // спокойная метка, не «рейтинг» и не золото
+  for (const detail of [true, false]) {
+    if (!detail) t.stored.delete("dt_detail");
+    const page = t.viewMatch("2");
+    assert.match(page.textContent, /Turbo/);
+    assert.match(page.textContent, SKIP);
+    assert.doesNotMatch(page.textContent, /Цель на следующую игру|Закрепи|GPM 800|Смертей за матч/);
+    assert.doesNotMatch(t.viewMatch("1").textContent, SKIP);
+  }
+  const only = [...t.viewMatches(new URLSearchParams("r=1")).walk()].filter((n) => n.tag === "tr");
+  assert.equal(only.length, 2, "фильтр «Только рейтинг» по-прежнему отбирает рейтинговые матчи");
+  assert.match(t.viewHome().textContent, /Spectre/);
+  t.S.p.matches.reverse();
+  assert.match(t.viewHome().textContent, SKIP);                                // последний матч — особый режим
+  t.useLang("en");
+  assert.match(t.viewMatch("2").textContent, /Special game mode — not part of goals and review/);
+  assert.match(t.viewMatch("3").textContent, /Special mode/);
 });
