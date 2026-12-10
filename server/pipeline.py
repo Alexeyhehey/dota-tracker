@@ -1,4 +1,5 @@
 """Конвейер игрока: те же скрипты tracker/, но с каталогом данных и конфигом этого игрока."""
+import hashlib
 import json
 import os
 import secrets
@@ -258,6 +259,17 @@ def match_ended(db, account_id, match_id):
     return task_id
 
 
+def authored_digest(directory=os.path.join(ROOT, "catalog", "authored")):
+    """Отпечаток авторских частей каталога — тот же расчёт, что tools/catalog.authored_digest (тест сверяет)."""
+    h = hashlib.sha256()
+    if os.path.isdir(directory):
+        for name in sorted(os.listdir(directory)):
+            if name.endswith(".json"):
+                with open(os.path.join(directory, name), "rb") as f:
+                    h.update(name.encode("utf-8") + b"\0" + f.read() + b"\0")
+    return h.hexdigest()[:16]
+
+
 def run_catalog(cfg, timeout=3600):
     """python tools/catalog.py build отдельным процессом: каталог героев в <data>/_catalog."""
     env = {k: os.environ[k] for k in PASS_ENV if os.environ.get(k)}
@@ -309,7 +321,7 @@ def handlers(cfg, run=run, run_catalog=run_catalog):
 
 def schedule(db, now=None, cfg=None):
     """Ставит sync игрокам, которые заходили за 7 дней и не собирались 3 часа; возвращает их число.
-    С cfg ещё ставит catalog_refresh, если каталога нет или ему больше 7 дней, чистит старые выгрузки и
+    С cfg ещё ставит catalog_refresh, если каталога нет, ему больше 7 дней или изменились авторские тексты, чистит старые выгрузки и
     done-задачи старше 7 дней и ставит purge удалениям, у которых вышел срок."""
     now = int(now or time.time())
     rows = db.execute(
@@ -326,7 +338,8 @@ def schedule(db, now=None, cfg=None):
             with open(os.path.join(cfg.data, "_catalog", "current.json"), encoding="utf-8") as f:
                 current = json.load(f)
             age = now - int(current["built"])
-            stale = int(current.get("format") or 1) < CATALOG_FORMAT
+            # одобренные тексты героев изменились (или каталог собран до этой отметки) — пересборка сразу
+            stale = int(current.get("format") or 1) < CATALOG_FORMAT or current.get("authored") != authored_digest()
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             age, stale = None, False
         if age is None or age > CATALOG_EVERY or stale:
