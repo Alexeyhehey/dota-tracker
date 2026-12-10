@@ -581,7 +581,11 @@ class TestBetaApi(ServerCase):
     def test_owner_without_snapshot_gets_site_even_with_consent(self):
         sid = self.enter()
         self.req("/api/me/consent", "POST", self.h(sid), json.dumps({"version": beta.CONSENT_VERSION}))
-        self.assertIn(b'src="/app.js?v=', self.req("/u/%d/" % AID, headers=self.h(sid))[2])
+        body = self.req("/u/%d/" % AID, headers=self.h(sid))[2]
+        self.assertIn(b'src="/app.js?v=', body)
+        # метка «снимка нет»: app.js не просит index/const/p<id>.json (шесть 404 у каждого новичка); со снимком
+        # её нет — test_pipeline сверяет страницу с index.html байт в байт
+        self.assertIn(b'<main id="app" data-snapshot="none"', body)
         self.assertEqual(self.req("/u/%d/data/p%d.json" % (AID, AID), headers=self.h(sid))[0], 404)
 
     def test_gsi_ok_after_first_overlay_match(self):
