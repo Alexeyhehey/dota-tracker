@@ -21,7 +21,7 @@ ROOT = od.ROOT
 DATA = os.environ.get("DOTA_DATA") or os.path.join(ROOT, "docs", "data")
 PROJECT = ["hero_id", "kills", "deaths", "assists", "last_hits", "denies", "gold_per_min", "xp_per_min",
            "duration", "radiant_win", "player_slot", "lane_role", "start_time", "version", "lobby_type",
-           "party_size", "item_0", "item_1", "item_2", "item_3", "item_4", "item_5"]
+           "party_size", "game_mode", "item_0", "item_1", "item_2", "item_3", "item_4", "item_5"]
 TRACK_CHEAP = {"dust", "gem", "ward_sentry", "ward_dispenser", "magic_wand"}
 MEDALS = ["Herald", "Guardian", "Crusader", "Archon", "Legend", "Ancient", "Divine", "Immortal"]
 MAX_FETCH = 150
@@ -176,7 +176,13 @@ def lite(row, by_id):
             "xpm": row.get("xp_per_min"), "ranked": row.get("lobby_type") == 7,
             "party": row.get("party_size"), "lane_role": row.get("lane_role"),
             "items": [by_id[row["item_%d" % i]] for i in range(6) if row.get("item_%d" % i) in by_id],
-            "lite": True}
+            **mode_key(row), "lite": True}
+
+
+def mode_key(row):
+    """{"gm": режим} только для особых режимов (Turbo и др.): у обычных игр ключа нет, файл не растёт."""
+    gm = row.get("game_mode")
+    return {"gm": gm} if _num(gm) and gm not in rules.ORDINARY_MODES else {}
 
 
 def lobby_mmr(players):
@@ -240,6 +246,8 @@ def compact(d, row, I, by_id):
     if me is None:
         raise ValueError("OpenDota пока не вернул слот игрока")
     row = {**row, **{k: me[k] for k in PROJECT if row.get(k) is None and me.get(k) is not None}}
+    if row.get("game_mode") is None and d.get("game_mode") is not None:  # режим — поле матча, не игрока
+        row["game_mode"] = d["game_mode"]
     if row.get("radiant_win") is None and isinstance(d.get("radiant_win"), bool):
         row["radiant_win"] = d["radiant_win"]
     rad = me["player_slot"] < 128
@@ -696,7 +704,7 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None, catalog_version=Non
         me = next((entry for entry in detail.get("players") or [] if entry.get("account_id") == aid), None)
         if me and me.get("hero_id") and detail.get("start_time") is not None:
             rows[mid] = {**me, "match_id": mid, **{key: detail.get(key)
-                         for key in ("start_time", "duration", "radiant_win", "lobby_type")}}
+                         for key in ("start_time", "duration", "radiant_win", "lobby_type", "game_mode")}}
             details[mid] = detail
     now = time.time()
     fetched = 0
@@ -705,9 +713,15 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None, catalog_version=Non
     max_fetch = max_fetch if type(max_fetch) is int and max_fetch >= 0 else MAX_FETCH
     # перезагрузка деталей ради новой DETAIL_VERSION — только последних POS_WINDOW подробных матчей каждого героя
     # (позиции героя хватает этого окна), а не всего detail_days: бюджет OpenDota общий
+    for mid, row in rows.items():  # режим из списка матчей (уже скачан): старым подробным записям, без перекачки
+        rec = store.get(mid)
+        if rec is not None and not rec.get("lite"):
+            gm = mode_key(row).get("gm")
+            if gm is not None:
+                rec["gm"] = gm
     by_hero = {}
     for rec in sorted(store.values(), key=lambda r: -r["t"]):
-        if not rec.get("lite"):
+        if not rec.get("lite") and rules.ordinary(rec):
             by_hero.setdefault(rec["hero"], []).append(rec["id"])
     migratable = {mid for ids in by_hero.values() for mid in ids[:POS_WINDOW]}
     for mid, row in sorted(rows.items(), key=lambda pair: (pair[0] not in refetch, -pair[0])):
@@ -716,6 +730,8 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None, catalog_version=Non
         rec = store.get(mid)
         if rec is None or rec.get("lite"):
             store[mid] = lite(row, by_id)
+        if mid not in refetch and mode_key(row):  # особый режим (Turbo и др.): подробности не качаем, бюджет OpenDota общий
+            continue
         migrate = rec and not rec.get("lite") and rec.get("dv") != DETAIL_VERSION and mid in migratable
         if mid not in refetch and (hid not in cfg["heroes"] or (age > cfg["detail_days"] and not migrate)):
             continue
@@ -759,7 +775,9 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None, catalog_version=Non
     matches = sorted(store.values(), key=lambda m: m["t"])
     hname = lambda h: H.get(h, {}).get("name", str(h))
     iname = lambda k: I.get(k, {}).get("dname", k)
-    detailed = {hid: [m for m in matches if str(m["hero"]) == hid and not m.get("lite")] for hid in cfg["heroes"]}
+    # цели, сборка и позиция героя — только по обычным играм: в Turbo золото и опыт ускорены, Ability Draft и др. не про норму
+    detailed = {hid: [m for m in matches if str(m["hero"]) == hid and not m.get("lite") and rules.ordinary(m)]
+                for hid in cfg["heroes"]}
     positions = {hid: hero_pos(hc, detailed[hid]) for hid, hc in cfg["heroes"].items()}
     # сборка игрока: у поддержки (4–5) ядра нет, у кора — по последним подробным матчам героя
     builds = {hid: None if positions[hid][0] in SUPPORT else
@@ -769,6 +787,9 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None, catalog_version=Non
     for m in matches:
         hid = str(m["hero"])
         if m.get("lite") or hid not in cfg["heroes"]:
+            continue
+        if not rules.ordinary(m):  # особый режим: флагов нет, личные нормы не трогает
+            m["flags"], m["rv"] = [], rules.RULES_VERSION
             continue
         support = match_support(m, positions[hid][0])
         prev = hist.setdefault(hid, [])
@@ -802,7 +823,8 @@ def collect_player(p, cfg, H, I, by_id, bench, refetch=None, catalog_version=Non
                               *positions[hid], build=builds[hid])
               for hid, hc in cfg["heroes"].items()}
     # позиции подробных матчей за 60 дней; без позиции — "null" (в знаменателе, как у героя)
-    pos_counts = pos_counts_of([m for m in matches if not m.get("lite") and now - m["t"] <= 60 * 86400])
+    pos_counts = pos_counts_of([m for m in matches if not m.get("lite") and rules.ordinary(m)
+                                and now - m["t"] <= 60 * 86400])
     out = {"account_id": aid, "name": p["name"], "updated": int(now), "rules_version": rules.RULES_VERSION,
            "overview": {"games": len(matches), "decided": sum(m.get("win") is not None for m in matches),
                         "wins": sum(m.get("win") is True for m in matches),
@@ -850,7 +872,7 @@ def catalog_pool(cfg, root, limit=5, listing=None):
         rows = listing[p["account_id"]] if listing is not None else od.get(list_query(p["account_id"]))
         for r in rows:
             start = r.get("start_time")
-            if not _num(start) or start < since:
+            if not _num(start) or start < since or mode_key(r):  # особые режимы героя в пул не приносят
                 continue
             hid = r.get("hero_id")
             if hid is None:

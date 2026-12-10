@@ -281,7 +281,7 @@ def client_me(cfg, db, u):
     snap = pipeline.snapshot(cfg, u["account_id"]) or {}
     heroes = snap.get("heroes") if isinstance(snap.get("heroes"), dict) else {}
     matches = [m for m in snap.get("matches") or [] if isinstance(m, dict) and usage._int(m.get("id"))
-               and usage._num(m.get("t"))]
+               and usage._num(m.get("t")) and usage.ordinary(m)]  # цель — по последней обычной игре, не по Turbo
     out = []
     for p in accounts.pool(db, u["id"]):
         h = heroes.get(str(p["hero_id"]))

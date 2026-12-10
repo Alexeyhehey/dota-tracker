@@ -10,6 +10,21 @@ RULES_VERSION = "r7"  # r2: R-CSTOTAL для неразобранных репл
                       # r6: фактическая роль и пропуски эталонов, оценка крипов после 30, равные тайминги
                       # r7: позиции 4–5 — без кор-флагов, R-KP / R-WARDS / R-STACKS (09.12)
 # Внутренние имена героев OpenDota (npc_dota_hero_<имя>) — они не меняются при переименованиях.
+# Режимы игры OpenDota (constants/game_mode), в которых темп и правила обычные: цели, флаги и сборка считаются только по ним.
+# 0 — режим неизвестен (старые записи), 1 All Pick, 2 Captains Mode, 3 Random Draft, 4 Single Draft, 5 All Random,
+# 8 Reverse CM, 12 Least Played, 13 Limited Heroes, 14 Compendium, 16 Captains Draft, 17 Balanced Draft, 22 All Draft.
+# Вне списка — Turbo 23 (золото и опыт ускорены), Ability Draft 18, Mid Only 11, 1v1 Mid 21, ARDM 20, Event 19, Mutation 24,
+# Custom 15, Diretide 7, Greeviling 9, Intro 6, Tutorial 10, Coaches Challenge 25 и любые новые. Копия — server/usage.py.
+ORDINARY_MODES = frozenset({0, 1, 2, 3, 4, 5, 8, 12, 13, 14, 16, 17, 22})
+
+
+def ordinary(m):
+    """Обычная ли игра: у матча нет game_mode (старые записи и обычные режимы: ключ gm пишется только для особых)
+    или он в ORDINARY_MODES."""
+    gm = m.get("gm")
+    return gm is None or gm in ORDINARY_MODES
+
+
 EVASION_HEROES = {"phantom_assassin", "windrunner", "brewmaster"}
 EVASION_ITEMS = {"butterfly"}
 TRUE_STRIKE = {"monkey_king_bar", "bloodthorn"}

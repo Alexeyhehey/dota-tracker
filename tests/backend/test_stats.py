@@ -182,6 +182,19 @@ class TestGoal(DbCase):
         self.assertEqual(usage.goal_check(self.cfg, self.db, AID, now=5000), 1)  # реплей разобрался — проверили
         self.assertEqual(self.rows("goal_result")[-1][3], {"match_id": 3, "rule_id": "R-CS10", "met": True})
 
+    def test_goal_check_ignores_special_modes_and_trainer_agrees_on_the_list(self):
+        from tracker import rules
+        self.assertEqual(usage.ORDINARY_MODES, rules.ORDINARY_MODES)
+        self.snap([
+            {"id": 2, "t": 900, "hero": 67, "d": 8, "flags": [flag("R-DEATHS", "bad")]},
+            {"id": 3, "t": 2000, "hero": 67, "d": 0, "gm": 23, "flags": []},   # Turbo между ними: следующей игрой не считается
+            {"id": 4, "t": 3000, "hero": 67, "d": 3, "flags": []},
+            {"id": 5, "t": 3500, "hero": 8, "d": 9, "gm": 23, "flags": [flag("R-DEATHS", "bad")]},  # цель из Turbo не проверяем
+            {"id": 6, "t": 3600, "hero": 8, "d": 1, "flags": []},
+        ], {"67": {"goals": [{"key": "d", "target": 4}]}})
+        self.assertEqual(usage.goal_check(self.cfg, self.db, AID, now=5000), 1)
+        self.assertEqual(self.rows("goal_result")[0][3], {"match_id": 2, "rule_id": "R-DEATHS", "met": True})
+
     def test_sync_queues_goal_check_and_handler(self):
         def fake(cfg, account_id, script, args=(), timeout=0, keys=False):
             if script == "collect.py":
