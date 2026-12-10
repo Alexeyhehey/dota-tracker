@@ -115,6 +115,15 @@ class TestStats(unittest.TestCase):
     def bodies(self):
         return [b for _, b in self.sent]
 
+    def test_game_link_once_per_run_and_retries_until_accepted(self):
+        self.linked[0] = False  # клиент ещё не привязан: не принято, повторить позже
+        self.assertFalse(self.s.game_link())
+        self.assertEqual(self.sent, [])
+        self.linked[0] = True
+        self.assertTrue(self.s.game_link())
+        self.assertTrue(self.s.game_link())
+        self.assertEqual(self.sent, [(stats.USAGE, {"kind": "game_link", "version": "0.2.1"})])
+
     def test_overlay_match_once_and_fields(self):
         self.assertTrue(self.s.overlay_match(77, True, False))
         self.assertFalse(self.s.overlay_match(77, True, False))

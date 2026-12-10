@@ -101,7 +101,7 @@ class TestClean(unittest.TestCase):
         fields = {f for spec in usage.KINDS.values() for f in spec}
         self.assertFalse(fields & set(FORBIDDEN))
         self.assertEqual(set(usage.KINDS), {"visit", "goal_shown", "goal_result", "overlay_match", "client_error",
-                                            "client_update"})
+                                            "client_update", "game_link"})
 
 
 def flag(rid, sev="warn", **ev):

@@ -582,6 +582,20 @@ class TestBetaApi(ServerCase):
         self.db.execute("UPDATE usage SET day=100")
         self.assertEqual(self.me(sid)["gsi_ok"], 100 * DAY)
 
+    def test_gsi_ok_after_game_link_without_match(self):
+        """Лобби с ботами и драфт матча не заканчивают: отметку ставит первое «данные игры пришли»."""
+        sid = self.enter()
+        uid = self.db.execute("SELECT id FROM users").fetchone()[0]
+        self.db.execute("INSERT INTO devices(token_hash, user_id, name, created) VALUES (?, ?, 'ПК', 1)",
+                        (devices._hash("tok"), uid))
+        auth = {"Authorization": "Bearer tok", "Content-Type": "application/json"}
+        for _ in range(2):  # каждый запуск клиента шлёт заново — отметка одна
+            self.assertEqual(self.req("/api/v1/client/usage", "POST", auth,
+                                      json.dumps({"kind": "game_link", "version": "0.1.13"}))[0], 200)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM events WHERE kind='gsi_ok'").fetchone()[0], 1)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM usage WHERE kind='game_link'").fetchone()[0], 0)
+        self.assertTrue(abs(self.me(sid)["gsi_ok"] - time.time()) < 60)
+
     def test_health(self):
         self.assertEqual(self.req("/admin/health")[0], 404)  # секрета нет в окружении
         self.srv.cfg.health_token = "s3cret"

@@ -71,7 +71,7 @@
 
 ## API беты (контракт — design/builds-contract.md)
 - `/api/me`: `consent`, `consent_current`, `beta {seat, queue}`, `gsi_ok` (первое событие `gsi_ok` — его пишет первый
-  `overlay_match` клиента; иначе день первого сырого overlay_match), пул в `pool[i]` с `build` (своя, null — авто) и
+  `game_link` (клиент получил данные игры; в `usage` не пишется) или `overlay_match` клиента; иначе день первого сырого overlay_match), пул в `pool[i]` с `build` (своя, null — авто) и
   `build_auto` (из `heroes[h].build` снимка, если не manual). Поля `heroes` в `/api/me` нет — сайт читает `pool`.
 - `PUT /api/me/heroes` `build`: справочник `_cache/constants%2Fitems.json` (стоимость ≥ 2000), без него — только
   ядра вариантов пакета героя; иначе 400 `bad build`. `manual_pool` → `config.json pool[i].build`.

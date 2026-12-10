@@ -28,6 +28,47 @@ def make_model(ender):
                                 sample_path=None, ender=ender)
 
 
+class LinkTest(unittest.TestCase):
+    """«Данные игры пришли»: с первого пакета, без конца матча; пока не принято — повтор раз в минуту."""
+
+    def model(self, answers):
+        calls = []
+
+        def linker():
+            calls.append(1)
+            return answers.pop(0)
+        m = make_model(None)
+        m.linker = linker
+        return m, calls
+
+    def test_first_packet_links_once(self):
+        m, calls = self.model([True])
+        for minute in (0, 1, 2):
+            m.handle(state(minute, 0, match="0"))  # лобби с ботами: номера матча нет
+        self.assertEqual(len(calls), 1)
+
+    def test_retry_until_accepted_not_more_than_once_a_minute(self):
+        m, calls = self.model([False, False, True])
+        m.handle(state(1, 0))
+        m.handle(state(2, 0))
+        self.assertEqual(len(calls), 1)
+        m.clock.t += overlay.LINK_RETRY_SEC
+        m.handle(state(3, 0))
+        m.clock.t += overlay.LINK_RETRY_SEC
+        m.handle(state(4, 0))
+        m.clock.t += overlay.LINK_RETRY_SEC
+        m.handle(state(5, 0))
+        self.assertEqual(len(calls), 3)
+
+    def test_broken_linker_does_not_break_overlay(self):
+        m = make_model(None)
+        m.linker = lambda: 1 / 0
+        with patch.object(overlay, "log_error") as log:
+            m.handle(state(1, 0))
+        self.assertEqual(log.call_count, 1)
+        self.assertIsNotNone(m.seen_at)
+
+
 class ModelTest(unittest.TestCase):
     """Когда модель просит сообщить о конце матча."""
 
