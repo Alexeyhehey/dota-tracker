@@ -48,13 +48,15 @@ def openid_params(base, **over):
 
 
 class ServerCase(unittest.TestCase):
+    ENV = {}  # добавка к окружению сервера (например DT_DEV_LOGIN в test_dev_login)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.logs = []
         self.opener = FakeOpener()
         cfg = app.config({"DT_PORT": "0", "DT_DB": os.path.join(self.tmp.name, "t.db"),
-                          "DT_ADMIN_STEAM_IDS": str(STEAM_ID)})
+                          "DT_ADMIN_STEAM_IDS": str(STEAM_ID), **self.ENV})
         self.srv = app.make_server(cfg, self.opener, self.logs.append)
         self.port = self.srv.server_address[1]
         cfg.base_url = self.base = f"http://127.0.0.1:{self.port}"

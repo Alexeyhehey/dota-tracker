@@ -440,6 +440,7 @@ const RU = {
   "nav.detail.on": "Сейчас показано всё. Нажми, чтобы оставить только итог и цель.",
   "nav.detail.off": "Сейчас только итог и цель. Нажми, чтобы показать числа и графики.",
   "nav.login": "Войти через Steam",
+  "dev.bar": "Тестовый вход без Steam — локальная проверка, не настоящий сайт",
   "nav.account": "Кабинет",
   "lang.label": "Язык",
   "page.fail": "Не удалось построить страницу: {e}. Обнови страницу.",
@@ -1009,6 +1010,7 @@ const EN = {
   "nav.detail.on": "Everything is shown now. Click to keep only the summary and the goal.",
   "nav.detail.off": "Only the summary and the goal are shown. Click to show numbers and charts.",
   "nav.login": "Sign in with Steam",
+  "dev.bar": "Test login without Steam — local check, not the real site",
   "nav.account": "Account",
   "lang.label": "Language",
   "page.fail": "Couldn't build the page: {e}. Refresh the page.",
@@ -1177,6 +1179,14 @@ function pickLang() {
 function useLang(lang) {
   LANG = lang;
   if (document.documentElement) document.documentElement.lang = lang;
+  devBar();
+}
+// Полоса «тестовый вход»: сервер запущен с DT_DEV_LOGIN (только локально) и говорит об этом в /api/me
+function devBar() {
+  const bar = document.getElementById("dev-bar");
+  if (!bar) return;
+  bar.hidden = !S.dev;
+  bar.textContent = S.dev ? t("dev.bar") : "";
 }
 
 /* ---------- утилиты ---------- */
@@ -1369,6 +1379,8 @@ async function loadMe() {
     const j = r.ok ? await r.json() : null;
     if (!record(j) || !("user" in j)) return;
     S.server = true;
+    S.dev = j.dev_login === true;
+    devBar();
     S.me = j.user || null;
     // согласие и место беты сервер может положить рядом с user — берём и оттуда
     if (S.me) for (const k of ["consent", "beta"]) if (!(k in S.me) && k in j) S.me[k] = j[k];

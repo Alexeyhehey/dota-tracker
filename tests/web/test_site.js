@@ -521,6 +521,25 @@ async function server(user, api = {}, responses = []) {
 }
 const nav = (t) => { t.setNav("home"); return t.byId.acct; };
 
+test("Тестовый вход (DT_DEV_LOGIN): полоса сверху только при me.dev_login, RU и EN", async () => {
+  const t = setup([], { "GET /api/me": { json: { user: null, dev_login: true } } });
+  await t.loadMe();
+  const bar = t.byId["dev-bar"];
+  assert.equal(bar.hidden, false);
+  assert.match(bar.textContent, /^Тестовый вход без Steam/);
+  t.useLang("en");
+  assert.match(bar.textContent, /^Test login without Steam/);
+  for (const api of [apiMe(me), {}, { "GET /api/me": { json: { user: me, dev_login: "1" } } }]) {
+    const off = setup([], api);   // обычный сервер, статический сайт, не true — полосы нет
+    await off.loadMe();
+    off.useLang("ru");
+    assert.equal(off.byId["dev-bar"].hidden, true);
+    assert.equal(off.byId["dev-bar"].textContent, "");
+  }
+  const html = readFileSync(__dirname + "/../../docs/index.html", "utf8");
+  assert.match(html, /<div class="dev-login-bar" id="dev-bar" role="note" hidden><\/div>/);
+});
+
 test("Шапка — статический режим: ни входа, ни кабинета, #/account не падает", async () => {
   const t = setup();
   await t.loadMe();

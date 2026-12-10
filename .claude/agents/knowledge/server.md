@@ -1,6 +1,6 @@
 # Карта знаний: сервер DotaImprove
 
-Обновлено: 10.12.2026 (этапы 1–3, ускорение, сервер беты, мини-CRM /admin, правки по рецензии admin-crm). Сверяйся с кодом: он главнее карты.
+Обновлено: 10.12.2026 (этапы 1–3, ускорение, сервер беты, мини-CRM /admin, правки по рецензии admin-crm, тестовый вход). Сверяйся с кодом: он главнее карты.
 
 ## Устройство
 - `python -m server` (`server/__main__.py`): один процесс — HTTP (стандартный `http.server`), один рабочий поток
@@ -50,7 +50,14 @@
   место: после копии свободно ≥ `DT_BACKUP_MIN_FREE_MB` (200), папка ≤ `DT_BACKUP_MAX_MB` (300), иначе старейшие сверх
   1 базы + 1 архива, иначе пропуск с причиной в `kv backup_status` (видна на `/admin`). `backup.restore` — вручную.
   Копия базы после `VACUUM INTO` чистится от `visits` и `kv visit_salt` (+ `VACUUM`) до переименования из `.tmp`.
-- `server/steam.py` — Steam OpenID 2.0; `DT_ADMIN_STEAM_IDS` → `role='admin'` при входе.
+- `server/steam.py` — Steam OpenID 2.0; `DT_ADMIN_STEAM_IDS` → `role='admin'` при входе. `openid.mode=cancel` →
+  403 со страницей «Вход отменён» и кнопкой входа (код устройства и язык из cookie `login_*`).
+- Тестовый вход `DT_DEV_LOGIN=1` (локальная проверка пути новичка): `app.dev_login_guard` в `make_server` и
+  `__main__` — флаг при host не 127.0.0.1/::1 или DT_BASE_URL не localhost → `DevLoginRefused`, выход 2. С флагом
+  `/auth/steam` сразу шлёт в `steam.return_url` (с `?dev=cancel` — с `openid.mode=cancel`), callback вместо
+  `steam.verify` берёт игрока из `tests/fixtures/dev_login.json` (account_id 2^32-2), дальше общий `login`.
+  Метки: заголовок `X-DotaImprove-Dev-Login: 1`, `dev_login: true` в `/api/me`, полоса в HTML сервера (кроме каркаса
+  с app.js — там `#dev-bar` рисует сайт). Тесты `tests/backend/test_dev_login.py`. Флаг не в `deploy/` — не добавлять.
 - `server/beta.py` — места, приглашения, согласие. Настройки `tools/beta.json` (`seats`, `new_per_day`, `open`,
   `opendota_day`) читаются при каждом обращении. Место (`users.beta` = время) дают admin, код `/join/<код>` (гостю —
   cookie `join` на 7 дней, гасится в `login`), при `open: true` — свободное место и лимит новых за сутки UTC.
@@ -145,7 +152,7 @@
 - `sqlite3` с `isolation_level=None`: без явного `BEGIN IMMEDIATE` две записи — две транзакции.
 - Ошибки OpenDota (522, таймауты) — норма; задача должна откладываться, а не падать навсегда.
 - Тест-миграции: номер версии сравнивать с `len(MIGRATIONS)`, а не с числом.
-- Фикстура `ServerCase.login()` сама шлёт согласие (`consent=False` — без него); пользователи, вставленные в тестах
+- `ServerCase.ENV` — добавка к окружению сервера в тесте. Фикстура `ServerCase.login()` сама шлёт согласие (`consent=False` — без него); пользователи, вставленные в тестах
   SQL-ом, без `beta`/`consent_version` не собираются — в фикстурах `UPDATE users SET beta=created, consent_version=…`.
 - Обработчик в `pipeline.handlers` получает вид задачи из словаря (тесты зовут его с `{"key": …}` без `kind`).
 - Локальный `python -m server` с игроком, у которого свежий `last_seen`, сразу ставит sync/catalog_refresh и ходит

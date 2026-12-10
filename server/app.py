@@ -181,7 +181,47 @@ def config(env=os.environ):
         # За HTTPS-прокси площадки адрес клиента приходит в X-Forwarded-For; без прокси заголовку не верим.
         trust_proxy=env.get("DT_TRUST_PROXY", "") == "1",
         # секрет будильника для /admin/health (заголовок Authorization: Bearer); пусто — путь отвечает 404
-        health_token=env.get("DT_HEALTH_TOKEN", ""))
+        health_token=env.get("DT_HEALTH_TOKEN", ""),
+        # тестовый вход без Steam — только для локальной проверки; любое непустое значение, кроме «0», включает его,
+        # и тогда dev_login_guard не даст серверу стартовать нигде, кроме 127.0.0.1/::1 с локальным DT_BASE_URL
+        dev_login=env.get("DT_DEV_LOGIN", "") not in ("", "0"))
+
+
+DEV_LOGIN_HOSTS = ("127.0.0.1", "::1")  # адреса, на которых серверу с тестовым входом разрешено слушать
+DEV_LOGIN_BASE = ("localhost", "127.0.0.1", "::1")  # и хосты DT_BASE_URL
+DEV_LOGIN_FILE = ROOT / "tests" / "fixtures" / "dev_login.json"
+DEV_LOGIN_HEADER = "X-DotaImprove-Dev-Login"
+DEV_LOGIN_BAR = '<div class="dev-login-bar" role="note">Тестовый вход / test login</div>'.encode()
+
+
+class DevLoginRefused(RuntimeError):
+    """DT_DEV_LOGIN включён на сервере, который слышно не только с этой машины: старт запрещён."""
+
+
+def dev_login_guard(cfg):
+    """None — тестового входа нет; иначе SteamID64 тестового игрока. Флаг при host не 127.0.0.1/::1 или DT_BASE_URL
+    не на localhost — DevLoginRefused: выложенный сервер с этим флагом впустил бы кого угодно в чужой аккаунт."""
+    if not getattr(cfg, "dev_login", False):
+        return None
+    host = getattr(cfg, "host", "127.0.0.1")
+    try:
+        base = urllib.parse.urlsplit(getattr(cfg, "base_url", ""))
+        base_host = base.hostname
+    except ValueError:  # «http://[::1» и прочее неразборное
+        base, base_host = urllib.parse.urlsplit(""), None
+    if host not in DEV_LOGIN_HOSTS:
+        raise DevLoginRefused(f"DT_DEV_LOGIN: сервер слушает {host!r}, тестовый вход разрешён только на 127.0.0.1 или ::1")
+    if base.scheme not in ("http", "https") or base_host not in DEV_LOGIN_BASE or base.username or base.password:
+        raise DevLoginRefused(f"DT_DEV_LOGIN: DT_BASE_URL={getattr(cfg, 'base_url', '')!r} не локальный адрес, "
+                              "тестовый вход разрешён только для http://127.0.0.1, http://localhost, http://[::1]")
+    try:
+        with open(DEV_LOGIN_FILE, encoding="utf-8") as f:
+            steam_id = int(json.load(f)["steam_id"])
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise DevLoginRefused(f"DT_DEV_LOGIN: нет тестового игрока в {DEV_LOGIN_FILE}: {e}") from None
+    if not steam.CLAIMED.match("https://steamcommunity.com/openid/id/%d" % steam_id):
+        raise DevLoginRefused(f"DT_DEV_LOGIN: в {DEV_LOGIN_FILE} не SteamID64")
+    return steam_id
 
 
 def _hash(token):
@@ -392,6 +432,13 @@ class Handler(BaseHTTPRequestHandler):
     def send(self, code, body=b"", ctype="text/plain; charset=utf-8", headers=(), entry=None):
         """Ответ; entry — запись FileCache с этим же телом: сжатое берётся из неё. HEAD — те же заголовки без тела."""
         # Тексты сжимаем: снимок игрока 185 КБ уходит как 25 КБ, скрипт сайта — в четыре раза меньше.
+        if getattr(self.server, "dev_login", False):  # тестовый вход: метка в каждом ответе и полоса на страницах сервера
+            headers = [*headers, (DEV_LOGIN_HEADER, "1")]
+            if (entry is None and ctype.startswith("text/html") and b'/app.js' not in body
+                    and b'app.js?v=' not in body):  # каркас сайта рисует полосу сам (app.js, me.dev_login)
+                at = body.find(b">", body.find(b"<body")) + 1 if b"<body" in body else 0
+                if at:
+                    body = body[:at] + DEV_LOGIN_BAR + body[at:]
         if (len(body) > 1024 and "gzip" in self.headers.get("Accept-Encoding", "")
                 and ctype.startswith(GZIP_TYPES)):
             body = self.server.files.gzip(entry) if entry is not None else gzip.compress(body, 5)
@@ -455,7 +502,12 @@ class Handler(BaseHTTPRequestHandler):
                 src = query.get("src", [""])[0]
                 if not crm.SOURCE.fullmatch(src):
                     src = crm.source_of(self.headers.get("Referer"), url.query, self.own_host())
-                self.redirect(steam.login_url(self.server.cfg.base_url, state),
+                # тестовый вход (только локальный сервер, dev_login_guard): сразу назад в тот же callback, что у Steam,
+                # без openid.* — проверку подписи заменяет тестовый игрок; ?dev=cancel — как «Отмена» в Steam
+                target = (steam.return_url(self.server.cfg.base_url, state)
+                          + ("&openid.mode=cancel" if query.get("dev") == ["cancel"] else "")
+                          if getattr(self.server, "dev_login", False) else steam.login_url(self.server.cfg.base_url, state))
+                self.redirect(target,
                               [self.cookie("login_state", state + ("." + src if src else ""), 600),
                                self.cookie("login_device", code, 600),
                                self.cookie("login_lang", lang if lang in texts.LANGS else "", 600)])
@@ -464,7 +516,10 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/me":
                 now = int(time.time())
                 u = user_of(db, self.token("sid"), now)
-                self.json({"user": None if u is None else me(self.server.cfg, db, u, now)})
+                out = {"user": None if u is None else me(self.server.cfg, db, u, now)}
+                if getattr(self.server, "dev_login", False):
+                    out["dev_login"] = True
+                self.json(out)
             elif url.path == "/api/me/heroes":
                 u = user_of(db, self.token("sid"), int(time.time()))
                 if u is None:
@@ -669,7 +724,12 @@ class Handler(BaseHTTPRequestHandler):
                 raise steam.LoginError("state")
             if any(len(v) != 1 for k, v in query.items() if k.startswith("openid.")):
                 raise steam.LoginError("повтор параметра")
-            sid = steam.verify(params, self.server.cfg.base_url, db, self.server.opener, state=state)
+            if params.get("openid.mode") == "cancel":  # игрок нажал «Отмена» в Steam
+                return self.cancelled()
+            if getattr(self.server, "dev_login", False):  # только локальный сервер (dev_login_guard в make_server)
+                sid = self.server.dev_steam_id
+            else:
+                sid = steam.verify(params, self.server.cfg.base_url, db, self.server.opener, state=state)
         except steam.LoginError:
             return self.send(403, (texts.tr(self.lang(), "login.failed") + "\n").encode())
         chosen = self.token("login_lang")
@@ -680,6 +740,17 @@ class Handler(BaseHTTPRequestHandler):
         self.redirect("/link?code=" + code if code else "/", [self.cookie("sid", token, SESSION_TTL),
                       self.cookie("login_state", "", 0), self.cookie("login_device", "", 0),
                       self.cookie("login_lang", "", 0), self.cookie("join", "", 0)])
+
+    def cancelled(self):
+        """Вход отменён в Steam: короткая страница с кнопкой «Войти снова» (код устройства ещё в cookie).
+        Код 403, как у любого несостоявшегося входа: сессии нет."""
+        lang = self.token("login_lang")
+        lang = lang if lang in texts.LANGS else self.lang()
+        code = device_code(self.token("login_device"))
+        again = "/auth/steam?" + urllib.parse.urlencode({"lang": lang, **({"device": code} if code else {})})
+        body = page(lang, "", '<p>%s</p><p><a class="btn" href="%s">%s</a></p>' % (
+            texts.tr(lang, "login.cancelled"), html.escape(again), texts.tr(lang, "login.again")))
+        self.send(403, body.encode(), TYPES[".html"], [("Cache-Control", "no-store")])
 
     def link(self, db, code):
         """Страница подтверждения кода устройства; без входа — сначала вход."""
@@ -1044,6 +1115,7 @@ class Server(ThreadingHTTPServer):
 
 def make_server(cfg, opener=None, log=print):
     """Сервер на cfg.host:cfg.port (по умолчанию 127.0.0.1; порт 0 — случайный); база уже мигрирована."""
+    dev_steam_id = dev_login_guard(cfg)  # до всего остального: флаг не на localhost — старта нет
     os.makedirs(os.path.dirname(os.path.abspath(cfg.db)), exist_ok=True)
     db = dbm.connect(cfg.db)
     dbm.migrate(db)
@@ -1051,4 +1123,7 @@ def make_server(cfg, opener=None, log=print):
     srv = Server((getattr(cfg, "host", "127.0.0.1"), cfg.port), Handler)
     srv.daemon_threads = True
     srv.cfg, srv.opener, srv.log, srv.files = cfg, opener, log, FileCache()
+    srv.dev_login, srv.dev_steam_id = dev_steam_id is not None, dev_steam_id
+    if srv.dev_login:
+        log(f"ВНИМАНИЕ: тестовый вход без Steam (DT_DEV_LOGIN), игрок {dev_steam_id}; только для локальной проверки")
     return srv
