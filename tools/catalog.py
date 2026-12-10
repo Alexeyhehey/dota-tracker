@@ -68,6 +68,18 @@ def load_authored(directory=AUTHORED):
     return out
 
 
+def authored_digest(directory=AUTHORED):
+    """Отпечаток папки авторских частей (имена и байты файлов). Пишется в current.json; сервер сверяет его со своим
+    (server/pipeline.authored_digest — тот же расчёт, тест) и пересобирает каталог, как только тексты изменились."""
+    h = hashlib.sha256()
+    if os.path.isdir(directory):
+        for name in sorted(os.listdir(directory)):
+            if name.endswith(".json"):
+                with open(os.path.join(directory, name), "rb") as f:
+                    h.update(name.encode("utf-8") + b"\0" + f.read() + b"\0")
+    return h.hexdigest()[:16]
+
+
 def released(auth):
     """Авторская часть, которую можно отдавать игрокам: без review (старые пакеты) или со статусом approved — целиком;
     waits_for_human — ничего: герой идёт как auto по данным, пока человек не вычитал тексты."""
@@ -512,7 +524,8 @@ def _build(root, min_games, only, authored_dir, now):
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
-    od.atomic_write_json(os.path.join(root, "current.json"), {"version": version, "built": built, "format": FORMAT})
+    od.atomic_write_json(os.path.join(root, "current.json"), {"version": version, "built": built, "format": FORMAT,
+                                                                 "authored": authored_digest(authored_dir)})
     for n in versions(root)[:-KEEP]:
         shutil.rmtree(os.path.join(root, "v%d" % n), ignore_errors=True)
     if progress:

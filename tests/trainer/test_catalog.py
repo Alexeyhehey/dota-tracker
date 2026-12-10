@@ -863,7 +863,8 @@ class PipelineCase(unittest.TestCase):
         self.assertEqual([r["key"] for r in db.execute("SELECT key FROM jobs WHERE kind='catalog_refresh'")], ["weekly"])
         db.execute("DELETE FROM jobs")
         root = os.path.join(self.cfg.data, "_catalog")
-        cat.write_json(os.path.join(root, "current.json"), {"version": "v1", "built": now - 3 * 86400, "format": cat.FORMAT})
+        cat.write_json(os.path.join(root, "current.json"), {"version": "v1", "built": now - 3 * 86400, "format": cat.FORMAT,
+                                                              "authored": cat.authored_digest()})
         pipeline.schedule(db, now, self.cfg)
         self.assertEqual(db.execute("SELECT count(*) FROM jobs").fetchone()[0], 0)
         cat.write_json(os.path.join(root, "current.json"), {"version": "v1", "built": now - 8 * 86400, "format": cat.FORMAT})

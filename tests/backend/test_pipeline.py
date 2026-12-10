@@ -265,16 +265,25 @@ class TestHandlers(PipelineCase):
 
 
     def test_schedule_rebuilds_catalog_of_older_format(self):
-        """Каталог прежнего формата (без format или меньше CATALOG_FORMAT) пересобирается сразу, свежий — нет."""
+        """Каталог прежнего формата (без format или меньше CATALOG_FORMAT) и каталог, собранный с другими авторскими
+        текстами (отпечаток authored не совпал или его нет), пересобираются сразу; свежий с тем же отпечатком — нет."""
         import importlib.util
         spec = importlib.util.spec_from_file_location("catalog_tool", os.path.join(pipeline.ROOT, "tools", "catalog.py"))
         self.assertIn("FORMAT = %d" % pipeline.CATALOG_FORMAT, open(spec.origin, encoding="utf-8").read())
+        catalog_tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(catalog_tool)
+        same = pipeline.authored_digest()
+        self.assertEqual(same, catalog_tool.authored_digest())  # один расчёт в сервере и в сборке каталога
+        self.assertEqual(len(same), 16)
         now = 10 ** 9
         root = os.path.join(self.cfg.data, "_catalog")
         os.makedirs(root, exist_ok=True)
+        fmt = pipeline.CATALOG_FORMAT
         for current, expected in (({"version": "v1", "built": now - 3600}, True),
-                                  ({"version": "v2", "built": now - 3600, "format": pipeline.CATALOG_FORMAT}, False),
-                                  ({"version": "v2", "built": now - 8 * 86400, "format": pipeline.CATALOG_FORMAT}, True)):
+                                  ({"version": "v2", "built": now - 3600, "format": fmt, "authored": same}, False),
+                                  ({"version": "v2", "built": now - 3600, "format": fmt}, True),
+                                  ({"version": "v2", "built": now - 3600, "format": fmt, "authored": "0" * 16}, True),
+                                  ({"version": "v2", "built": now - 8 * 86400, "format": fmt, "authored": same}, True)):
             self.db.execute("DELETE FROM jobs")
             with open(os.path.join(root, "current.json"), "w", encoding="utf-8") as f:
                 json.dump(current, f)
