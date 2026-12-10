@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 import secrets
+import sqlite3
 import threading
 import time
 import urllib.parse
@@ -69,9 +70,9 @@ def mark_user(db, user_id, kind, now=None):
         # имя столбца — из двух констант выше, не из запроса
         db.execute("INSERT INTO user_days(user_id, day, %s) VALUES (?, ?, 1) "
                    "ON CONFLICT(user_id, day) DO UPDATE SET %s=1" % (col, col), (user_id, now // DAY))
-    except Exception:
-        _forget(key)  # база занята: попробуем со следующим запросом
-        raise
+    except sqlite3.OperationalError:
+        _forget(key)  # база занята дольше busy_timeout: отметка второстепенна, ответ не роняем — повтор потом
+        return False
     return True
 
 
@@ -95,9 +96,9 @@ def touch_device(db, token_hash, version=None, now=None):
     try:
         db.execute("UPDATE devices SET last_seen=?, version=COALESCE(?, version) WHERE token_hash=?",
                    (now, version, token_hash))
-    except Exception:
-        _forget(key)
-        raise
+    except sqlite3.OperationalError:
+        _forget(key)  # база занята: как в mark_user
+        return False
     return True
 
 

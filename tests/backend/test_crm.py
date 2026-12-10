@@ -217,6 +217,24 @@ class TestMarks(DbCase):
         self.assertEqual(tuple(self.db.execute("SELECT last_seen, version FROM devices").fetchone()),
                          (NOW + 3600, "0.1.14"))
 
+    def test_busy_database_does_not_fail_request(self):
+        """База занята дольше busy_timeout: отметка пропускается без исключения (запрос не падает 500) и
+        пишется следующим запросом."""
+        self.db.execute("INSERT INTO devices(token_hash, user_id, created) VALUES ('h', ?, 0)", (self.uid,))
+        other = dbm.connect(self.cfg.db)
+        self.addCleanup(other.close)
+        self.db.execute("PRAGMA busy_timeout=0")
+        other.execute("BEGIN IMMEDIATE")
+        try:
+            self.assertFalse(crm.mark_user(self.db, self.uid, "site", NOW))
+            self.assertFalse(crm.touch_device(self.db, "h", "0.1.14", NOW))
+        finally:
+            other.execute("ROLLBACK")
+        self.assertTrue(crm.mark_user(self.db, self.uid, "site", NOW + 60))
+        self.assertTrue(crm.touch_device(self.db, "h", "0.1.14", NOW + 60))
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM user_days").fetchone()[0], 1)
+        self.assertEqual(self.db.execute("SELECT version FROM devices").fetchone()[0], "0.1.14")
+
     def test_version_of(self):
         self.assertEqual(crm.version_of({"match_id": 1, "client_version": "0.1.13"}), "0.1.13")
         self.assertEqual(crm.version_of({"kind": "client_update", "from": "0.1.12", "to": "0.1.13"}), "0.1.13")
