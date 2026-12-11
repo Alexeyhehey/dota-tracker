@@ -439,6 +439,8 @@ class Panel:
         self.window.resizable(False, False)
         self.window.configure(bg=BG)
         self.window.protocol("WM_DELETE_WINDOW", self.close)
+        # развернули с панели задач или лаунчер показал окно — подогнать высоту и место заново
+        self.window.bind("<Map>", lambda e: e.widget is self.window and self.window.after(50, self.refit))
         self.k = float(root.tk.call("tk", "scaling")) / (96 / 72)  # масштаб отступов вслед за шрифтами
         self.width = round(WIDTH * self.k)
         self.canvas = tk.Canvas(self.window, width=self.width, height=10, bg=BG, bd=0, highlightthickness=0,
@@ -495,6 +497,7 @@ class Panel:
         self.window.deiconify()
         self.window.lift()
         self.window.focus_force()
+        self.window.after(50, self.refit)  # пока окно было свёрнуто, fit его не трогал
 
     def close(self):
         if self.client.checking:
@@ -966,10 +969,22 @@ class Panel:
         self.draw_buttons(buttons, W - pad, (y + bottom) / 2)
         self.fit(round(bottom + pad))
 
+    def refit(self):
+        """Подогнать окно ещё раз, когда оно снова на экране (до первой отрисовки высоты содержимого нет)."""
+        if getattr(self, "content_h", None):
+            self.fit(self.content_h)
+
     def fit(self, content_h):
         """Высота холста — не выше рабочей области экрана; лишнее прокручивается, окно сдвигается вверх."""
         c, w = self.canvas, self.window
         self.content_h = content_h
+        try:
+            if w.state() != "normal":
+                # свёрнутое окно Windows держит в -32000: «уехало за экран» -> geometry() по свёрнутому окну, и
+                # оно разворачивалось квадратиком 16x28 (проверено на чистой Windows 11). Подгоним при показе (<Map>)
+                return
+        except Exception:  # noqa: BLE001 — окно закрывается
+            return
         try:
             w.update_idletasks()
             hwnd = w.wm_frame()
