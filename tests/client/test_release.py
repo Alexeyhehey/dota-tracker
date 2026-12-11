@@ -50,6 +50,14 @@ class DecideTest(unittest.TestCase):
         self.assertEqual(self.go(now=exp - 1), TARGET)
         self.assertIsNone(self.go(now=exp))
 
+    def test_issued_from_future(self):
+        # Часы игрока могут отставать на сутки; манифест, выпущенный позже, — подделка или подпись «впрок».
+        issued = datetime(2026, 12, 10, 12, tzinfo=timezone.utc).timestamp()
+        self.assertEqual(self.go(now=issued - release.DAY), TARGET)
+        self.assertIsNone(self.go(now=issued - release.DAY - 1))
+        self.assertTrue(release.from_future(MAN, issued - release.DAY - 1))
+        self.assertFalse(release.from_future(MAN, issued - release.DAY))
+
     def test_bad(self):
         self.assertIsNone(self.go(state={**STATE, "bad": ["0.5.0"]}))
 
@@ -115,6 +123,21 @@ class ParseTest(unittest.TestCase):
                    {"urls": ["https://x.test/a.zip", 7]}):
             self.bad(chan(**kw))
         self.bad(man(channels={"stable": []}))
+
+    def test_lifetime_at_most_60_days(self):
+        self.assertEqual(release.MAX_LIFETIME, 60 * 24 * 60 * 60)
+        self.ok(man(issued="2026-12-10T12:00:00Z", expires="2027-02-08T12:00:00Z"))  # ровно 60 суток
+        self.bad(man(issued="2026-12-10T12:00:00Z", expires="2027-02-08T12:00:01Z"))  # на секунду больше
+        self.bad(man(issued="2090-01-01T00:00:00Z", expires="2096-01-01T00:00:00Z"))  # «вечный» из аудита
+        self.bad(man(issued="2026-12-10T12:00:00Z", expires="2026-12-10T12:00:00Z"))  # истёк в момент выпуска
+        self.bad(man(issued="2026-12-10T12:00:00Z", expires="2026-12-01T00:00:00Z"))
+
+    def test_current_stable_manifest_passes(self):
+        # Шапка действующего манифеста stable (seq 13, выпущен 10.12.2026 на 30 дней).
+        live = man(seq=13, issued="2026-12-10T13:52:43Z", expires="2027-01-09T13:52:43Z")
+        self.assertEqual(self.ok(live), live)
+        now = datetime(2026, 12, 11, tzinfo=timezone.utc).timestamp()
+        self.assertEqual(release.decide(live, STATE, "stable", now, "0.4.0"), TARGET)
 
     def test_max_size_allowed(self):
         self.ok(chan(size=100 * 1024 * 1024))

@@ -4,7 +4,8 @@ setlocal
 set "DOTAIMPROVE_SETUP=%~f0"
 rem A PowerShell 7 or Codex terminal leaves its modules in PSModulePath and hides Get-FileHash.
 set "PSModulePath="
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=[IO.File]::ReadAllText($env:DOTAIMPROVE_SETUP,[Text.Encoding]::UTF8); iex $s.Substring($s.LastIndexOf('#PS#')+4)"
+rem Full path: cmd looks in the current folder (usually Downloads) first, so a planted powershell.bat there would run.
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -Command "$s=[IO.File]::ReadAllText($env:DOTAIMPROVE_SETUP,[Text.Encoding]::UTF8); iex $s.Substring($s.LastIndexOf('#PS#')+4)"
 set "CODE=%errorlevel%"
 if not "%CODE%"=="0" pause
 exit /b %CODE%

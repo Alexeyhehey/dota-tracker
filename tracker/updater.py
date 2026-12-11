@@ -94,9 +94,12 @@ def check_once(root, manifest_url, channel="stable", keys=None, now=None, fetch=
         manifest = release.parse(raw)
     except (OSError, ValueError):
         return None
+    now = time.time() if now is None else now
+    if release.from_future(manifest, now):
+        return None  # и max_seq не поднимаем: манифест «из будущего» не должен запирать обновления
     state = launcher.load_state(root)
     kw = {} if current is None else {"current": current}
-    target = release.decide(manifest, state, channel, time.time() if now is None else now, **kw)
+    target = release.decide(manifest, state, channel, now, **kw)
     if target is None:
         if manifest["seq"] > state.get("max_seq", 0):
             launcher.save_state(root, dict(state, max_seq=manifest["seq"]))

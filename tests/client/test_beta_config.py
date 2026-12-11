@@ -106,14 +106,15 @@ class SetupScriptTest(unittest.TestCase):
     def run_setup(self, url, target, **extra):
         return self.run_setup_out(url, target, **extra)[0]
 
-    def run_setup_out(self, url, target, **extra):
+    def run_setup_out(self, url, target, cwd=None, **extra):
         """(код выхода, вывод). Сообщения — по-английски: в трубу Windows PowerShell пишет в кодовой странице OEM."""
         script = self.tmp / "DotaImprove-Setup.cmd"
         script.write_bytes(build_beta.setup_script(self.archive, url, "1.2.3").encode("utf-8"))
         env = dict(os.environ, DOTAIMPROVE_TEST=str(target), DOTAIMPROVE_LANG="en")
-        env.update({name.upper(): value for name, value in extra.items()})  # os.environ в Windows хранит имена заглавными
+        for name, value in extra.items():  # os.environ в Windows хранит имена заглавными; None — убрать переменную
+            env.pop(name.upper(), None) if value is None else env.__setitem__(name.upper(), value)
         done = subprocess.run(["cmd", "/c", str(script)], env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                              timeout=120)
+                              timeout=120, cwd=cwd)
         return done.returncode, done.stdout.decode("ascii", "replace")
 
     def closed_url(self):
@@ -154,6 +155,36 @@ class SetupScriptTest(unittest.TestCase):
         self.addCleanup(server.shutdown)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         return "http://127.0.0.1:%d/app.zip" % server.server_address[1]
+
+    def test_setup_calls_system_programs_by_full_path(self):
+        # cmd ищет программу сначала в текущей папке — там, где игрок дважды щёлкнул установщик («Загрузки»).
+        # Вызов по имени запустил бы лежащий там powershell.bat; поэтому каждая программа — с полным путём.
+        text = (ROOT / "tools" / "setup.cmd").read_text(encoding="utf-8")
+        batch, ps = text.split("\n#PS#\n", 1)
+        builtin = {"@echo", "echo", "setlocal", "endlocal", "set", "exit", "pause", "rem", "goto"}
+        for line in batch.splitlines():
+            line = re.sub(r'^if (not )?"[^"]*"=="[^"]*" ', "", line.strip())  # if: проверяем команду после условия
+            if not line or line.split()[0].lower() == "rem":
+                continue
+            word = line.split()[0].lower()
+            if word not in builtin:
+                self.assertRegex(line, r'^"%SystemRoot%\\System32\\[^"%]+\.exe" ', "вызов без полного пути: " + line)
+        # PowerShell текущую папку не обыскивает, но запуски программ и в нём — только переменной с полным путём.
+        for call in re.findall(r"(?m)(?:^|[;{(]\s*|\s)(?:&|Start-Process)\s+(\S+)", ps):
+            self.assertTrue(call.startswith("$"), "программа без полного пути в PowerShell-части: " + call)
+        self.assertIn("$tar = Join-Path $env:SystemRoot 'System32\\tar.exe'", ps)
+
+    @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    def test_planted_powershell_next_to_setup_does_not_run(self):
+        # Подложенный в папку с установщиком powershell.bat (рабочая папка cmd) не должен перехватить запуск.
+        marker = self.tmp / "planted.txt"
+        (self.tmp / "powershell.bat").write_text('@echo planted>"%s"\r\n' % marker, encoding="ascii")
+        target = self.tmp / "target"
+        target.mkdir()
+        # Claude Code и часть терминалов ставят NoDefaultCurrentDirectoryInExePath — у игрока его нет.
+        self.assertEqual(self.run_setup(self.serve(), target, cwd=self.tmp, NoDefaultCurrentDirectoryInExePath=None), 0)
+        self.assertFalse(marker.exists())
+        self.assertTrue((target / "DotaImprove" / "launcher.pyw").is_file())
 
     @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
     def test_setup_survives_powershell_7_modules_in_the_environment(self):

@@ -17,7 +17,10 @@
 - `matchend.py` — `Reporter`: конец матча серверу в фоне через `outbox.py` (очередь на диске, TTL 48 ч, ключ
   `match:<id>`), один раз на матч; ранний выход (пакет без `map`, другой matchid, новый выбор героев) — тоже.
 - `updater.py` + `release.py` + `ed25519.py` — манифест канала, подпись Ed25519 (ключи `stable-1`, `backup-1` в
-  `tools/beta.json`), безопасная распаковка. Проверка через 30 с после старта и раз в 6 ч.
+  `tools/beta.json`), безопасная распаковка. Проверка через 30 с после старта и раз в 6 ч. Срок манифеста
+  (11.12): `parse` отвергает `expires - issued` > 60 сут или ≤ 0 (`release_sign` выпускает на 30, `LIFETIME_DAYS`);
+  `from_future` — `issued` > now + 1 сут: `decide` → None, `check_once` выходит ДО подъёма `max_seq` (иначе
+  манифест «впрок» с большим seq запер бы обновления).
 - `settings.py` — `SPEC` (умолчание + проверка): `capture` (драфт со снимка, по явному включению), `live_events`,
   `winprob`, `capture_debug` (полосы в `profile\cache\topbar_*.bmp`), `capture_window` (снимок окна; false → экран).
 - `overlay_trace.py` — журнал `profile\logs\overlay-trace.jsonl`; читать `python overlay_trace.py [--file …]`, блок
@@ -28,6 +31,10 @@
 - `client_files.py` — какие файлы `tracker/` входят в клиент. Новый модуль клиента без записи здесь не соберётся.
 
 ## Установщик и второй запуск (10.12)
+- `setup.cmd` (11.12): программы в cmd-части — только `"%SystemRoot%\System32\...exe"`: cmd ищет команду сначала
+  в текущей папке («Загрузки»), подложенный `powershell.bat` выполнился бы. Тест проверяет оба: статически и живым
+  запуском с подложенным `.bat`. Claude Code ставит `NoDefaultCurrentDirectoryInExePath=1` — без снятия этой
+  переменной подмена в тесте НЕ воспроизводится. Установщик других `.cmd` не пишет (только `.lnk` на pythonw).
 - `tools/setup.cmd`: целая установка той же или новее версии → только ярлыки и запуск (не откатывает обновившуюся
   сама). Старее вшитой или нет ключевого файла (`launcher.pyw`, `client.json`, `runtime\python(w).exe`,
   `versions\<current>\tracker\overlay.py`) → ставит заново с SHA-256: `profile\` КОПИРУЕТ в `.new`, пишет

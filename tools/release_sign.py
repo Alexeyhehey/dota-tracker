@@ -14,6 +14,9 @@ import build_client
 sys.path.insert(0, str(Path(build_client.ROOT) / "tracker"))
 import release  # noqa: E402
 
+# Срок манифеста. Клиент отвергает больше release.MAX_LIFETIME (60 суток); release.parse ниже проверяет то же,
+# так что манифест, который клиент не примет, отсюда не выйдет.
+LIFETIME_DAYS = 30
 VERSION_LINE = re.compile(r'VERSION = "([0-9]+(?:\.[0-9]+)+)"\s*')
 
 
@@ -39,7 +42,7 @@ def sign(payload, url, key_id, private_key, seq, min_version, now=None):
     with payload.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     data = {
-        "schema": 1, "seq": seq, "issued": timestamp(now), "expires": timestamp(now + timedelta(days=30)),
+        "schema": 1, "seq": seq, "issued": timestamp(now), "expires": timestamp(now + timedelta(days=LIFETIME_DAYS)),
         "channels": {"stable": {"version": version, "min_version": min_version, "rollout": 100,
                                "size": payload.stat().st_size, "sha256": digest, "urls": [url]}},
     }
