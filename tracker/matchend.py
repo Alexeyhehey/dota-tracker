@@ -16,6 +16,7 @@ except ImportError:
     import outbox
 
 MATCH_END = "/api/v1/client/match_end"
+DECLINED = ("seat", "consent")   # причины ответа match_end {"queued": false}, у которых есть свой текст в окне
 RETRY_SEC = 300   # неотправленное повторяем раз в пять минут (сервер скоро будет ограничивать 30 в час)
 
 
@@ -37,6 +38,7 @@ class Reporter:
         self.spawn = spawn or self._thread
         self.lock = threading.Lock()       # очередь на диске трогает один поток за раз
         self.shown = None                  # (id матча, ушло ли) — для строки в окне
+        self.declined = {}                 # id матча -> причина, если сервер принял, но разбор не поставил
         self.next_retry = None
 
     @staticmethod
@@ -69,7 +71,24 @@ class Reporter:
         if self.shown is None:
             return None
         match_id, sent = self.shown
-        return i18n.t("win.match.sent" if sent else "win.match.wait", id=match_id)
+        if not sent:
+            return i18n.t("win.match.wait", id=match_id)
+        reason = self.declined.get(match_id)
+        if reason is None:
+            return i18n.t("win.match.sent", id=match_id)
+        # Ответ {"queued": false, "reason"}: матч дошёл, но разбора не будет — не обещаем его игроку.
+        return i18n.t("win.match." + reason if reason in DECLINED else "win.match.skipped", id=match_id)
+
+    def _call(self, base, token_path, api_path, body):
+        """Запрос серверу с запоминанием причины отказа в разборе из ответа на конец матча."""
+        reply = self.call(base, token_path, api_path, body)
+        if api_path == MATCH_END and isinstance(body, dict) and isinstance(reply, dict):
+            match_id = body.get("match_id")
+            if reply.get("queued") is False:
+                self.declined[match_id] = str(reply.get("reason") or "")
+            else:
+                self.declined.pop(match_id, None)
+        return reply
 
     def _ready(self):
         return self.enabled() is not False and account.linked(self.token_path)
@@ -80,7 +99,7 @@ class Reporter:
                 if not self._ready():
                     return
                 outbox.match_end(self.queue_path, self.server, self.token_path, match_id, self.version,
-                                 call=self.call)
+                                 call=self._call)
             except Exception:  # noqa: BLE001 — оверлей из-за отправки не падает; сообщение осталось в очереди
                 pass
             self._refresh(match_id)
@@ -90,7 +109,7 @@ class Reporter:
             try:
                 if not self._ready() or not self._pending():
                     return
-                outbox.flush(self.queue_path, lambda api_path, body: self.call(
+                outbox.flush(self.queue_path, lambda api_path, body: self._call(
                     self.server, self.token_path, api_path, body))
             except Exception:  # noqa: BLE001
                 pass

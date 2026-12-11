@@ -79,11 +79,12 @@ class UpdaterTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, True)
         self.addCleanup(self.srv.close)
 
-    def publish(self, zip_bytes=None, priv=None, seq=5, urls=("/r.zip",), expires="2027-01-09T00:00:00Z", **ch):
+    def publish(self, zip_bytes=None, priv=None, seq=5, urls=("/r.zip",), expires="2027-01-09T00:00:00Z",
+                issued="2026-12-10T12:00:00Z", **ch):
         zip_bytes = self.zip if zip_bytes is None else zip_bytes
         channel = {"version": "0.5.0", "min_version": "0.1.0", "rollout": 100, "size": len(zip_bytes),
                    "sha256": sha256(zip_bytes).hexdigest(), "urls": [HOST + u for u in urls], **ch}
-        raw = json.dumps({"schema": 1, "seq": seq, "issued": "2026-12-10T12:00:00Z", "expires": expires,
+        raw = json.dumps({"schema": 1, "seq": seq, "issued": issued, "expires": expires,
                           "channels": {"stable": channel}}).encode()
         sig = (priv or self.priv).sign(raw)
         self.srv.files["/m.json"] = raw
@@ -137,6 +138,19 @@ class UpdaterTest(unittest.TestCase):
         self.publish(expires="2026-12-15T00:00:00Z")
         self.assertIsNone(self.run_check())
         self.assertEqual(self.versions_dir(), [])
+
+    def test_manifest_from_future_is_ignored_and_does_not_lock_updates(self):
+        # Подписанный «впрок» манифест (issued позже now + сутки) не ставит версию и не поднимает max_seq.
+        self.publish(seq=99, issued="2027-01-01T00:00:00Z", expires="2027-01-30T00:00:00Z")
+        self.assertIsNone(self.run_check())
+        self.assertNotIn("/r.zip", self.srv.hits)
+        self.assertEqual(launcher.load_state(self.root)["max_seq"], 3)
+
+    def test_manifest_with_too_long_lifetime_is_ignored(self):
+        self.publish(seq=99, expires="2030-01-01T00:00:00Z")
+        self.assertIsNone(self.run_check())
+        self.assertEqual(self.versions_dir(), [])
+        self.assertEqual(launcher.load_state(self.root)["max_seq"], 3)
 
     def test_mirror_fallback(self):
         self.publish(urls=("/missing.zip", "/r.zip"))

@@ -226,6 +226,8 @@ class Client:
 def panel_scenes(name):
     linked = {"account_id": "0", "name": name}
     yield "7-окно-первый-запуск", dict(dota_ok=False, profile=None, gsi=i18n.t("win.waiting"), idle=True, form={})
+    yield "7б-окно-нет-steam", dict(dota_ok=None, steam=False, profile=None, gsi=i18n.t("win.waiting"), idle=True,
+                                   form={})
     yield "8-окно-всё-готово", dict(dota_ok=True, profile=linked, idle=True, form={},
                                    gsi=i18n.t("gsi.first"))
     yield "9-окно-в-матче", dict(dota_ok=True, profile=linked, gsi=i18n.t("gsi.match"), idle=False,
@@ -267,6 +269,7 @@ def shoot_panel(name, scene, out, folder):
         panel.files, panel.report_log = scene.get("files"), scene.get("report_log", False)
         panel.form.update(scene["form"])
         panel.overlay_tip = scene.get("overlay_tip", False)
+        panel.steam = scene.get("steam", True)
         panel.refresh()
         render(panel.canvas, root, panel.tkfont, folder, backdrop=installed.BG).save(os.path.join(out, name + ".png"))
         print(name, "·", panel.drawn["summary"])

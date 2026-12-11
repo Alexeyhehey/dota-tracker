@@ -6,7 +6,9 @@ import secrets
 
 CODE_TTL = 600        # столько секунд живёт код
 INTERVAL = 5          # клиент опрашивает не чаще
-MAX_PENDING = 1000    # столько неиспользованных кодов держим: дальше start отвечает отказом
+MAX_PENDING = 20000   # предохранитель размера таблицы; настоящий потолок — PER_ADDR (общий 1000 забивался с 200 адресов)
+PER_ADDR = 5          # столько ждущих кодов на один адрес (ключ лимита: HMAC адреса, IPv6 — /64)
+POLL_PER_MIN = 20     # опросов одного кода в минуту (клиент — раз в INTERVAL, то есть 12)
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # без похожих 0/O, 1/I
 
 
@@ -19,15 +21,20 @@ def normalize(code):
     return "".join(ch for ch in str(code).upper() if ch.isalnum())
 
 
-def start(db, name, now):
-    """Новая пара кодов или None, если их уже слишком много."""
+def start(db, name, now, addr=""):
+    """Новая пара кодов или None, если их уже слишком много: у этого адреса (addr — ключ лимита, не сам адрес;
+    живёт вместе с кодом CODE_TTL) или всего. Имя от клиента хранится для списка устройств, но на странице
+    привязки не показывается (фишинг: имя выбирает тот, кто запустил start)."""
     db.execute("DELETE FROM device_codes WHERE expires <= ?", (now,))
+    if addr and db.execute("SELECT COUNT(*) FROM device_codes WHERE addr=? AND user_id IS NULL",
+                           (addr,)).fetchone()[0] >= PER_ADDR:
+        return None
     if db.execute("SELECT COUNT(*) FROM device_codes").fetchone()[0] >= MAX_PENDING:
         return None
     device_code = secrets.token_urlsafe(32)
     user_code = "".join(secrets.choice(ALPHABET) for _ in range(8))
-    db.execute("INSERT INTO device_codes(device_hash, user_code, name, expires) VALUES (?, ?, ?, ?)",
-               (_hash(device_code), user_code, str(name or "")[:60], now + CODE_TTL))
+    db.execute("INSERT INTO device_codes(device_hash, user_code, name, expires, addr) VALUES (?, ?, ?, ?, ?)",
+               (_hash(device_code), user_code, str(name or "")[:60], now + CODE_TTL, addr or None))
     return {"device_code": device_code, "user_code": user_code[:4] + "-" + user_code[4:],
             "interval": INTERVAL, "expires_in": CODE_TTL}
 

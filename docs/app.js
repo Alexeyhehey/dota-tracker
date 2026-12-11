@@ -440,6 +440,7 @@ const RU = {
   "nav.detail.on": "Сейчас показано всё. Нажми, чтобы оставить только итог и цель.",
   "nav.detail.off": "Сейчас только итог и цель. Нажми, чтобы показать числа и графики.",
   "nav.login": "Войти через Steam",
+  "dev.bar": "Тестовый вход без Steam — локальная проверка, не настоящий сайт",
   "nav.account": "Кабинет",
   "lang.label": "Язык",
   "page.fail": "Не удалось построить страницу: {e}. Обнови страницу.",
@@ -513,8 +514,9 @@ const RU = {
   "waitlist.title": "Бета по приглашениям",
   "waitlist.queue": "Ты в очереди: № {n}.",
   "waitlist.nonum": "Ты в списке ожидания.",
-  "waitlist.text": "Места в бете выдаются понемногу, чтобы всем хватало данных и скорости. Твоё место в очереди сохранено — загляни позже.",
-  "waitlist.invite": "Если у тебя есть ссылка-приглашение, открой её — место закрепится за тобой.",
+  "waitlist.text": "Места в бете выдаются понемногу, чтобы всем хватало данных и скорости. Место даёт ссылка-приглашение: открой её, войдя в этот аккаунт.",
+  "waitlist.next": "Как только место твоё, сайт сам начнёт собирать твои матчи, а разбор и цель появятся здесь. Больше ничего делать не нужно.",
+  "waitlist.client": "Клиент можно поставить уже сейчас: подсказки на драфте и в игре работают и без места, а разбор матчей начнётся, когда место появится.",
   "waitlist.recheck": "Проверить снова",
   "waitlist.same": "Пока без изменений.",
   "waitlist.fail": "Не получилось проверить. Попробуй позже.",
@@ -531,7 +533,20 @@ const RU = {
   "finding.start": "Собрать матчи",
   "finding.error": "Не получилось получить матчи",
   "finding.retry": "Попробовать снова",
-  "finding.unknown": "Не получилось узнать состояние импорта. Обнови страницу через минуту.",
+  "finding.unknown": "Не получилось узнать состояние импорта. Проверь ещё раз через минуту.",
+  "finding.auto": "Страница обновится сама, когда матчи придут. Её можно закрыть и вернуться позже.",
+  "finding.slow": "Сбор идёт дольше обычного. Страница больше не проверяет сама: нажми «Проверить сейчас» или зайди позже.",
+  "finding.check": "Проверить сейчас",
+  "finding.same": "Пока без изменений.",
+  "finding.acct": "Кабинет: кто видит профиль, мои данные, выход",
+  "prep.h": "Перед первой игрой",
+  "prep.s1": "Открой общедоступную историю матчей в Dota 2",
+  "prep.s1.where": "Настройки (шестерёнка) → Social → Options → галочка «Expose Public Match Data». Без неё OpenDota не видит твоих матчей.",
+  "prep.s2": "Dota — в режиме «Окно без рамки».",
+  "prep.s2.where": "Настройки → Video → режим окна «Borderless Window». В полноэкранном режиме подсказки клиента не видны поверх игры.",
+  "prep.flag": "Добавь параметр запуска",
+  "prep.flag.where": "Steam → Библиотека → Dota 2 → Свойства → Параметры запуска. Клиент проверяет этот параметр, но сам его не ставит.",
+  "acct.tomatches": "К поиску матчей",
   "om.title": "Включи «Expose Public Match Data»",
   "om.lead": "OpenDota не видит твоих матчей: в Dota 2 они скрыты. Чтобы это исправить, нужна одна галочка:",
   "om.step1": "Запусти Dota 2 и нажми значок шестерёнки (настройки).",
@@ -556,9 +571,9 @@ const RU = {
   "start.s2.text": "Скачай установщик, запусти его и привяжи клиент к своему аккаунту.",
   "start.s2.link": "Привязать по коду",
   "gate.client.h": "Клиент с подсказками в игре",
-  "start.smart": "Windows может предупредить об установщике: у него нет цифровой подписи. Нажми «Подробнее» → «Выполнить в любом случае». Код установщика открыт на GitHub.",
-  "start.s3.text": "В клиенте нажми «Настроить Dota». В Steam открой Dota 2 → Свойства → Параметры запуска и добавь:",
-  "start.s3.text2": "В настройках Dota на вкладке Video выбери режим окна «Borderless Window» (окно без рамки) и перезапусти игру. Отметка появится, когда клиент получит первые данные игры.",
+  "start.smart": "Браузер и Windows могут предупредить об установщике: у него нет цифровой подписи. В браузере подтверди, что сохраняешь файл. Windows покажет одно из двух окон: в синем «Windows защитила ваш компьютер» нажми «Подробнее» → «Выполнить в любом случае», в окне «Предупреждение системы безопасности» — «Запустить». Код установщика открыт на GitHub.",
+  "start.s3.text": "Это делается в Steam и Dota, клиент для этого не нужен:",
+  "start.s3.text2": "Затем нажми в клиенте «Настроить Dota» и перезапусти игру. Отметка появится, когда клиент получит первые данные игры.",
   "start.s4.text": "Сыграй обычную партию. Через несколько минут после её конца здесь появится разбор и цель на следующую игру.",
   "start.s4.link": "Открыть матчи",
   "build.mine": "Твоя сборка: {item}",
@@ -1009,6 +1024,7 @@ const EN = {
   "nav.detail.on": "Everything is shown now. Click to keep only the summary and the goal.",
   "nav.detail.off": "Only the summary and the goal are shown. Click to show numbers and charts.",
   "nav.login": "Sign in with Steam",
+  "dev.bar": "Test login without Steam — local check, not the real site",
   "nav.account": "Account",
   "lang.label": "Language",
   "page.fail": "Couldn't build the page: {e}. Refresh the page.",
@@ -1082,8 +1098,9 @@ const EN = {
   "waitlist.title": "Invitation-only beta",
   "waitlist.queue": "You're in the queue: No. {n}.",
   "waitlist.nonum": "You're on the waiting list.",
-  "waitlist.text": "Beta seats are given out gradually so there is enough data and speed for everyone. Your place in the queue is saved; come back later.",
-  "waitlist.invite": "If you have an invitation link, open it and a seat will be held for you.",
+  "waitlist.text": "Beta seats are given out gradually so there is enough data and speed for everyone. A seat comes with an invitation link: open it while signed in to this account.",
+  "waitlist.next": "Once the seat is yours, the site starts collecting your matches by itself, and the review and goal appear here. You don't need to do anything else.",
+  "waitlist.client": "You can install the client now: draft and in-game tips work without a seat, and match reviews start once you get one.",
   "waitlist.recheck": "Check again",
   "waitlist.same": "No change yet.",
   "waitlist.fail": "Couldn't check. Please try later.",
@@ -1100,7 +1117,20 @@ const EN = {
   "finding.start": "Collect matches",
   "finding.error": "Couldn't get your matches",
   "finding.retry": "Try again",
-  "finding.unknown": "Couldn't get the import status. Refresh the page in a minute.",
+  "finding.unknown": "Couldn't get the import status. Check again in a minute.",
+  "finding.auto": "The page will update by itself when the matches arrive. You can close it and come back later.",
+  "finding.slow": "Collection is taking longer than usual. The page no longer checks by itself: press “Check now” or come back later.",
+  "finding.check": "Check now",
+  "finding.same": "No change yet.",
+  "finding.acct": "Account: profile visibility, my data, sign out",
+  "prep.h": "Before your first game",
+  "prep.s1": "Turn on Expose Public Match Data in Dota 2",
+  "prep.s1.where": "Settings (gear) → Social → Options → tick “Expose Public Match Data”. Without it OpenDota can't see your matches.",
+  "prep.s2": "Run Dota in borderless window mode.",
+  "prep.s2.where": "Settings → Video → display mode “Borderless Window”. In fullscreen the client's hints aren't visible over the game.",
+  "prep.flag": "Add the launch option",
+  "prep.flag.where": "Steam → Library → Dota 2 → Properties → Launch options. The client checks for it but can't add it itself.",
+  "acct.tomatches": "Back to the match search",
   "om.title": "Turn on “Expose Public Match Data”",
   "om.lead": "OpenDota can't see your matches: they are hidden in Dota 2. One checkbox fixes that:",
   "om.step1": "Start Dota 2 and click the gear icon (settings).",
@@ -1125,9 +1155,9 @@ const EN = {
   "start.s2.text": "Download the installer, run it and link the client to your account.",
   "start.s2.link": "Link by code",
   "gate.client.h": "The in-game coaching client",
-  "start.smart": "Windows may warn about the installer because it has no digital signature. Click “More info” → “Run anyway”. The installer's code is open on GitHub.",
-  "start.s3.text": "In the client press “Set up Dota”. In Steam open Dota 2 → Properties → Launch options and add:",
-  "start.s3.text2": "In the Dota settings, on the Video tab, choose the “Borderless Window” display mode and restart the game. The tick appears when the client receives the first game data.",
+  "start.smart": "Your browser and Windows may warn about the installer because it has no digital signature. In the browser, confirm that you want to keep the file. Windows then shows one of two windows: in the blue “Windows protected your PC”, click “More info” → “Run anyway”; in the “Security Warning”, click “Run”. The installer's code is open on GitHub.",
+  "start.s3.text": "This is done in Steam and Dota, no client needed:",
+  "start.s3.text2": "Then press “Set up Dota” in the client and restart the game. The tick appears when the client receives the first game data.",
   "start.s4.text": "Play a normal match. A few minutes after it ends, the review and the goal for your next game appear here.",
   "start.s4.link": "Open matches",
   "build.mine": "Your build: {item}",
@@ -1177,6 +1207,14 @@ function pickLang() {
 function useLang(lang) {
   LANG = lang;
   if (document.documentElement) document.documentElement.lang = lang;
+  devBar();
+}
+// Полоса «тестовый вход»: сервер запущен с DT_DEV_LOGIN (только локально) и говорит об этом в /api/me
+function devBar() {
+  const bar = document.getElementById("dev-bar");
+  if (!bar) return;
+  bar.hidden = !S.dev;
+  bar.textContent = S.dev ? t("dev.bar") : "";
 }
 
 /* ---------- утилиты ---------- */
@@ -1369,6 +1407,8 @@ async function loadMe() {
     const j = r.ok ? await r.json() : null;
     if (!record(j) || !("user" in j)) return;
     S.server = true;
+    S.dev = j.dev_login === true;
+    devBar();
     S.me = j.user || null;
     // согласие и место беты сервер может положить рядом с user — берём и оттуда
     if (S.me) for (const k of ["consent", "beta"]) if (!(k in S.me) && k in j) S.me[k] = j[k];
@@ -3037,8 +3077,10 @@ function viewWaitlist() {
     else { paint(); if (S.me.beta?.queue === old) msg(t("waitlist.same")); }
     again.disabled = false;
   });
-  return gate(h("h1", null, t("waitlist.title")), title, h("p", null, t("waitlist.text")),
-    h("p", "muted", t("waitlist.invite")), add(h("div", "links"), again, signOut(msg)), line);
+  // Что будет дальше и что клиент можно ставить уже сейчас: без этого игрок видел только номер и уходил.
+  // Клиент без места ждёт честно: match_end отвечает queued:false, reason:"seat", окно и оверлей пишут про очередь.
+  return add(h("div"), gate(h("h1", null, t("waitlist.title")), title, h("p", null, t("waitlist.text")),
+    h("p", null, t("waitlist.next")), add(h("div", "links"), again, signOut(msg)), line), clientOffer(t("waitlist.client")));
 }
 // /join/<код>: сервер запоминает код и после входа через Steam даёт место; тут — только приглашение и вход.
 function viewJoin() {
@@ -3065,24 +3107,58 @@ const importStatus = async (aid) => {
   } catch { return null; }
 };
 // Клиент можно поставить, пока матчи ещё не видны: без этого блока новичок на экране поиска не находил установщик.
-function clientOffer() {
-  return add(h("section", "panel gate gate-client"), h("h2", null, t("gate.client.h")), h("p", null, t("start.s2.text")),
+// note — строка о том, чего клиент пока не даст (лист ожидания: разбор начнётся с местом).
+function clientOffer(note) {
+  return add(h("section", "panel gate gate-client"), h("h2", null, t("gate.client.h")), note ? h("p", null, note) : null,
+    h("p", null, t("start.s2.text")),
     add(h("div", "links"), link(DL + "DotaImprove-Setup.cmd", t("acct.dl"), "btn", true), link("/link", t("start.s2.link"))),
     h("p", "muted", t("start.smart")));
 }
+// Настройка Dota до первой игры — один список и для «Перед первой игрой» (матчей нет), и для шага «Настроить Dota»
+// в «Начале» (кабинет): история матчей, окно без рамки, параметр запуска. Параметр клиент только проверяет
+// (tracker/i18n.py win.chk.flag.*), поставить его может лишь сам игрок в Steam. prep.s1/s2 — те же слова, что на
+// главной (landing.step1, landing.borderless в server/texts.py; тест держит их одинаковыми).
+const DOTA_SETUP = [["prep.s1", "prep.s1.where"], ["prep.s2", "prep.s2.where"], ["prep.flag", "prep.flag.where", "-gamestateintegration"]];
+const dotaSetup = () => DOTA_SETUP.map(([title, where, code]) => add(h("li", "setup-step"), h("b", null, t(title)),
+  code ? " " : null, code ? h("code", null, code) : null, h("p", "muted", t(where))));
+// «Перед первой игрой»: что сделать, пока матчей нет — настроить Dota (dotaSetup) и поставить клиент.
+function prepPanel() {
+  const step = (title, ...kids) => add(h("li"), h("b", null, title), ...kids);
+  const list = add(h("ol", "gate-steps prep-steps"), ...dotaSetup(),
+    step(t("start.s2"), h("p", null, t("start.s2.text")),
+      add(h("div", "links"), link(DL + "DotaImprove-Setup.cmd", t("acct.dl"), "btn", true), link("/link", t("start.s2.link"))),
+      h("p", "muted", t("acct.appnote")), h("p", "muted", t("start.smart"))));
+  return add(h("section", "panel gate gate-prep"), h("h2", null, t("prep.h")), list);
+}
+/* Поиск матчей своего профиля: на каждое состояние сервера — его текст и действие. Сбор в очереди после сбоя
+   (error + retry) — причина с сервера и «Проверить сейчас»; опрос раз в 8 с, не больше 30 раз, потом честно
+   «дольше обычного»; статус не пришёл — «Проверить сейчас»; 429 на /api/sync — сообщение и свежий статус. */
 function viewImport() {
   const root = h("div"), body = h("section", "panel gate");
-  root.append(body, clientOffer());
   const aid = S.me.account_id;
-  let waiting = false, polls = 0, busy = false;
+  let waiting = false, polls = 0, busy = false, capped = false, after = "", manual = false, last = null, wake = null;
   const [line, msg] = note();
+  const [outLine, outMsg] = note();
+  // кабинет (видимость, данные) и выход — в любом состоянии, не только когда матчи уже есть
+  root.append(body, prepPanel(), add(h("div", "links gate-foot"), link("#/account", t("finding.acct")), signOut(outMsg)), outLine);
+  // опросить сейчас: идёт ожидание — разбудить его, иначе начать заново
+  const refresh = () => {
+    polls = 0;
+    capped = false;
+    if (busy) wake?.();
+    else poll();
+  };
   const startSync = async (button) => {
     button.disabled = true;
     msg("");
     try {
       const r = await post("/api/sync");
       if (r.ok) { waiting = true; msg(t("om.queued")); poll(); return; }
-      msg(r.status === 429 ? t("om.often") : t("om.fail", { s: r.status }));
+      if (r.status === 429) {  // сбор недавно уже просили: показать, что с ним сейчас
+        after = t("om.often");
+        msg(after);
+        refresh();
+      } else msg(t("om.fail", { s: r.status }));
     } catch { msg(t("imp.offline")); }
     button.disabled = false;
   };
@@ -3092,12 +3168,25 @@ function viewImport() {
     b.addEventListener("click", () => startSync(b));
     return b;
   };
+  const check = (main) => {
+    const b = h("button", main ? "btn main" : "", t("finding.check"));
+    b.type = "button";
+    b.addEventListener("click", () => { manual = true; b.disabled = true; refresh(); });
+    return b;
+  };
+  const said = (text) => { const p = h("p", null, text); p.setAttribute("role", "status"); return p; };
   const paint = (st) => {
     body.textContent = "";
     msg("");
-    if (!st) return add(body, h("h1", null, t("finding.title")), h("p", "muted", t("finding.unknown")), line);
-    if (st.queued) return add(body, h("h1", null, t("finding.title")), h("p", null, t("finding.text")), line);
-    if (st.error) return add(body, h("h1", null, t("finding.error")), h("p", null, importError(st)),
+    if (!st) return add(body, h("h1", null, t("finding.title")), said(t("finding.unknown")), add(h("p"), check(true)), line);
+    if (st.queued) {
+      // в очереди после сбоя (OpenDota не ответил, повторим сами) — причина с сервера, а не вечное «ищем»
+      const why = said(st.error ? importError(st) : t(capped ? "imp.queued" : "finding.text"));
+      const next = capped ? "finding.slow" : st.error ? "finding.auto" : null;
+      return add(body, h("h1", null, t("finding.title")), why, next ? h("p", "muted", t(next)) : null,
+        add(h("p"), check(capped)), line);
+    }
+    if (st.error) return add(body, h("h1", null, t("finding.error")), said(importError(st)),
       add(h("p"), action("finding.retry", true)), line);
     if (!st.synced) return add(body, h("h1", null, t("finding.title")), h("p", null, t("finding.first")),
       add(h("p"), action("finding.start", true)), line);
@@ -3119,10 +3208,18 @@ function viewImport() {
           if (await hasMatches(aid)) return location.reload?.();
           still = true;
         }
+        const key = JSON.stringify(st);
+        if (st?.queued && polls + 1 >= 30) capped = true;
         paint(st);
         if (still) msg(t("om.still"));
+        else if (after) msg(after);
+        else if (manual && key === last) msg(t("finding.same"));
+        after = "";
+        manual = false;
+        last = key;
         if (!st?.queued || ++polls >= 30) break;
-        await sleep(8);
+        await Promise.race([sleep(8), new Promise((done) => { wake = done; })]);
+        wake = null;
         if (document.getElementById("app").contains?.(root) === false) break;
       }
     } finally { busy = false; }
@@ -3137,12 +3234,12 @@ function viewImport() {
 function startSteps() {
   const me = S.me, devices = Array.isArray(me.devices) ? me.devices : [];
   const linked = devices.map((d) => d.created).filter(Number.isFinite);
-  const game = linked.length > 0 && S.p.matches.some((m) => m.t >= Math.min(...linked));
+  const game = linked.length > 0 && (S.p?.matches || []).some((m) => m.t >= Math.min(...linked));
   const known = "gsi_ok" in me || "overlay_match" in me;
   return [true, devices.length > 0, known ? !!(me.gsi_ok || me.overlay_match) : game, game];
 }
 function startPanel(primary = true) {
-  if (!S.server || !own() || !Array.isArray(S.me.devices)) return null;
+  if (!S.server || !(own() || (S.light && S.me)) || !Array.isArray(S.me.devices)) return null;
   const steps = startSteps(), left = steps.filter((done) => !done).length;
   if (!left) return null;
   const list = h("ol", "start-steps"), first = steps.indexOf(false);
@@ -3151,7 +3248,7 @@ function startPanel(primary = true) {
     () => add(h("div", "step-body"), h("p", null, t("start.s2.text")),
       add(h("div", "links"), link(DL + "DotaImprove-Setup.cmd", t("acct.dl"), primary && first === 1 ? "btn main" : "btn", true),
         link("/link", t("start.s2.link"))), h("p", "muted", t("start.smart"))),
-    () => add(h("div", "step-body"), h("p", null, t("start.s3.text")), add(h("p"), h("code", null, "-gamestateintegration")),
+    () => add(h("div", "step-body"), h("p", null, t("start.s3.text")), add(h("ol", "prep-steps"), ...dotaSetup()),
       h("p", "muted", t("start.s3.text2"))),
     () => add(h("div", "step-body"), h("p", null, t("start.s4.text")),
       add(h("div", "links"), link("#/matches", t("start.s4.link"), primary && first === 3 ? "btn main" : "btn"))),
@@ -3173,7 +3270,7 @@ function gateView(route) {
     if (consentNeeded()) return viewConsent();
     if (waitlisted()) return viewWaitlist();
   }
-  if (S.light) return viewImport();
+  if (S.light) return route === "account" ? null : viewImport();  // кабинет без снимка — свой, урезанный (viewAccount)
   if (own() && ["home", "matches", "match", "hero"].includes(route) && !S.p.matches.length) return viewImport();
   return null;
 }
@@ -3183,7 +3280,7 @@ function viewLight(route) {
   if (route === "terms" || route === "privacy") return viewLegal(route);
   if (route === "join") return viewJoin();
   if (!S.me) return gate(h("h1", null, t("start.guest")), add(h("p"), link("/auth/steam?lang=" + LANG, t("start.login"), "btn main")));
-  return gateView(route);
+  return gateView(route) || viewAccount();
 }
 
 /* ---------- Кабинет ---------- */
@@ -3234,25 +3331,28 @@ function matchImportPanel(compact = false) {
 function viewAccount() {
   const root = h("div");
   root.append(h("h1", null, t("acct.title")));
-  if (!S.me || !own()) {
+  // S.light — свой /u/<id>/, пока снимка матчей нет: кабинет без медали, импорта и героев (им нужны данные игрока)
+  const light = S.light && !!S.me;
+  if (!S.me || !(own() || light)) {
     const p = h("p", "state");
     if (!S.me) add(p, t(S.server ? "acct.login.pre" : "acct.static"),
       S.server ? link("/auth/steam", t("acct.login")) : null);
     else add(p, t("acct.foreign"), link("/u/" + S.me.account_id + "/#/account", t("acct.mine")));
     return add(root, p);
   }
-  const me = S.me, aid = me.account_id, m = S.p.overview.mmr;
+  const me = S.me, aid = me.account_id, m = S.p?.overview?.mmr || {};
   const panel = (title) => { const s = h("section", "panel"); s.style.marginTop = "16px"; s.append(h("h2", null, title)); root.append(s); return s; };
   const say = (parent) => { const p = h("p", "muted"); parent.append(p); return (text) => { p.textContent = text; }; };
   add(root, startPanel());
   const pf = panel(t("acct.profile"));
-  add(pf, add(h("div", "who-name"), avatar(me.avatar, 48), h("b", null, me.name || S.p.profile?.name || t("acct.player"))),
-    h("p", "muted num", [m.medal, m.est != null ? "MMR ≈ " + fmt(m.est, 0) : null].filter(Boolean).join(" · ") || t("acct.nomedal")),
+  add(pf, add(h("div", "who-name"), avatar(me.avatar, 48), h("b", null, me.name || S.p?.profile?.name || t("acct.player"))),
+    light ? null : h("p", "muted num", [m.medal, m.est != null ? "MMR ≈ " + fmt(m.est, 0) : null].filter(Boolean).join(" · ") || t("acct.nomedal")),
     h("p", "muted num", "Steam ID: " + me.steam_id),
     add(h("div", "links"), link("https://steamcommunity.com/profiles/" + me.steam_id, t("acct.steam"), null, true),
       link("https://www.opendota.com/players/" + aid, "OpenDota", null, true),
       link("https://www.dotabuff.com/players/" + aid, "Dotabuff", null, true)));
-  root.append(matchImportPanel());
+  if (light) pf.append(add(h("p", "links"), link("#/", t("acct.tomatches"))));
+  else root.append(matchImportPanel());
   const ap = panel(t("acct.app"));
   add(ap, add(h("div", "links"), link(DL + "DotaImprove-Setup.cmd", t("acct.dl"), "btn", true),
     link("/link", t("acct.linkcode"))),
@@ -3281,7 +3381,7 @@ function viewAccount() {
   none();
   add(panel(t("acct.keytitle")), keyForm(null));
   visibilityPanel(panel(t("vis.title")));
-  poolPanel(panel(t("pool.title")));
+  if (!light) poolPanel(panel(t("pool.title")));
   dataPanel(panel(t("data.title")));
   const out = h("button", "btn", t("acct.logout")), outMsg = h("p", "muted");
   out.addEventListener("click", async () => {
@@ -3431,7 +3531,7 @@ function poolPanel(box) {
 }
 
 function dataPanel(box) {
-  const exp = h("div", "links"), del = h("div", "links"), [line, msg] = note();
+  const exp = h("div", "links"), del = h("div", "links data-del"), [line, msg] = note();
   const paintExport = () => {
     exp.textContent = "";
     const e = S.me.export;
@@ -3793,7 +3893,8 @@ async function init() {
   useLang(pickLang());
   app.textContent = "";
   app.append(state(t("loading")));
-  if (shellPath()) {
+  // свой /u/<id>/ без снимка (метка сервера) — данных игрока ещё нет, просить их незачем: сразу каркас
+  if (shellPath() || app.dataset?.snapshot === "none") {
     await loadMe();
     useLang(pickLang());
     return startLight();
@@ -3835,9 +3936,10 @@ async function init() {
     window.addEventListener("hashchange", () => render(true));
     render();
   } catch (e) {
-    console.error(e);
-    // свой профиль, у которого ещё нет снимка матчей: согласие, очередь, поиск матчей — без данных игрока
+    // свой профиль, у которого ещё нет снимка матчей: согласие, очередь, поиск матчей — без данных игрока.
+    // Это обычное состояние новичка (старый сервер без метки data-snapshot), не ошибка — в консоль не пишем.
     if (S.me && new RegExp("^/u/" + S.me.account_id + "/").test(location.pathname || "")) return startLight();
+    console.error(e);
     app.textContent = "";
     const s = state(t("init.fail.pre"), true);
     s.setAttribute("role", "alert");

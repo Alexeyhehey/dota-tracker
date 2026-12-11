@@ -143,16 +143,17 @@ def spawn(cfg, path, args, env, timeout):
     cache = os.path.join(cfg.data, "_cache")
     os.makedirs(cache, exist_ok=True)
     count = os.path.join(cache, "od-count-%d-%s" % (os.getpid(), secrets.token_hex(4)))
-    limit, prio = budget.current()
+    _limit, prio = budget.current()
+    account = budget.current_account()  # чей сбор: запросы идут и в его долю суток
     db = dbm.connect(cfg.db)
     try:
-        allow = max(0, limit - budget.used(db))
+        allow = budget.allowance(db)
         env = dict(env, DT_OD_COUNT=count, DT_OD_ALLOW=str(allow), DOTA_OD_CACHE=cache)
         try:
             r = subprocess.run([sys.executable, METER, path, *args], env=env, cwd=ROOT, capture_output=True,
                                text=True, encoding="utf-8", errors="replace", timeout=timeout)
         finally:
-            budget.add(db, take_count(count))
+            budget.add(db, take_count(count), account=account)
         refused = os.path.exists(count + ".limit")
         drop(count + ".limit")
     finally:
@@ -240,18 +241,23 @@ def followup(cfg, db, key, run=run):
 
 
 def match_ended(db, account_id, match_id):
-    """Планирует первую проверку через две минуты. Повтор сигнала сохраняет текущую цепочку."""
-    prefix = "%d:%d:" % (account_id, match_id)
+    """Планирует первую проверку через две минуты. Цепочка у аккаунта одна: пока какая-то его цепочка ждёт или
+    идёт, новый сигнал (тот же матч или выдуманный другой) её не размножает — сбор цепочки и так приносит все новые
+    матчи игрока. Цепочка этого же матча уже отработала — повтор её не перезапускает (после failed — заново)."""
     db.execute("BEGIN IMMEDIATE")
     try:
-        latest = db.execute(
-            "SELECT id, state FROM jobs WHERE kind='followup' AND key GLOB ? ORDER BY id DESC LIMIT 1",
-            (prefix + "*",),
-        ).fetchone()
-        if latest is None or latest["state"] == "failed":
-            task_id = jobs.enqueue(db, "followup", prefix + "0", delay=FOLLOWUP[0])
+        active = db.execute(
+            "SELECT id FROM jobs WHERE kind='followup' AND key GLOB ? AND state IN ('queued', 'running') "
+            "ORDER BY id DESC LIMIT 1", ("%d:*" % int(account_id),)).fetchone()
+        prefix = "%d:%d:" % (account_id, match_id)
+        same = db.execute("SELECT id, state FROM jobs WHERE kind='followup' AND key GLOB ? ORDER BY id DESC LIMIT 1",
+                          (prefix + "*",)).fetchone()
+        if active is not None:
+            task_id = active["id"]
+        elif same is not None and same["state"] != "failed":  # цепочка этого матча уже отработала
+            task_id = same["id"]
         else:
-            task_id = latest["id"]
+            task_id = jobs.enqueue(db, "followup", prefix + "0", delay=FOLLOWUP[0])
         db.execute("COMMIT")
     except BaseException:
         db.execute("ROLLBACK")
@@ -294,7 +300,7 @@ def handlers(cfg, run=run, run_catalog=run_catalog):
             db = dbm.connect(cfg.db)
             try:
                 # порог задачи по приоритету (sync, followup); исчерпан — jobs.Defer на следующие сутки
-                with budget.scope(*budget.check(db, kind, job["key"])):
+                with budget.scope(*budget.check(db, kind, job["key"]), account=budget.account_of(kind, job["key"])):
                     fn(cfg, db, arg(job["key"]), run)
             finally:
                 db.close()
@@ -324,6 +330,7 @@ def schedule(db, now=None, cfg=None):
     С cfg ещё ставит catalog_refresh, если каталога нет, ему больше 7 дней или изменились авторские тексты, чистит старые выгрузки и
     done-задачи старше 7 дней и ставит purge удалениям, у которых вышел срок."""
     now = int(now or time.time())
+    beta.fill(db, now)  # освободившиеся места — первым в листе ожидания, даже если они не заходят на сайт
     rows = db.execute(
         "SELECT account_id FROM users u WHERE last_seen > ? AND deleted IS NULL AND beta IS NOT NULL "
         "AND consent_version IS NOT NULL AND NOT EXISTS (SELECT 1 FROM events e "

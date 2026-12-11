@@ -5,6 +5,9 @@ import http.server
 import importlib.util
 import json
 import os
+import re
+import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -55,7 +58,7 @@ class BetaConfigTest(unittest.TestCase):
     def test_config_holds_only_public_keys(self):
         text = build_beta.CONFIG.read_text(encoding="utf-8")
         self.assertNotIn("PRIVATE", text)
-        self.assertEqual(sorted(self.config), ["manifest", "new_per_day", "open", "opendota_day", "payload_url",
+        self.assertEqual(sorted(self.config), ["account_day_share", "manifest", "new_per_day", "open", "opendota_day", "payload_url",
                                              "release_keys", "seats", "server", "zip_url"])
 
     def test_payload_url_takes_version_from_package(self):
@@ -71,6 +74,9 @@ class BetaConfigTest(unittest.TestCase):
             release_sign.payload_url(payload, config)
 
 
+KEY_FILES = ("launcher.pyw", "client.json", "runtime/pythonw.exe", "runtime/python.exe")
+
+
 class SetupScriptTest(unittest.TestCase):
     """Установщик одним файлом: ставит проверенный ZIP в папку пользователя и делает ярлык."""
 
@@ -81,28 +87,62 @@ class SetupScriptTest(unittest.TestCase):
         self.archive = self.tmp / "served" / "app.zip"
         self.archive.parent.mkdir()
         with zipfile.ZipFile(self.archive, "w") as archive:
-            archive.writestr("launcher.pyw", "pass\n")
-            archive.writestr("runtime/pythonw.exe", "exe")
+            for name in KEY_FILES:
+                archive.writestr(name, "x")
             archive.writestr("versions/1.2.3/tracker/version.py", 'VERSION = "1.2.3"\n')
+            archive.writestr("versions/1.2.3/tracker/overlay.py", "pass\n")
 
     def test_script_pins_address_and_hash_of_the_archive(self):
         text = build_beta.setup_script(self.archive, "https://example.com/dl/app-1.2.3.zip", "1.2.3")
         digest = hashlib.sha256(self.archive.read_bytes()).hexdigest().upper()
         self.assertIn("$url = 'https://example.com/dl/app-1.2.3.zip'", text)
         self.assertIn("$sha = '%s'" % digest, text)
-        self.assertNotIn("@", text.split("#PS#")[-1].replace("@(", ""))  # все метки подставлены
+        self.assertNotRegex(text, r"@[A-Z0-9_]+@")  # все метки подставлены
         self.assertNotIn("\n", text.replace("\r\n", ""))
         text.split("#PS#")[0].encode("ascii")  # часть для cmd читается в любой кодовой странице
         with self.assertRaises(ValueError):
             build_beta.setup_script(self.archive, "https://example.com/a'b.zip", "1.2.3")
 
     def run_setup(self, url, target, **extra):
+        return self.run_setup_out(url, target, **extra)[0]
+
+    def run_setup_out(self, url, target, cwd=None, **extra):
+        """(код выхода, вывод). Сообщения — по-английски: в трубу Windows PowerShell пишет в кодовой странице OEM."""
         script = self.tmp / "DotaImprove-Setup.cmd"
         script.write_bytes(build_beta.setup_script(self.archive, url, "1.2.3").encode("utf-8"))
-        env = dict(os.environ, DOTAIMPROVE_TEST=str(target))
-        env.update({name.upper(): value for name, value in extra.items()})  # os.environ в Windows хранит имена заглавными
-        return subprocess.run(["cmd", "/c", str(script)], env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                              timeout=120).returncode
+        env = dict(os.environ, DOTAIMPROVE_TEST=str(target), DOTAIMPROVE_LANG="en")
+        for name, value in extra.items():  # os.environ в Windows хранит имена заглавными; None — убрать переменную
+            env.pop(name.upper(), None) if value is None else env.__setitem__(name.upper(), value)
+        done = subprocess.run(["cmd", "/c", str(script)], env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=120, cwd=cwd)
+        return done.returncode, done.stdout.decode("ascii", "replace")
+
+    def closed_url(self):
+        """Адрес, где никто не слушает: так выглядит «нет связи» для установщика."""
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        return "http://127.0.0.1:%d/app.zip" % port
+
+    def fake_install(self, target, version, state=None, missing=()):
+        """Установленный клиент версии version с данными игрока в profile."""
+        home = target / "DotaImprove"
+        for name in KEY_FILES + ("versions/%s/tracker/overlay.py" % version,):
+            if name not in missing:
+                (home / name).parent.mkdir(parents=True, exist_ok=True)
+                (home / name).write_text("old " + version, encoding="utf-8")
+        (home / "state.json").write_text(json.dumps(state or {"current": version}), encoding="utf-8")
+        (home / "profile" / "logs").mkdir(parents=True)
+        (home / "profile" / "settings.json").write_text('{"lang": "en", "capture": true}', encoding="utf-8")
+        (home / "profile" / "steam-0123456789abcdef.bin").write_bytes(bytes(range(256)))
+        (home / "profile" / "logs" / "launcher.log").write_text("old log\n", encoding="utf-8")
+        return home
+
+    def assert_profile_kept(self, home):
+        self.assertEqual((home / "profile" / "settings.json").read_text(encoding="utf-8"),
+                         '{"lang": "en", "capture": true}')
+        self.assertEqual((home / "profile" / "steam-0123456789abcdef.bin").read_bytes(), bytes(range(256)))
+        self.assertEqual((home / "profile" / "logs" / "launcher.log").read_text(encoding="utf-8"), "old log\n")
 
     def serve(self):
         class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -115,6 +155,36 @@ class SetupScriptTest(unittest.TestCase):
         self.addCleanup(server.shutdown)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         return "http://127.0.0.1:%d/app.zip" % server.server_address[1]
+
+    def test_setup_calls_system_programs_by_full_path(self):
+        # cmd ищет программу сначала в текущей папке — там, где игрок дважды щёлкнул установщик («Загрузки»).
+        # Вызов по имени запустил бы лежащий там powershell.bat; поэтому каждая программа — с полным путём.
+        text = (ROOT / "tools" / "setup.cmd").read_text(encoding="utf-8")
+        batch, ps = text.split("\n#PS#\n", 1)
+        builtin = {"@echo", "echo", "setlocal", "endlocal", "set", "exit", "pause", "rem", "goto"}
+        for line in batch.splitlines():
+            line = re.sub(r'^if (not )?"[^"]*"=="[^"]*" ', "", line.strip())  # if: проверяем команду после условия
+            if not line or line.split()[0].lower() == "rem":
+                continue
+            word = line.split()[0].lower()
+            if word not in builtin:
+                self.assertRegex(line, r'^"%SystemRoot%\\System32\\[^"%]+\.exe" ', "вызов без полного пути: " + line)
+        # PowerShell текущую папку не обыскивает, но запуски программ и в нём — только переменной с полным путём.
+        for call in re.findall(r"(?m)(?:^|[;{(]\s*|\s)(?:&|Start-Process)\s+(\S+)", ps):
+            self.assertTrue(call.startswith("$"), "программа без полного пути в PowerShell-части: " + call)
+        self.assertIn("$tar = Join-Path $env:SystemRoot 'System32\\tar.exe'", ps)
+
+    @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    def test_planted_powershell_next_to_setup_does_not_run(self):
+        # Подложенный в папку с установщиком powershell.bat (рабочая папка cmd) не должен перехватить запуск.
+        marker = self.tmp / "planted.txt"
+        (self.tmp / "powershell.bat").write_text('@echo planted>"%s"\r\n' % marker, encoding="ascii")
+        target = self.tmp / "target"
+        target.mkdir()
+        # Claude Code и часть терминалов ставят NoDefaultCurrentDirectoryInExePath — у игрока его нет.
+        self.assertEqual(self.run_setup(self.serve(), target, cwd=self.tmp, NoDefaultCurrentDirectoryInExePath=None), 0)
+        self.assertFalse(marker.exists())
+        self.assertTrue((target / "DotaImprove" / "launcher.pyw").is_file())
 
     @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
     def test_setup_survives_powershell_7_modules_in_the_environment(self):
@@ -185,10 +255,193 @@ class SetupScriptTest(unittest.TestCase):
             archive.writestr("extra.txt", "x")
         path = self.tmp / "old-setup.cmd"
         path.write_bytes(script.encode("utf-8"))
-        code = subprocess.run(["cmd", "/c", str(path)], env=dict(os.environ, DOTAIMPROVE_TEST=str(other)),
-                              stdin=subprocess.DEVNULL, capture_output=True, timeout=120).returncode
-        self.assertEqual(code, 1)
+        done = subprocess.run(["cmd", "/c", str(path)], env=dict(os.environ, DOTAIMPROVE_TEST=str(other),
+                                                                  DOTAIMPROVE_LANG="en"),
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+        self.assertEqual(done.returncode, 1)
         self.assertEqual(os.listdir(other), [])
+        out = done.stdout.decode("ascii", "replace")
+        self.assertIn("checksum does not match", out)
+        self.assertIn("SHA-256 mismatch", out)
+
+    @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    def test_network_error_says_what_to_do(self):
+        target = self.tmp / "сеть"
+        target.mkdir()
+        code, out = self.run_setup_out(self.closed_url(), target)
+        self.assertEqual(code, 1)
+        self.assertIn("No connection to GitHub", out)
+        self.assertIn("run this file again", out)
+        self.assertIn("https://github.com/Alexeyhehey/dota-tracker/issues/new", out)
+        self.assertIn("Details: ", out)  # сырой текст ошибки остаётся строкой ниже
+        self.assertNotIn("Could not install DotaImprove.\r\nSomething went wrong", out)
+        self.assertFalse((target / "DotaImprove").exists())
+
+    @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    def test_low_disk_space_is_reported_before_download(self):
+        target = self.tmp / "место"
+        target.mkdir()
+        code, out = self.run_setup_out(self.closed_url(), target, DOTAIMPROVE_TEST_NEED_MB="1e15")
+        self.assertEqual(code, 1)
+        self.assertIn("Not enough disk space", out)
+        self.assertEqual(os.listdir(target), [])
+
+    @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    def test_messages_follow_windows_language(self):
+        text = build_beta.SETUP.read_text(encoding="utf-8")
+        self.assertIn("Get-UICulture", text)
+        ru = text.split("ru = @{")[1].split("en = @{")[0]
+        en = text.split("en = @{")[1].split("}[$lang]")[0]
+        keys = lambda block: sorted(re.findall(r"^\s+(\w+) = '", block, re.M))
+        self.assertEqual(keys(ru), keys(en))
+        self.assertGreater(len(keys(ru)), 10)
+        self.assertNotRegex(en, "[А-Яа-яЁё]")
+
+    @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    def test_older_install_is_replaced_and_player_data_kept(self):
+        target = self.tmp / "старая"
+        target.mkdir()
+        home = self.fake_install(target, "1.2.2", {"current": "1.2.2", "previous": "1.2.1", "pending": None,
+                                                   "bad": ["1.2.3", "1.2.0"], "max_seq": 7, "install_id": "abc"})
+        (target / "DotaImprove.old-20200101-000000" / "versions").mkdir(parents=True)  # след прошлой переустановки
+        code, out = self.run_setup_out(self.serve(), target)
+        self.assertEqual(code, 0, out)
+        self.assertIn("Version 1.2.2 is installed. Installing DotaImprove 1.2.3", out)
+        self.assertTrue((home / "versions" / "1.2.3" / "tracker" / "overlay.py").is_file())
+        self.assertFalse((home / "versions" / "1.2.2").exists())
+        self.assertEqual((home / "launcher.pyw").read_text(encoding="utf-8"), "x")
+        self.assert_profile_kept(home)
+        raw = (home / "state.json").read_bytes()
+        self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))  # лаунчер читает utf-8 без BOM
+        state = json.loads(raw)
+        self.assertEqual(state, {"current": "1.2.3", "previous": None, "pending": None, "bad": ["1.2.0"],
+                                 "max_seq": 7, "install_id": "abc"})
+        olds = [p.name for p in target.iterdir() if p.name.startswith("DotaImprove.old-")]
+        self.assertEqual(len(olds), 1)  # хранится только последняя копия
+        self.assertTrue((target / olds[0] / "versions" / "1.2.2").is_dir())
+        self.assertFalse((target / "DotaImprove.new").exists())
+
+    @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    def test_running_app_is_not_replaced(self):
+        import ctypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateMutexW.restype = ctypes.c_void_p
+        name = "Local\\DotaImproveSetupTest-%d" % os.getpid()
+        handle = kernel.CreateMutexW(None, False, name)
+        self.addCleanup(kernel.CloseHandle, ctypes.c_void_p(handle))
+        target = self.tmp / "запущена"
+        target.mkdir()
+        home = self.fake_install(target, "1.2.2")
+        code, out = self.run_setup_out(self.serve(), target, DOTAIMPROVE_TEST_MUTEX=name)
+        self.assertEqual(code, 1)
+        self.assertIn("DotaImprove is running. Close the app window", out)
+        self.assertEqual((home / "launcher.pyw").read_text(encoding="utf-8"), "old 1.2.2")
+        self.assertEqual(sorted(p.name for p in target.iterdir()), ["DotaImprove"])
+
+    @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    def test_damaged_install_is_repaired(self):
+        target = self.tmp / "битая"
+        target.mkdir()
+        home = self.fake_install(target, "1.2.3", missing=("runtime/python.exe",))
+        code, out = self.run_setup_out(self.serve(), target)
+        self.assertEqual(code, 0, out)
+        self.assertIn("damaged (runtime\\python.exe is missing)", out)
+        self.assertTrue((home / "runtime" / "python.exe").is_file())
+        self.assert_profile_kept(home)
+        self.assertEqual(json.loads((home / "state.json").read_text(encoding="utf-8"))["current"], "1.2.3")
+
+    @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    def test_newer_or_same_healthy_install_is_not_touched(self):
+        for version in ("1.2.4", "1.2.3"):
+            target = self.tmp / ("целая-" + version)
+            target.mkdir()
+            home = self.fake_install(target, version)
+            code, out = self.run_setup_out(self.closed_url(), target)  # без сети: значит, ничего не качали
+            self.assertEqual(code, 0, out)
+            self.assertIn("DotaImprove %s is already installed" % version, out)
+            self.assertEqual((home / "launcher.pyw").read_text(encoding="utf-8"), "old " + version)
+            self.assertEqual(sorted(p.name for p in target.iterdir()), ["DotaImprove", "DotaImprove.lnk"])
+
+
+    @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    def test_setup_interrupted_between_renames_keeps_player_data(self):
+        # Обрыв после «DotaImprove -> .old-*», но до «.new -> DotaImprove»: папки DotaImprove нет.
+        # Следующий запуск берёт profile и state.json из копии и не удаляет её, пока данные не перенесены.
+        target = self.tmp / "оборвалась"
+        target.mkdir()
+        home = self.fake_install(target, "1.2.2", {"current": "1.2.2", "max_seq": 7, "install_id": "abc"})
+        home.rename(target / "DotaImprove.old-20261210-120000")
+        (target / "DotaImprove.old-20200101-000000" / "profile").mkdir(parents=True)  # ещё более старая, без лаунчера
+        (target / "DotaImprove.old-20200101-000000" / "profile" / "settings.json").write_text("{}", encoding="utf-8")
+        code, out = self.run_setup_out(self.serve(), target)
+        self.assertEqual(code, 0, out)
+        self.assertIn("damaged (DotaImprove is missing)", out)
+        self.assert_profile_kept(home)
+        state = json.loads((home / "state.json").read_text(encoding="utf-8"))
+        self.assertEqual((state["current"], state["max_seq"], state["install_id"]), ("1.2.3", 7, "abc"))
+        olds = sorted(p.name for p in target.iterdir() if p.name.startswith("DotaImprove.old-"))
+        self.assertEqual(olds, [])  # данные перенесены — копии больше не нужны
+
+    @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    def test_setup_puts_old_folder_back_when_new_one_cannot_take_its_place(self):
+        # Вторая попытка переименования не удалась: прежняя установка возвращается на место целой.
+        # Вместо 30 с ожидания — сразу ошибка: на месте DotaImprove.new стоит файл, Rename-Item падает.
+        target = self.tmp / "назад"
+        target.mkdir()
+        home = self.fake_install(target, "1.2.2", {"current": "1.2.2", "max_seq": 7, "install_id": "abc"})
+        script = self.tmp / "DotaImprove-Setup.cmd"
+        text = build_beta.setup_script(self.archive, self.serve(), "1.2.3")
+        text = text.replace("try { Rename-Item $new 'DotaImprove'; break }",
+                            "try { throw [IO.IOException]'test: new folder is locked' }")
+        self.assertIn("test: new folder is locked", text)
+        script.write_bytes(text.encode("utf-8"))
+        env = dict(os.environ, DOTAIMPROVE_TEST=str(target), DOTAIMPROVE_LANG="en")
+        done = subprocess.run(["cmd", "/c", str(script)], env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=180)
+        out = done.stdout.decode("ascii", "replace")
+        self.assertEqual(done.returncode, 1, out)
+        self.assertIn("test: new folder is locked", out)
+        self.assertEqual((home / "launcher.pyw").read_text(encoding="utf-8"), "old 1.2.2")
+        self.assert_profile_kept(home)
+        self.assertEqual(json.loads((home / "state.json").read_text(encoding="utf-8"))["install_id"], "abc")
+        self.assertEqual([p.name for p in target.iterdir() if p.name.startswith("DotaImprove.old-")], [])
+
+    @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    def test_setup_handles_unknown_and_huge_installed_versions(self):
+        # Лаунчер есть, а versions пуст: версию не узнать — ставим заново без «Version . is installed».
+        target = self.tmp / "без-версий"
+        target.mkdir()
+        home = self.fake_install(target, "1.2.2", {"current": "bad"})
+        shutil.rmtree(home / "versions" / "1.2.2")
+        code, out = self.run_setup_out(self.serve(), target)
+        self.assertEqual(code, 0, out)
+        self.assertIn("Could not tell which version is installed. Installing DotaImprove 1.2.3", out)
+        self.assertNotIn("Version . is", out)
+        self.assert_profile_kept(home)
+        # Номер больше int32 — это версия, а не ошибка установщика: битая установка чинится.
+        target = self.tmp / "огромная"
+        target.mkdir()
+        home = self.fake_install(target, "1.4294967296", missing=("runtime/python.exe",))
+        code, out = self.run_setup_out(self.serve(), target)
+        self.assertEqual(code, 0, out)
+        self.assertIn("damaged (runtime\\python.exe is missing)", out)
+        self.assertTrue((home / "runtime" / "python.exe").is_file())
+
+    @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    def test_version_key_rejects_too_long_part_as_a_whole(self):
+        # return внутри «$parts = foreach» оставлял уже выведенные части: вместо $null выходил массив.
+        text = (ROOT / "tools" / "setup.cmd").read_text(encoding="utf-8")
+        start = text.index("function VersionKey")
+        func = text[start:text.index("\n}\n", start) + 3]
+        script = func + """
+$r = VersionKey '1.123456789012345678901'
+Write-Output ("null=" + ($null -eq $r))
+Write-Output ("order=" + ((VersionKey '1.2') -lt (VersionKey '1.10')))
+Write-Output ("huge=" + ((VersionKey '1.4294967296') -gt (VersionKey '1.99')))
+"""
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                             capture_output=True, text=True, timeout=60).stdout.split()
+        self.assertEqual(out, ["null=True", "order=True", "huge=True"])
 
 
 if __name__ == "__main__":

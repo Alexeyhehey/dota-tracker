@@ -13,10 +13,26 @@
 .landing-page .brand { font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
 .landing-nav { display: flex; align-items: center; gap: 24px; margin-left: auto; font-size: 15px; }
 .landing-nav a { color: var(--text); }
-.lang-switch { display: flex; gap: 4px; }
-.lang-switch a { padding: 4px 8px; border-radius: 6px; color: var(--muted); font-size: 14px; font-weight: 500; }
-.lang-switch a:hover { color: var(--text); text-decoration: none; background: var(--panel-2); }
-.lang-switch a[aria-current] { color: var(--text); background: var(--panel-2); }
+/* Цели нажатия не меньше 40 px (телефон), а вид тот же: ссылки языка высотой 42 px, рамка переключателя (::after) и
+   плашка языка (::before) — прежние 31 и 29 px, отрицательные поля держат высоту шапки. Рамка не через overflow:
+   он обрезал бы область нажатия, поэтому внешние углы плашек скруглены сами. «Войти» и подвал растут полями. */
+.landing-nav .lang-switch {
+  position: relative; display: flex; gap: 0; margin-block: -5.5px; padding-inline: 1px;
+  border: 0; border-radius: 0; overflow: visible;
+}
+.landing-nav .lang-switch::after {
+  content: ""; position: absolute; inset: 5.5px 0; border: 1px solid var(--line); border-radius: 999px; pointer-events: none;
+}
+.lang-switch a {
+  position: relative; z-index: 0; display: inline-flex; align-items: center; min-height: 42px; padding: 4px 9px;
+  color: var(--muted); font-size: 14px; font-weight: 500;
+}
+.lang-switch a::before { content: ""; position: absolute; inset: 6.5px 2px 6.5px 0; z-index: -1; border-radius: 14.5px 6px 6px 14.5px; }
+.lang-switch a + a::before { inset: 6.5px 0 6.5px 2px; border-radius: 6px 14.5px 14.5px 6px; }
+.lang-switch a:hover { color: var(--text); text-decoration: none; }
+.lang-switch a[aria-current] { color: var(--text); }
+.lang-switch a:hover::before, .lang-switch a[aria-current]::before { background: var(--panel-2); }
+.landing-nav > a { padding-block: 9px; margin-block: -9px; }
 
 .landing-page main.landing {
   max-width: var(--landing-width);
@@ -77,6 +93,11 @@
 .shots-panels img { max-width: 400px; }
 .overlay-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-top: 40px; font-size: 15px; }
 .overlay-actions .btn-quiet { font-size: 16px; padding: 12px 20px; }
+/* «Как установить» у кнопки скачивания: раскрывается без скрипта, шаги по порядку. */
+.landing .install { max-width: 64ch; margin-top: 16px; font-size: 15px; color: var(--muted); }
+.landing .install summary { width: fit-content; padding: 4px 0; color: var(--text); font-weight: 500; cursor: pointer; }
+.landing .install ol { margin: 8px 0 0; padding-left: 24px; }
+.landing .install li { margin-top: 8px; text-wrap: pretty; }
 .landing .shot-page { margin-top: 40px; }
 .shots-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 24px; align-items: start; margin-top: 40px; }
 
@@ -93,6 +114,7 @@
 
 .landing-page footer.landing-foot { padding: 24px var(--landing-edge); font-size: 14px; }
 .landing-foot p { margin: 4px 0; }
+.landing-foot a { padding-block: 12px; }
 
 @media (max-width: 900px) {
   .landing-hero { grid-template-columns: minmax(0, 1fr); }

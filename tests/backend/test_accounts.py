@@ -501,9 +501,10 @@ class TestApi(ServerCase):
         starts = [self.send("POST", "/api/v1/device/start", {"name": "x"}, {})[0] for _ in range(6)]
         self.assertEqual(starts, [200] * 5 + [429])
         dev = self.device()
-        ends = [self.send("POST", "/api/v1/client/match_end", {"match_id": i + 1}, dev)[0] for i in range(31)]
-        self.assertEqual(ends[:30], [200] * 30)
-        self.assertEqual(ends[30], 429)
+        ends = [self.send("POST", "/api/v1/client/match_end", {"match_id": i + 1}, dev)[0] for i in range(11)]
+        self.assertEqual(ends, [200] * 10 + [429])  # quota.MATCH_END_PER_HOUR на аккаунт
+        # второе устройство того же аккаунта не даёт нового счётчика (аудит 11.12, находка 1)
+        self.assertEqual(self.send("POST", "/api/v1/client/match_end", {"match_id": 99}, self.device("dev-token-2"))[0], 429)
         self.assertNotIn("127.0.0.1", json.dumps([dict(r) for r in self.db.execute("SELECT * FROM limits")]))
 
     def test_forwarded_address_only_with_trust_proxy(self):
