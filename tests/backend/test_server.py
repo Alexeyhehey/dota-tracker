@@ -51,7 +51,7 @@ class ServerCase(unittest.TestCase):
     ENV = {}  # добавка к окружению сервера (например DT_DEV_LOGIN в test_dev_login)
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)  # Windows: поток последнего запроса ещё держит базу
         self.addCleanup(self.tmp.cleanup)
         self.logs = []
         self.opener = FakeOpener()
@@ -545,7 +545,7 @@ class TestHead(ServerCase):
 
 class TestJobs(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)  # Windows: поток последнего запроса ещё держит базу
         self.addCleanup(self.tmp.cleanup)
         self.path = os.path.join(self.tmp.name, "j.db")
         self.db = dbm.connect(self.path)
