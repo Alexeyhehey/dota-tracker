@@ -248,6 +248,7 @@ class TestSlowClients(ServerCase):
         time.sleep(0.3)
         s = self.connect()
         s.sendall(b"GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n")
+        time.sleep(0.3)  # клиент читает не сразу: закрытие с непрочитанным запросом (RST) стёрло бы ответ
         reply = self.read_all(s)
         self.assertTrue(reply.startswith(b"HTTP/1.1 503"), reply[:40])
         self.assertIn(b"Server: DotaImprove\r\n", reply)

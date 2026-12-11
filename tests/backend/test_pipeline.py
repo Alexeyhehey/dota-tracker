@@ -221,6 +221,26 @@ class TestHandlers(PipelineCase):
         self.assertEqual(pipeline.match_ended(self.db, AID, 9), next_job["id"])
         self.assertEqual(self.queued("followup"), [])
 
+    def test_next_match_replaces_waiting_followup(self):
+        """Катка B закончилась, пока цепочка A ждёт разбора реплея: проверки идут по B, а не по A."""
+        pipeline.match_ended(self.db, AID, 9)
+        job = jobs.claim(self.db, now=10 ** 12)
+        unparsed = lambda cfg, aid, script, args=(), timeout=0, keys=False: (  # noqa: E731
+            snapshot(cfg, aid, [9], parsed=False) if script == "collect.py" else None)
+        pipeline.followup(self.cfg, self.db, job["key"], unparsed)
+        jobs.finish(self.db, job)
+        self.assertEqual(self.queued("followup"), [("%d:9:1" % AID, 300)])
+        pipeline.match_ended(self.db, AID, 10)
+        self.assertEqual(self.queued("followup"), [("%d:10:0" % AID, 120)])
+
+    def test_running_old_step_does_not_continue_after_next_match(self):
+        pipeline.match_ended(self.db, AID, 9)
+        job = jobs.claim(self.db, now=10 ** 12)  # шаг A идёт
+        pipeline.match_ended(self.db, AID, 10)  # сигнал B во время сбора
+        pipeline.followup(self.cfg, self.db, job["key"], self.run_fake)  # матча 9 в снимке нет
+        jobs.finish(self.db, job)
+        self.assertEqual(self.queued("followup"), [("%d:10:0" % AID, 120)])
+
     def test_repeat_match_end_can_retry_failed_followup(self):
         first = pipeline.match_ended(self.db, AID, 9)
         self.db.execute("UPDATE jobs SET state='failed' WHERE id=?", (first,))

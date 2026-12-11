@@ -48,8 +48,7 @@
 - `server/backup.py` — копии в `<DT_DATA>/../backups`: база каждую ночь (7), tar.gz папок игроков раз в неделю (2);
   место: после копии свободно ≥ `DT_BACKUP_MIN_FREE_MB` (200), папка ≤ `DT_BACKUP_MAX_MB` (300), иначе старейшие сверх
   1 базы + 1 архива, иначе пропуск с причиной в `kv backup_status` (видна на `/admin`). `backup.restore` — вручную.
-  Копия базы после `VACUUM INTO` чистится от `visits`, `kv visit_salt`, `limits` и `device_codes` (HMAC адресов) до
-  переименования из `.tmp`.
+  Копия базы после `VACUUM INTO` чистится от `visits`, `kv visit_salt`, `limits` и `device_codes` (HMAC адресов) до переименования из `.tmp`.
 - `server/steam.py` — Steam OpenID 2.0; `DT_ADMIN_STEAM_IDS` → `role='admin'` (`is_admin` сверяет и список на каждом запросе). `openid.mode=cancel` →
   403 со страницей «Вход отменён» и кнопкой входа (метка `/link` и язык из cookie `login_*`).
 - Тестовый вход `DT_DEV_LOGIN=1` (локальная проверка): `dev_login_guard` — только host 127.0.0.1/::1, локальный
@@ -65,7 +64,8 @@
   Набор открыт = kv `beta_open` ("1"/"0", кнопка на `/admin`, `POST /admin/beta`) иначе `open` из файла (false).
   `after_undelete` — место после восстановления, только если оно есть (admin и приглашённые — сверх). `take_seat`
   и `ban` (сессии, устройства, коды, ждущие сборы) — из карточки игрока; заблокированный: `login` → None (403
-  `login.banned`), `user_of` → None. Снятые с места/разбаненные встают в конец (`queued=now`).
+  `login.banned`), `user_of` → None, токен устройства тоже (`devices.user_of`); `ban` — одна транзакция.
+  Снятые с места/разбаненные встают в конец (`queued=now`).
   Миграция 7 дала место всем, кто был до неё. `CONSENT_VERSION` = `TERMS_VERSION` в `docs/app.js` — поднимать вместе,
   иначе экран согласия вечный. `beta.can_sync(user)` = место + согласие + не удаляется: без него sync не ставится
   нигде (login, consent, /join, PUT heroes, /api/sync → 403, match_end → `queued: false`, schedule) и `pipeline.sync`
@@ -78,11 +78,10 @@
   на старте. `spawn` → `kv od_used:<день>`. Пороги от `opendota_day`: followup 100 %, первый sync 90 %, плановый 75 %,
   catalog_refresh 50 %; выше — `jobs.Defer` → queued на следующие сутки, `attempts` не растёт, `error='budget'` → `status().error_code='budget'` («обновим завтра»). Порог задачи
   потоку даёт `budget.scope` в `handlers.wrap`. Доля аккаунта: sync/followup одного игрока ≤ `account_day_share`
-  (5 %) от `opendota_day` в сутки, kv `od_acc:<день>:<acc>`; `allowance` = min(порог, доля) → `DT_OD_ALLOW`.
+  (10 % = 220: сбор до `MAX_FETCH` 150 + 2–3 цепочки followup), kv `od_acc:<день>:<acc>`; `allowance` → `DT_OD_ALLOW`.
   `server/quota.py` — потолки аккаунта: `match_end` 10/ч на аккаунт, ≤ 5 устройств (`trim_devices` после poll
   вытесняет старые), ручной сбор (PUT heroes, /api/sync) — не второй при сборе в очереди и ≤ 30/сутки. Цепочка
-  followup у аккаунта одна (`match_ended`). Первый sync пишет в `config.json` `max_fetch: 60` (читает collect.py).
-  `tracker/od.py` не тронут.
+  followup у аккаунта одна: более новый матч заменяет ждущую, идущий шаг старой не продолжается. Первый sync пишет в `config.json` `max_fetch: 60` (читает collect.py). `tracker/od.py` не тронут.
 
 ## API беты (контракт — design/builds-contract.md)
 - `/api/me`: `consent`, `consent_current`, `beta {seat, queue}`, `gsi_ok` (первое событие `gsi_ok` — его пишет первый
@@ -154,7 +153,8 @@
   (meta `docs/index.html` + frame-ancestors, и на 304), прочее — frame-ancestors; Referrer-Policy strict-origin-when-
   cross-origin (закрытый профиль — no-referrer из `self.extra`); HSTS при https; `Server: DotaImprove`. В HTML сервера
   и `admin.py` — ни `style=`, ни `<script>` (классы `.adm*`, тест `test_sec_web`). `DeadlineReader`: 15 с на весь
-  запрос; `Server` — не больше `MAX_CONN` (64) потоков, сверх — сырой 503. Слишком глубокий JSON — 400.
+  запрос; `Server` — не больше `MAX_CONN` (64) потоков, сверх — 503+FIN, закрывает поток `drain-503`
+  после дочитывания (≤ 0,5 с: закрытие с непрочитанным запросом — RST, ответ теряется). Глубокий JSON — 400.
 - Пул: авто (до 5 из каталога после sync) / свой (до 8, `source='manual'`); свой список проверяется внутри той же
   транзакции, что пишет авто (иначе гонка с кабинетом). Пустой или весь пропавший из каталога свой → авто.
 - Удаление: `deleted` = время запроса, сессии и устройства закрываются сразу, `purge` через 7 дней стирает каталог,
@@ -191,8 +191,8 @@
 - Роль героя в пуле не выбирается в кабинете (берётся `main_role` из каталога).
 - Счёт бюджета — попытки урлов OpenDota из процессов конвейера; запросы самого сервера (их нет) не считаются.
   Отложенный followup на завтра почти бесполезен (матч уже разобран или нет) — оставлен ради простоты.
-- Первый sync игрока (до 60 матчей) может не уложиться в долю 110 запросов — дособерётся в следующие сутки.
-  Места по приглашению тоже считаются в `new_per_day` открытого набора. Обрыва цепочки по чужому матчу нет.
+- Матч, чью цепочку заменила следующая катка, без разбора реплея ждёт планового сбора (~3 ч). Места по
+  приглашению тоже считаются в `new_per_day` открытого набора.
 - Процесс сбора через полночь UTC записывает весь расход в новые сутки (запас 2200 из ~3000 это покрывает).
 - `/admin` по сырым событиям (12 недель); «конец матча → матч на сайте» — до `match_seen`.
 - «Сообщить о проблеме» в клиенте — GitHub Issues: сервер обращений не видит, в карточке только `client_error`.
