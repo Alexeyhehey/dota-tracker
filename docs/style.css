@@ -494,7 +494,7 @@ button.btn { font: inherit; font-weight: 600; cursor: pointer; }
 .code-form p { margin: 0 0 8px; }
 .code-form label { display: block; margin-bottom: 6px; }
 .code-form input { display: block; width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 8px;
-  border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; }
+  border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; font-size: 16px; }
 .code-form .btn, main form .btn { min-height: 44px; }
 .home-link a { display: inline-flex; align-items: center; min-height: 40px; }
 
@@ -609,3 +609,12 @@ select.pos-select { font: inherit; padding: 6px 10px; border-radius: 8px; border
   .links button, form.who button, .keyform button, .choice button { min-height: 40px; }
   #foot .links a, .foot-dev summary { display: inline-flex; align-items: center; min-height: 40px; }
 }
+/* служебные страницы сервера (/admin): классы вместо style= — CSP страниц сервера запрещает инлайн-стили */
+.adm { margin-top: 16px; overflow-x: auto; }
+.adm-h { margin-top: 24px; }
+.adm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+.adm-ava { vertical-align: middle; border-radius: 4px; }
+.adm-ava-lg { border-radius: 8px; float: left; margin-right: 16px; }
+.adm-wrap { white-space: normal; }
+.adm-note { width: 100%; }
+.adm-inline { display: inline; }

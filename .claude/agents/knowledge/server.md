@@ -17,7 +17,7 @@
   42 с на 1000 игроков), 7 — `user_heroes.build`, `users.beta`, `invites` (функция `_migration7`: ALTER через
   `_add_column`, переживает повтор), 8 — мини-CRM (`_migration8`: `users.source/crm_status/matches/new_matches`,
   `devices.last_seen/version`, `user_days`, `admin_notes`, `visits`, `traffic_daily`; `user_days` заполняется из
-  `usage` и дня регистрации), 9 — `users.queued` (время встать в очередь), `users.banned`. INSERT…SELECT…ON CONFLICT в SQLite требует `WHERE` в SELECT (иначе «near DO»). С 7-й `PRAGMA user_version` пишется в той же транзакции, что и миграция;
+  `usage` и дня регистрации), 9 — `users.queued` (время встать в очередь), `users.banned`, 10 — `device_codes.addr` (ключ лимита). INSERT…SELECT…ON CONFLICT в SQLite требует `WHERE` в SELECT (иначе «near DO»). С 7-й `PRAGMA user_version` пишется в той же транзакции, что и миграция;
   элемент `MIGRATIONS` может быть функцией `(db)`. Каждое
   соединение: WAL, `foreign_keys=ON`, `busy_timeout`. Транзакции — явный `BEGIN IMMEDIATE`.
 - `server/jobs.py` — очередь в SQLite: `enqueue` без дублей по `(kind, key)` среди queued/running, повтор с задержкой.
@@ -48,16 +48,15 @@
 - `server/backup.py` — копии в `<DT_DATA>/../backups`: база каждую ночь (7), tar.gz папок игроков раз в неделю (2);
   место: после копии свободно ≥ `DT_BACKUP_MIN_FREE_MB` (200), папка ≤ `DT_BACKUP_MAX_MB` (300), иначе старейшие сверх
   1 базы + 1 архива, иначе пропуск с причиной в `kv backup_status` (видна на `/admin`). `backup.restore` — вручную.
-  Копия базы после `VACUUM INTO` чистится от `visits` и `kv visit_salt` (+ `VACUUM`) до переименования из `.tmp`.
-- `server/steam.py` — Steam OpenID 2.0; `DT_ADMIN_STEAM_IDS` → `role='admin'` (и `is_admin`). `openid.mode=cancel` →
-  403 со страницей «Вход отменён» и кнопкой входа (код устройства и язык из cookie `login_*`).
-- Тестовый вход `DT_DEV_LOGIN=1` (локальная проверка пути новичка): `app.dev_login_guard` в `make_server` и
-  `__main__` — флаг при host не 127.0.0.1/::1, DT_BASE_URL не localhost или DT_TRUST_PROXY=1 → `DevLoginRefused`, выход 2; `Handler.parse_request` с флагом отвечает 400 на Host не равный netloc DT_BASE_URL (DNS rebinding). С флагом
-  `/auth/steam` сразу шлёт в `steam.return_url` (с `?dev=cancel` — с `openid.mode=cancel`), callback вместо
-  `steam.verify` берёт игрока из `tests/fixtures/dev_login.json` (account_id 2^32-2), дальше общий `login`.
-  Метки: `X-DotaImprove-Dev-Login: 1`, `dev_login: true` в `/api/me`, полоса (`#dev-bar` в app.js). Флаг не в `deploy/`.
-  Тестовый игрок без места в бете (open: false) стоит в очереди — OpenDota не трогается; с местом
-  (`DT_ADMIN_STEAM_IDS=<его SteamID>`) идёт настоящий sync, а также catalog_refresh пустой базы — локально ловит 429.
+  Копия базы после `VACUUM INTO` чистится от `visits`, `kv visit_salt`, `limits` и `device_codes` (HMAC адресов) до
+  переименования из `.tmp`.
+- `server/steam.py` — Steam OpenID 2.0; `DT_ADMIN_STEAM_IDS` → `role='admin'` (`is_admin` сверяет и список на каждом запросе). `openid.mode=cancel` →
+  403 со страницей «Вход отменён» и кнопкой входа (метка `/link` и язык из cookie `login_*`).
+- Тестовый вход `DT_DEV_LOGIN=1` (локальная проверка): `dev_login_guard` — только host 127.0.0.1/::1, локальный
+  DT_BASE_URL, без DT_TRUST_PROXY (иначе выход 2); с флагом Host ≠ netloc DT_BASE_URL → 400 (DNS rebinding).
+  `/auth/steam` сразу шлёт в callback (`?dev=cancel` — отмена), игрок из `tests/fixtures/dev_login.json` (account_id
+  2^32-2, SteamID 76561202255233022 — в `DT_ADMIN_STEAM_IDS` для /admin и места), дальше общий `login`. Метки:
+  `X-DotaImprove-Dev-Login`, `dev_login` в `/api/me`, полоса. Тесты `test_dev_login.py`. В `deploy/` не добавлять.
 - `server/beta.py` — места, приглашения, согласие. Настройки `tools/beta.json` (`seats`, `new_per_day`, `open`,
   `opendota_day`) читаются при каждом обращении. Место (`users.beta` = время) дают admin, код `/join/<код>` (гостю —
   cookie `join` на 7 дней, гасится в `login`) и открытый набор: `beta.fill` — свободные места первым в очереди по
@@ -96,15 +95,14 @@
   героя + `text` флага на языке игрока + `match_id`), `catalog_version` из снимка или текущего каталога.
 - `/catalog/v<N>/index.json`, `/catalog/v<N>/heroes/<id>.json` — публично, immutable; `/api/catalog` отдаёт
   `patches` героя из индекса или пакета (кэш `_patches` по пути — версии неизменяемы).
-- Каркас сайта (`docs/index.html` с абсолютными `/app.js?v=`) — на `/terms`, `/privacy`, `/join/<код>` и своей
-  `/u/<id>/` без снимка; чужим без снимка — прежние серверные страницы ожидания/сбоя. Любой `/join/…` с неизвестным,
-  погашенным другим или неверным по виду кодом — 404 «приглашение не найдено» (`join_bad_page`, cookie не ставится).
+- Каркас сайта — на `/terms`, `/privacy`, `/join/<код>` и своей `/u/<id>/` без снимка; чужим без снимка — серверные
+  страницы ожидания/сбоя. Плохой `/join/…` — 404 «приглашение не найдено» (`join_bad_page`, без cookie).
 - Любой 404 — через `Handler.not_found()`, не `send(404, …)` напрямую: странице (путь без расширения или `.html`) —
   `not_found_page` со ссылкой на главную, `/api/*`, `/admin/health` и файлам — текст `not found`. Тело одно на все
   причины. Ссылку «На главную» добавляет сам `page()` — в тело её не дописывать (тест считает ровно одну). Ошибки на
   служебных страницах — `error_note` (`.loss`, `role="alert"`). RU-тексты `texts.py` — на «ты» (тест ловит «вы»/-ите).
-  Поле кода `/link`: `<label for>`, 16 px (iOS), `required`, введённое после ошибки сохраняется экранированным;
-  `?code=` (пусто) ≠ заход без кода — `parse_qs(keep_blank_values=True)`, пустое → `link.empty` с `role="alert"`.
+  `/link` (фишинг кодом): `?code=`/`?device=` поле НЕ заполняют, имя от клиента не видно — `link.app` и `link.warn`;
+  cookie `login_device` = "1", не код. Форма — POST на `/api/device/approve`, ошибка — та же форма с 410/400.
   `page(lang, head, body, title, back)`: title → «… — DotaImprove»; back → переключатель RU/EN (форма POST
   `/api/lang?back=`: cookie `lang` как у сайта, вошедшему ещё `users.lang`, 303 на back только по `BACK`).
   404 — back `""` (тело одно на все адреса), возврат по Referer своего сайта. `who()` даёт «Кабинет», в админке нет.
@@ -121,7 +119,10 @@
   Ключ — sha256(соль суток + адрес + UA)[:16], соль в `kv visit_salt` и в памяти; первый визит новых суток (или
   `crm.prune` из `usage_rollup` и при открытии `/admin`) сворачивает прошлые сутки в `traffic_daily` и стирает их.
   7/30 д — сумма суточных уникальных (оценка). Тесты ждут запись визита опросом базы (она после ответа).
-  Соль в kv (площадка засыпает — новая соль раздула бы уникальные); свёртка в `traffic_daily` прибавляет (`ON CONFLICT … +`).
+  `ref`/`utm` визита ≤ 40 знаков `[a-z0-9_.-]` (`crm.short_host` срезает левые метки домена, `UTM`).
+  Соль в kv, а не только в памяти: площадка засыпает после 30 мин тишины, новая соль на каждом старте раздула бы
+  уникальные. Соль назад не откатывается (визит со временем до полуночи после смены суток идёт в новые сутки), свёртка
+  в `traffic_daily` прибавляет (`ON CONFLICT … +`), а не перезаписывает — запоздалая строка не затирает сводку.
 - Гостю сервер ставит только cookie `lang` (`/?lang=`; сайт — переключателем), `join` (`/join/<код>`, 7 дней) и
   `login_*` (начал вход, 10 мин); счёт визитов cookie не ставит. Политика (`privacy.guests.p1`, `privacy.never.p2`)
   перечисляет именно их — новая cookie гостю = правка политики (тест в `test_site.js`).
@@ -147,9 +148,15 @@
 - Срок хранения из политики сверять с резервными копиями: копия базы живёт 7 дней, поэтому короткоживущее (ключи
   гостей, соль, в будущем любые токены с меньшим сроком) надо вычищать в `backup.make` или не хранить в базе.
   Тест `test_crm.TestBackupWithoutGuestKeys` проверяет и байты файла копии.
-- Лимиты (`allow`): вход 10/мин с адреса, `device/start` 5/10 мин, ручной sync 1/мин и 30/сутки, `match_end` 10/ч на
-  аккаунт. Роль admin = `role='admin'` и Steam ID в `DT_ADMIN_STEAM_IDS` сейчас (`app.is_admin`, каждый запрос).
-  `/healthz` — только `ok` (длина очереди — в `/admin/health`). `exp` в `/api/vote` — `VOTE_EXPS` + текущий id.
+- Лимиты (`allow`): вход 10/мин, `device/start` 5/10 мин и ждущих кодов ≤ `devices.PER_ADDR` на адрес (миграция 10;
+  `MAX_PENDING` — предохранитель), `device/poll` 20/мин на код и 120/мин на адрес, approve 20/10 мин на игрока, sync
+  1/мин и 30/сутки, `match_end` 10/ч на аккаунт. «По адресу» — только `limit_key(db, kind)` (IPv6 → /64, `rate_addr`). start/poll без JSON — 415.
+- Заголовки (`send`): `X-Frame-Options: DENY`; CSP — HTML сервера `SERVER_CSP` (без скриптов), каркас сайта `SITE_CSP`
+  (meta `docs/index.html` + frame-ancestors, и на 304), прочее — frame-ancestors; Referrer-Policy strict-origin-when-
+  cross-origin (закрытый профиль — no-referrer из `self.extra`); HSTS при https; `Server: DotaImprove`. В HTML сервера
+  и `admin.py` — ни `style=`, ни `<script>` (классы `.adm*`, тест `test_sec_web`). `DeadlineReader`: 15 с на весь
+  запрос; `Server` — не больше `MAX_CONN` (64) потоков, сверх — сырой 503. Слишком глубокий JSON — 400.
+  Роль admin = `role='admin'` и Steam ID в `DT_ADMIN_STEAM_IDS` сейчас. `/healthz` — только `ok`; `exp` в `/api/vote` — `VOTE_EXPS`.
 - Пул: авто (до 5 из каталога после sync) / свой (до 8, `source='manual'`); свой список проверяется внутри той же
   транзакции, что пишет авто (иначе гонка с кабинетом). Пустой или весь пропавший из каталога свой → авто.
 - Удаление: `deleted` = время запроса, сессии и устройства закрываются сразу, `purge` через 7 дней стирает каталог,
@@ -165,17 +172,18 @@
 - Изменился `deploy/alwaysdata-bootstrap.sh` — его надо положить на площадку заново.
 
 ## Грабли
-- `sqlite3` с `isolation_level=None`: без явного `BEGIN IMMEDIATE` две записи — две транзакции.
-- Ошибки OpenDota (522, таймауты) — норма; задача должна откладываться, а не падать навсегда.
+- `sqlite3` с `isolation_level=None`: без явного `BEGIN IMMEDIATE` две записи — две транзакции. Ошибки OpenDota
+  (522, таймауты) — норма: задача откладывается, а не падает навсегда.
 - Тест-миграции: номер версии сравнивать с `len(MIGRATIONS)`, а не с числом.
-- `ServerCase.ENV` — добавка к окружению сервера в тесте. Фикстура `ServerCase.login()` сама шлёт согласие (`consent=False` — без него); пользователи, вставленные в тестах
+- `ServerCase.ENV` — добавка к окружению (`DT_TRUST_PROXY=1` + `X-Real-IP` — разные адреса в тесте). Фикстура `ServerCase.login()` сама шлёт согласие (`consent=False` — без него); пользователи, вставленные в тестах
   SQL-ом, без `beta`/`consent_version` не собираются — в фикстурах `UPDATE users SET beta=created, consent_version=…`.
 - Обработчик в `pipeline.handlers` получает вид задачи из словаря (тесты зовут его с `{"key": …}` без `kind`).
-- Локальный `python -m server` со свежим `last_seen` сразу ходит в OpenDota; для показа — `jobs.worker` с
-  `lambda job: None` и `HTTPS_PROXY`/`HTTP_PROXY` на мёртвый адрес.
-- Предел `http.server`: ~1 мс CPU на запрос (поток на запрос + разбор) — ниже без смены сервера не уйти.
+- Локальный `python -m server` с игроком, у которого свежий `last_seen`, сразу ставит sync/catalog_refresh и ходит
+  в OpenDota. Для показа и замеров — пустые обработчики задач (`app.make_server` + `jobs.worker` с `lambda job: None`)
+  и `HTTPS_PROXY`/`HTTP_PROXY` на мёртвый адрес.
 - `TestBackup.test_folder_cap…` чувствителен к размеру пустой базы: новая миграция — больше страниц схемы.
-- `print` с кириллицей и знаками вроде «≥» падает в консоли cp1251 (UnicodeEncodeError) — журнал оборачивать в try.
+- Тесты с сервером изредка падают на Windows `PermissionError` при удалении `t.db` (поток ещё закрывает базу).
+- `print` с кириллицей и «≥» падает в консоли cp1251 — журнал в try. Python 3.15: `json.loads` глубже ~25k → RecursionError.
 - Копия идёт в единственном рабочем потоке: архив игроков задерживает sync/followup; диск площадки 1 ГБ на всё.
 - Клиент: отказ 4xx — `account.Rejected`; очередь `usage.jsonl` отвергнутое выбрасывает, очередь `match_end` — нет.
   Переключатель `usage` выключает и статистику, и `match_end` (`overlay.server_senders`).
@@ -194,7 +202,6 @@
 - `/admin` по сырым событиям (12 недель); «конец матча → матч на сайте» — до `match_seen`.
 - Замер 09.12 (30 игроков × 90 дней): `/admin` 175 мс, `/admin/players` 16 мс, карточка 23–75 мс, визит 2 мс.
 - «Сообщить о проблеме» в клиенте — GitHub Issues: сервер обращений не видит, в карточке только `client_error`.
-- Кэш отметок в памяти: после purge и нового аккаунта с тем же id в те же сутки день не отметится (мелочь).
 - Живая база: стёртые строки `visits` и прежняя соль могут лежать в свободных страницах файла/WAL до перезаписи
   (`secure_delete` на рабочих соединениях не включён); сутки сворачиваются первым запросом после полуночи — если
   площадка спит дольше суток, ключи лежат дольше 48 ч (доступа к ним снаружи нет).
