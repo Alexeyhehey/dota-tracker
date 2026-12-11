@@ -145,7 +145,12 @@ def _migration11(db):
     никто не выбирал, — переводим в 'private'. 'link' выбран игроком сам и остаётся. DEFAULT столбца в SQLite без
     пересборки таблицы не поменять: значение для новых строк задаёт INSERT в app.login (accounts.DEFAULT_VISIBILITY);
     при переезде на PostgreSQL — ALTER COLUMN visibility SET DEFAULT 'private'."""
-    db.execute("UPDATE users SET visibility=? WHERE visibility=?", ("private", "public"))
+    db.execute("UPDATE users SET visibility=? WHERE visibility=? AND account_id IS NOT ?",
+               ("private", "public", OWNER_PUBLIC_ACCOUNT))
+
+
+# Владелец оставил свой профиль открытым (11.12.2026): это пример разбора с главной (landing.EXAMPLE).
+OWNER_PUBLIC_ACCOUNT = 149662075
 
 
 MIGRATIONS.append(_migration11)  # тест — tests/backend/test_accounts.py TestMigration11

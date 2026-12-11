@@ -96,18 +96,24 @@ class TestMigration11(unittest.TestCase):
                 db.execute(add, (3, 13, "link", "tok12345abc"))
                 db.execute(add, (4, 14, "private", None))
                 db.execute(add, (5, 15, "public", "oldtoken123"))  # был «по ссылке», потом открыл: токен остаётся
+                db.execute(add, (6, dbm.OWNER_PUBLIC_ACCOUNT, "public", None))  # владелец оставил открытым
                 dbm.migrate(db)
                 self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], len(dbm.MIGRATIONS))
                 got = [tuple(r) for r in db.execute("SELECT account_id, visibility, share_token FROM users "
                                                     "ORDER BY account_id")]
                 self.assertEqual(got, [(11, "private", None), (12, "private", None), (13, "link", "tok12345abc"),
-                                       (14, "private", None), (15, "private", "oldtoken123")])
+                                       (14, "private", None), (15, "private", "oldtoken123"),
+                                       (dbm.OWNER_PUBLIC_ACCOUNT, "public", None)])
                 db.execute("UPDATE users SET visibility='public' WHERE account_id=12")  # выбор после миграции
                 db.execute("PRAGMA user_version=10")  # повтор после сбоя не падает и закрывает снова только public
                 dbm.migrate(db)
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM users WHERE visibility='link'").fetchone()[0], 1)
             finally:
                 db.close()
+
+    def test_owner_account_is_the_landing_example(self):
+        from server import landing
+        self.assertEqual(dbm.OWNER_PUBLIC_ACCOUNT, landing.EXAMPLE["account_id"])
 
 
 class TestCanRead(DbCase):
