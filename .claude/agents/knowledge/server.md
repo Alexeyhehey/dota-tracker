@@ -96,7 +96,11 @@
   `not_found_page` со ссылкой на главную, `/api/*`, `/admin/health` и файлам — текст `not found`. Тело одно на все
   причины. Ссылку «На главную» добавляет сам `page()` — в тело её не дописывать (тест считает ровно одну). Ошибки на
   служебных страницах — `error_note` (`.loss`, `role="alert"`). RU-тексты `texts.py` — на «ты» (тест ловит «вы»/-ите).
-  Поле кода `/link`: `<label for>`, 16 px (iOS), введённое после ошибки сохраняется экранированным.
+  Поле кода `/link`: `<label for>`, 16 px (iOS), `required`, введённое после ошибки сохраняется экранированным;
+  `?code=` (пусто) ≠ заход без кода — `parse_qs(keep_blank_values=True)`, пустое → `link.empty` с `role="alert"`.
+  `page(lang, head, body, title, back)`: title → «… — DotaImprove»; back → переключатель RU/EN (форма POST
+  `/api/lang?back=`: cookie `lang` как у сайта, вошедшему ещё `users.lang`, 303 на back только по `BACK`).
+  404 — back `""` (тело одно на все адреса), возврат по Referer своего сайта. `who()` даёт «Кабинет», в админке нет.
 - `match_end` без места/согласия: 200 `{"ok", "queued": false, "reason": "consent" | "seat"}`.
 - `sync` пишет `match_seen` сразу после collect (в finally): упавший на бюджете collect уже сохранил матчи.
 - `purge` ставит `invites.used_by = 0`: id без AUTOINCREMENT переиспользуется, иначе новый игрок с тем же id
