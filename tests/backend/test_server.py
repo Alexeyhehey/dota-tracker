@@ -1073,35 +1073,50 @@ class TestAccount(ServerCase):
         self.assertIn("Importing your matches from OpenDota", waiting)
         self.assertNotRegex(waiting, "[а-яё]")
 
+    def approve_form(self, code):
+        h = {**self.h, "Origin": self.base, "Content-Type": "application/x-www-form-urlencoded"}
+        return self.req("/api/device/approve", "POST", h, urllib.parse.urlencode({"code": code}))
+
     def test_link_code_field_labelled_and_keeps_input(self):
-        """Поле кода: подпись <label for>, без автозаполнения, подсказка формата, шрифт 16 px (иначе iOS приближает
-        страницу). Неверный код: ошибка role="alert" цветом проигрыша, введённое остаётся в поле (экранированным)."""
+        """Поле кода: подпись <label for>, без автозаполнения, подсказка формата, шрифт 16 px через стили (иначе iOS
+        приближает страницу; style= запрещён CSP). Форма шлёт POST прямо на подтверждение. Неверный код: ошибка
+        role="alert" цветом проигрыша, введённое в форму остаётся в поле (экранированным)."""
         page = self.req("/link", headers=self.h)[2].decode()
         self.assertIn('<label for="code">Код из приложения</label>', page)
+        self.assertIn('<form class="code-form" method="post" action="/api/device/approve">', page)
         field = re.search(r"<input [^>]*>", page).group(0)
         for attr in ('id="code"', 'name="code"', 'autocomplete="off"', 'placeholder="XXXX-XXXX"',
-                     'aria-describedby="code-hint"', "font-size:16px", 'value=""'):
+                     'aria-describedby="code-hint code-warn"', 'value=""'):
             self.assertIn(attr, field)
+        self.assertNotIn("style=", page)
+        with open(os.path.join(app.ROOT, "docs", "style.css"), encoding="utf-8") as f:
+            self.assertRegex(f.read(), r"\.code-form input \{[^}]*font-size: 16px")
         self.assertIn('id="code-hint">8 знаков', page)
         self.assertNotIn('role="alert"', page)
-        page = self.req("/link?code=" + urllib.parse.quote('ZZZZ-"<9'), headers=self.h)[2].decode()
+        status, _, body = self.approve_form('ZZZZ-"<9')
+        page = body.decode()
+        self.assertEqual(status, 410)
         self.assertIn('<p class="loss" role="alert" id="code-err">Код устарел или не найден.', page)
         field = re.search(r"<input [^>]*>", page).group(0)
         self.assertIn('value="ZZZZ-&quot;&lt;9"', field)
-        self.assertIn('aria-describedby="code-hint code-err"', field)
+        self.assertIn('aria-describedby="code-hint code-warn code-err"', field)
         self.assertNotIn('class="muted">Код устарел', page)
 
     def test_link_empty_code_shows_alert(self):
-        """Пустая отправка формы (?code=): та же ошибка role="alert", что у неверного кода, а не немая перезагрузка;
-        поле required — пустую форму браузер не отправит вовсе. Заход без кода ошибки не показывает."""
-        page = self.req("/link", headers=self.h)[2].decode()
-        self.assertIn(" required ", re.search(r"<input [^>]*>", page).group(0))
-        self.assertNotIn('role="alert"', page)
-        for q in ("/link?code=", "/link?code=+"):
+        """Пустая отправка формы: та же ошибка role="alert", что у неверного кода, а не немая перезагрузка;
+        поле required — пустую форму браузер не отправит вовсе. Заход на /link (с ?code= или без) ошибки не
+        показывает: код из адреса не используется."""
+        for q in ("/link", "/link?code=", "/link?code=ZZZZ-ZZZZ"):
             page = self.req(q, headers=self.h)[2].decode()
-            self.assertIn('<p class="loss" role="alert" id="code-err">Введи код из окна приложения', page, q)
+            self.assertIn(" required ", re.search(r"<input [^>]*>", page).group(0))
+            self.assertNotIn('role="alert"', page, q)
+        for code in ("", " "):
+            status, _, body = self.approve_form(code)
+            page = body.decode()
+            self.assertEqual(status, 400)
+            self.assertIn('<p class="loss" role="alert" id="code-err">Введи код из окна приложения', page, code)
             field = re.search(r"<input [^>]*>", page).group(0)
-            self.assertIn('aria-describedby="code-hint code-err"', field)
+            self.assertIn('aria-describedby="code-hint code-warn code-err"', field)
             self.assertIn('aria-invalid="true"', field)
 
     def test_server_pages_have_meaningful_titles(self):
@@ -1120,7 +1135,7 @@ class TestAccount(ServerCase):
         у вошедшего меняет язык аккаунта и возвращает на ту же страницу; чужой адрес возврата — на главную."""
         page = self.req("/link?code=AB", headers=self.h)[2].decode()
         form = re.search(r'<form class="lang-switch"[^>]*>.*?</form>', page).group(0)
-        self.assertIn('action="/api/lang?back=%2Flink%3Fcode%3DAB"', form)
+        self.assertIn('action="/api/lang?back=%2Flink"', form)  # код из адреса не носим дальше
         self.assertIn('value="ru" lang="ru" aria-pressed="true">RU', form)
         self.assertIn('value="en" lang="en" aria-pressed="false">EN', form)
         self.assertIn('<a class="cabinet" href="/u/%d/">Кабинет</a>' % self.aid, page)

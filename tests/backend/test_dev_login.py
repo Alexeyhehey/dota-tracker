@@ -138,7 +138,7 @@ class TestDevLoginOff(ServerCase):
             headers={"Cookie": "login_state=s1; login_lang=en; login_device=ABCDEFGH"})
         self.assertEqual(status, 403)
         self.assertIn(b"Sign-in cancelled.", data)
-        self.assertIn(b'href="/auth/steam?lang=en&amp;device=ABCDEFGH"', data)
+        self.assertIn(b'href="/auth/steam?lang=en&amp;link=1"', data)  # код из cookie дальше не едет
         self.assertNotIn("sid", cookies_of(r))
         self.assertEqual(self.count("users"), 0)
 
@@ -182,11 +182,11 @@ class TestDevLoginOn(ServerCase):
         loc = urllib.parse.urlsplit(r.getheader("Location"))
         # тот же адрес возврата, что Steam получил бы в openid.return_to
         self.assertEqual(r.getheader("Location"), steam.return_url(self.base, jar["login_state"]))
-        self.assertEqual((jar["login_device"], jar["login_lang"]), (code, "en"))
+        self.assertEqual((jar["login_device"], jar["login_lang"]), ("1", "en"))  # метка «после входа на /link», не код
         status, r, _ = self.req(loc.path + "?" + loc.query, headers={"Cookie": "; ".join(
             f"{k}={v}" for k, v in jar.items())})
         self.assertEqual(status, 302)
-        self.assertEqual(r.getheader("Location"), "/link?code=" + code)
+        self.assertEqual(r.getheader("Location"), "/link")
         after = cookies_of(r)
         sid = after["sid"]
         self.assertTrue(sid)
@@ -199,10 +199,10 @@ class TestDevLoginOn(ServerCase):
         self.assertIs(me["dev_login"], True)
         self.assertEqual(me["user"]["account_id"], DEV["account_id"])
         self.assertEqual(r.getheader(app.DEV_LOGIN_HEADER), "1")
-        # /link?code= — страница подтверждения этого устройства под тестовым игроком, с полосой
+        # /link?code= — поле кода под тестовым игроком, с полосой; код из адреса в поле не подставлен
         status, r, data = self.req("/link?code=" + code, headers={"Cookie": "sid=" + sid})
         self.assertEqual(status, 200)
-        self.assertIn(b"%s-%s" % (code[:4].encode(), code[4:].encode()), data)
+        self.assertNotIn(code[:4].encode(), data)
         self.assertIn(b'class="dev-login-bar"', data)
         # подтверждение — общий путь (Origin сервиса)
         status, _, data = self.req("/api/device/approve", "POST", {

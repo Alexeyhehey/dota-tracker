@@ -75,16 +75,16 @@ STRINGS = {
         "who": "Ты в аккаунте %s",
         "logout": "Выйти",
         "link.ask": "Привязать приложение «%s» к твоему аккаунту?",
-        "link.warn": "Подтверждай, только если сам только что запустил приложение и видишь в нём этот же код: %s.",
+        "link.app": "DotaImprove для Windows",
+        "link.warn": "Вводи код, только если он сейчас открыт в окне клиента на твоём ПК.",
         "link.button": "Привязать",
         "link.enter": "Код из приложения",
         "link.hint": "8 знаков, как в окне приложения: XXXX-XXXX.",
-        "link.next": "Дальше",
         "link.login": "Войти через Steam и привязать приложение",
-        "link.notfound": "Код устарел или не найден. Нажми «Войти через Steam» в приложении ещё раз — оно откроет "
-                         "эту страницу с новым кодом.",
+        "link.notfound": "Код устарел или не найден. Нажми «Войти через Steam» в приложении ещё раз и введи "
+                         "новый код из его окна.",
         "link.guest": "Чтобы привязать приложение, открой DotaImprove на компьютере и нажми в нём «Войти через "
-                      "Steam» — оно само откроет эту страницу с кодом.",
+                      "Steam» — оно откроет эту страницу и покажет код.",
         "link.done": "Готово: приложение привязано.",
         "link.consent": "Осталось принять условия в кабинете — без этого разбор матчей не начнётся.",
         "link.cabinet": "Открыть кабинет",
@@ -169,16 +169,16 @@ STRINGS = {
         "who": "Signed in as %s",
         "logout": "Sign out",
         "link.ask": "Link the app “%s” to your account?",
-        "link.warn": "Confirm only if you have just started the app yourself and see this same code in it: %s.",
+        "link.app": "DotaImprove for Windows",
+        "link.warn": "Enter the code only if it is open right now in the client window on your PC.",
         "link.button": "Link",
         "link.enter": "Code from the app",
         "link.hint": "8 characters, as shown in the app window: XXXX-XXXX.",
-        "link.next": "Next",
         "link.login": "Sign in with Steam and link the app",
-        "link.notfound": "The code has expired or wasn't found. Click “Sign in with Steam” in the app again — it will "
-                         "open this page with a new code.",
+        "link.notfound": "The code has expired or wasn't found. Click “Sign in with Steam” in the app again and enter "
+                         "the new code from its window.",
         "link.guest": "To link the app, open DotaImprove on your computer and click “Sign in with Steam” in it — it "
-                      "will open this page with a code.",
+                      "will open this page and show the code.",
         "link.done": "Done: the app is linked.",
         "link.consent": "One step left: accept the terms in your account, otherwise match reviews won't start.",
         "link.cabinet": "Open your account",

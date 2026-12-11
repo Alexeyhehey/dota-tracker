@@ -169,7 +169,7 @@ def invites_section(db, base_url="", now=None):
             time.strftime("%d.%m %H:%M", time.gmtime(r["created"])),
             time.strftime("погашено %d.%m %H:%M", time.gmtime(r["used_at"])) if r["used_at"] else "свободно")
         for r in beta.invites(db))
-    return ('<section class="panel" style="margin-top:16px;overflow-x:auto"><h2>Места беты</h2>'
+    return ('<section class="panel adm"><h2>Места беты</h2>'
             '<p>Занято %d из %d. Режим: %s. Запросов к OpenDota за сутки: %d из %d.</p>'
             '<form method="post" action="/admin/invites"><input name="note" maxlength="200" placeholder="Кому">'
             ' <button>Создать приглашение</button></form>'
@@ -183,13 +183,13 @@ def page(db, now=None, base_url="", cfg=None):
     m = metrics(db, now)
     weeks = m["weeks"]
     head = "".join("<th>%s</th>" % _date(w) for w in weeks)
-    parts = [overview_html(db, now, cfg), '<h2 style="margin-top:24px">По неделям</h2>'
+    parts = [overview_html(db, now, cfg), '<h2 class="adm-h">По неделям</h2>'
              '<p class="muted">Начало недели — понедельник. В очереди задач: %d.</p>' % m["queue"],
              "<p>%s</p>" % html.escape(backup_line(m["backup"]))]
     for title, rows in ROWS:
         body = "".join("<tr><th>%s</th>%s</tr>" % (html.escape(label), "".join(
             "<td>%s</td>" % html.escape(str(m[key].get(w, "—"))) for w in weeks)) for label, key in rows)
-        parts.append('<section class="panel" style="margin-top:16px;overflow-x:auto"><h2>%s</h2>'
+        parts.append('<section class="panel adm"><h2>%s</h2>'
                      '<table><thead><tr><th></th>%s</tr></thead><tbody>%s</tbody></table></section>'
                      % (html.escape(title), head, body))
     parts.append(invites_section(db, base_url, now))
@@ -405,16 +405,16 @@ def overview_html(db, now=None, cfg=None):
         _kv_table("utm_source, 30 д", o["guest_utm"]),
         _kv_table("Разделы, 30 д", o["guest_sections"]),
         _kv_table("Источники регистраций", o["signup_sources"])))
-    grid = 'style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px"'
+    grid = 'class="adm-grid"'
     return ('<p><a class="btn" href="/admin/players">Игроки →</a></p>'
-            '<section class="panel" style="margin-top:16px;overflow-x:auto"><h2>Сводка</h2><table><tbody>%s</tbody>'
+            '<section class="panel adm"><h2>Сводка</h2><table><tbody>%s</tbody>'
             '</table><p class="muted">Гости — без cookie, по суточному ключу (не люди: за 7 и 30 дней это сумма '
             'суточных). «Не отслеживать», боты и вошедшие игроки не считаются.</p></section>'
-            '<section class="panel" style="margin-top:16px;overflow-x:auto"><h2>Воронка за 30 дней</h2>'
+            '<section class="panel adm"><h2>Воронка за 30 дней</h2>'
             '<p class="muted">Игроки, вошедшие за 30 дней; шаг считается, если пройдены все прошлые. %% — от прошлого '
             'шага.</p><table><tbody>%s</tbody></table></section>'
-            '<section class="panel" style="margin-top:16px;overflow-x:auto"><h2>Источники</h2><div %s>%s</div></section>'
-            '<section class="panel" style="margin-top:16px;overflow-x:auto"><h2>Удержание по неделе входа</h2>'
+            '<section class="panel adm"><h2>Источники</h2><div %s>%s</div></section>'
+            '<section class="panel adm"><h2>Удержание по неделе входа</h2>'
             '<p class="muted">Доля игроков когорты, заходивших на сайт или в клиент на N-й неделе после недели '
             'входа. «идёт» — неделя ещё не закончилась.</p><table><thead><tr><th>Неделя</th><th class="r">Игроков</th>%s</tr></thead><tbody>%s</tbody>'
             '</table></section>' % (tiles, "".join(funnel), grid, sources, head, ret))
@@ -449,7 +449,7 @@ def players_html(cfg, db, params, now=None):
         (" ↓" if desc else " ↑") if c == sort else "") for c, t in cols)
     body = []
     for r in rows:
-        avatar = ('<img src="%s" alt="" width="24" height="24" style="vertical-align:middle;border-radius:4px"> '
+        avatar = ('<img src="%s" alt="" width="24" height="24" class="adm-ava"> '
                   % _e(r["avatar"]) if (r["avatar"] or "").startswith(pipeline.AVATAR_PREFIX) else "")
         client = ("%s, %s" % (r["client_version"] or "?", _dt(r["client_seen"], "%d.%m %H:%M"))
                   if r["client_seen"] or r["client_version"] else ("отозван/не на связи" if r["steps"]["client"]
@@ -468,7 +468,7 @@ def players_html(cfg, db, params, now=None):
             'Статус <select name="status">%s</select> <button>Показать</button></form>'
             % (_e(sort), "desc" if desc else "asc", options(STAGE_NAMES, stage), options(STATUS_NAMES, status)))
     return ('<p><a href="/admin">← Сводка</a></p><h2>Игроки: %d</h2>%s'
-            '<section class="panel" style="margin-top:16px;overflow-x:auto"><table><thead><tr>%s</tr></thead>'
+            '<section class="panel adm"><table><thead><tr>%s</tr></thead>'
             '<tbody>%s</tbody></table></section>' % (len(rows), form, head, "".join(body)))
 
 
@@ -568,7 +568,7 @@ def card_html(cfg, db, account_id, now=None):
     u = c["user"]
     names = _hero_names(cfg)
     hero = lambda h: names.get(str(h)) or "герой %s" % h  # noqa: E731
-    avatar = ('<img src="%s" alt="" width="64" height="64" style="border-radius:8px;float:left;margin-right:16px">'
+    avatar = ('<img src="%s" alt="" width="64" height="64" class="adm-ava-lg">'
               % _e(u["avatar"]) if (u["avatar"] or "").startswith(pipeline.AVATAR_PREFIX) else "")
     invite = "; ".join("%s (%s)" % (i["note"] or i["code"], _dt(i["used_at"])) for i in c["invite"]) or "—"
     status_opts = "".join('<option value="%s"%s>%s</option>' % (k, " selected" if k == u["crm_status"] else "", v)
@@ -602,14 +602,14 @@ def card_html(cfg, db, account_id, now=None):
         _e((j["error"] or "")[:120])) for j in c["jobs"])
     errors = "".join("<li>%s: %s / %s / %s</li>" % (_date(d), _e(p.get("version", "?")), _e(p.get("place")),
                                                      _e(p.get("code"))) for d, p in c["errors"]) or "<li>нет</li>"
-    tl = "".join("<tr><th>%s</th><td style=\"white-space:normal\">%s</td></tr>" % (
+    tl = "".join("<tr><th>%s</th><td class=\"adm-wrap\">%s</td></tr>" % (
         time.strftime("%d.%m.%Y", time.gmtime(d * DAY)),
         _e(", ".join(t if n == 1 else "%s ×%d" % (t, n) for t, n in items)))
         for d, items in sorted(c["timeline"].items(), reverse=True))
     notes = "".join("<li><span class=\"muted\">%s</span> %s</li>" % (_dt(n["t"], "%d.%m.%Y %H:%M"),
                                                                       _e(n["text"]).replace("\n", "<br>"))
                     for n in c["notes"]) or "<li class=\"muted\">пока нет</li>"
-    panel = '<section class="panel" style="margin-top:16px;overflow-x:auto"><h2>%s</h2>%s</section>'
+    panel = '<section class="panel adm"><h2>%s</h2>%s</section>'
     return "".join((
         '<p><a href="/admin/players">← Игроки</a></p>', panel % ("Игрок", head),
         panel % ("Устройства", "<table><thead><tr><th>Имя</th><th>Версия</th><th>Создано</th><th>На связи</th>"
@@ -627,6 +627,6 @@ def card_html(cfg, db, account_id, now=None):
                  "открывает форму GitHub Issues — сервер эти обращения не получает.</p>" % errors),
         panel % ("Таймлайн за 90 дней", "<table><tbody>%s</tbody></table>" % tl),
         panel % ("Заметки администратора", "<ul>%s</ul><form method=\"post\" action=\"/admin/players/%d/note\">"
-                 "<textarea name=\"text\" rows=\"3\" maxlength=\"%d\" style=\"width:100%%\"></textarea>"
+                 "<textarea name=\"text\" rows=\"3\" maxlength=\"%d\" class=\"adm-note\"></textarea>"
                  "<p><button>Добавить заметку</button></p></form><p class=\"muted\">Игрок видит заметки в выгрузке "
                  "своих данных.</p>" % (notes, u["account_id"], crm.NOTE_MAX))))

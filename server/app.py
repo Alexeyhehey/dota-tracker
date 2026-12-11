@@ -3,6 +3,8 @@ import gzip
 import hashlib
 import hmac
 import html
+import io
+import ipaddress
 import json
 import mimetypes
 import os
@@ -44,6 +46,64 @@ VOTE_VALUES = ("A", "B", "=")
 # куда вернуть после переключателя языка: только путь этого сайта (не //чужой.сайт и не /\чужой.сайт)
 BACK = re.compile(r"/(?![/\\])[!-\[\]-~]{0,300}")  # только видимый ASCII без «\\»: заголовок Location — latin-1, управляющие символы в нём недопустимы
 WHO = '<!--who-->'  # место строки «Вы вошли как …» в шапке
+# Заголовки безопасности (send). Страницы сервера (/link, /admin, 404, /join, главная гостя) — без скриптов и
+# инлайн-стилей; каркас сайта — та же политика, что в <meta> docs/index.html (на GitHub Pages работает только meta),
+# плюс то, чего meta не умеет (frame-ancestors). Тест TestSecurityHeaders ловит style= и <script> на страницах.
+NO_FRAMES = "frame-ancestors 'none'"
+SERVER_CSP = ("default-src 'none'; img-src 'self' https://avatars.steamstatic.com https://cdn.cloudflare.steamstatic.com; "
+              "style-src 'self'; font-src 'self'; form-action 'self'; base-uri 'none'; " + NO_FRAMES)
+HSTS = "max-age=31536000"
+REFERRER = "strict-origin-when-cross-origin"
+REQUEST_DEADLINE = 15  # секунд на весь запрос (строка, заголовки, тело), а не на одно чтение сокета
+MAX_CONN = 64          # одновременных соединений; лишним — 503 сразу, без потока
+
+
+def _site_csp():
+    """CSP каркаса сайта: содержимое <meta> из docs/index.html + запрет рамок (в meta frame-ancestors не работает)."""
+    with open(ROOT / "docs" / "index.html", encoding="utf-8") as f:
+        meta = re.search(r'http-equiv="Content-Security-Policy" content="([^"]+)"', f.read()).group(1)
+    return meta.rstrip("; ") + "; " + NO_FRAMES
+
+
+SITE_CSP = _site_csp()
+
+
+def rate_addr(addr):
+    """Адрес для лимитов «по адресу»: IPv6 сводится к сети /64 (столько обычно выдают одному абоненту — иначе
+    владелец /64 обходит любой лимит сменой адреса), IPv4 и IPv4 внутри IPv6 (::ffff:a.b.c.d) — как есть."""
+    try:
+        ip = ipaddress.ip_address(str(addr).split("%", 1)[0])
+    except ValueError:
+        return str(addr)
+    if ip.version == 6:
+        if ip.ipv4_mapped:
+            return str(ip.ipv4_mapped)
+        return str(ipaddress.ip_network((ip, 64), strict=False))
+    return str(ip)
+
+
+class DeadlineReader(io.RawIOBase):
+    """Сокет для rfile со сроком на весь запрос: перед каждым recv таймаут = остаток срока. Обычный
+    timeout сокета действует на одно чтение, и клиент, шлющий по байту раз в 9 с, держал поток сколько угодно.
+    После чтения таймаут возвращается к base — запись ответа медленному клиенту срок запроса не обрывает."""
+
+    def __init__(self, sock, base):
+        self.sock, self.base, self.deadline = sock, base, time.monotonic() + REQUEST_DEADLINE
+
+    def readable(self):
+        return True
+
+    def readinto(self, b):
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("request deadline")
+        self.sock.settimeout(min(left, self.base))
+        try:
+            return self.sock.recv_into(b)
+        finally:
+            self.sock.settimeout(self.base)
+
+
 PAGE = ('<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">%s<title>%s</title>'
         '<link rel="stylesheet" href="' + landing.STYLE + '"></head><body><header class="top"><a class="brand" href="/">DotaImprove</a>'
         + WHO + '%s</header><main><h1>DotaImprove</h1>%s</main></body></html>')
@@ -156,27 +216,22 @@ def lang_switch(lang, back):
         html.escape(action, quote=True), texts.tr(lang, "lang.label"), buttons)
 
 
-def link_page(lang, name, shown, back=None):
-    """Подтверждение кода устройства; name — уже экранированное имя приложения."""
-    return page(lang, "", '<p>%s</p><p class="muted">%s</p><form method="post" action="/api/device/approve">'
-                '<input type="hidden" name="code" value="%s"><button class="btn">%s</button></form>' % (
-                    texts.tr(lang, "link.ask") % name, texts.tr(lang, "link.warn") % shown, shown,
-                    texts.tr(lang, "link.button")), texts.tr(lang, "link.title"), back)
-
-
 def link_ask(lang, note="", value="", back=None):
-    """Поле кода устройства. note — ошибка (с id="code-err"), value — введённое игроком: после ошибки не стирается.
-    Шрифт поля 16 px: мельче iOS приближает страницу при фокусе. required — пустую форму браузер не отправит
-    (а отправленную пустой сервер встретит той же ошибкой role="alert", что и неверный код)."""
-    described = "code-hint code-err" if note else "code-hint"
+    """Привязка клиента: одно поле кода и кнопка «Привязать» (POST /api/device/approve). Код из адреса
+    (/link?code=, /auth/steam?device=) сюда не подставляется: ссылку с готовым кодом мог прислать чужой, запустивший
+    свой клиент (фишинг кодом устройства, RFC 8628 §5.4) — игрок вводит код сам из окна клиента. Имя приложения —
+    фиксированное, а не присланное клиентом. note — ошибка (id="code-err"), value — введённое игроком в этой же
+    форме (после ошибки не стирается). Шрифт поля 16 px (style.css): мельче iOS приближает страницу при фокусе."""
+    described = "code-hint code-warn code-err" if note else "code-hint code-warn"
     invalid = ' aria-invalid="true"' if note else ""
-    return page(lang, "", '<form class="code-form" method="get" action="/link"><p><label for="code">%s</label>'
-                '<input id="code" name="code" value="%s" required autocomplete="off" autocapitalize="characters" '
-                'spellcheck="false" maxlength="12" placeholder="XXXX-XXXX" aria-describedby="%s"%s '
-                'style="font-size:16px"></p><p class="muted" id="code-hint">%s</p>%s<p><button class="btn">%s</button>'
-                '</p></form>' % (
-                    texts.tr(lang, "link.enter"), html.escape(value[:12], quote=True), described, invalid,
-                    texts.tr(lang, "link.hint"), note, texts.tr(lang, "link.next")), texts.tr(lang, "link.title"), back)
+    return page(lang, "", '<p>%s</p><form class="code-form" method="post" action="/api/device/approve"><p>'
+                '<label for="code">%s</label><input id="code" name="code" value="%s" required autocomplete="off" '
+                'autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="XXXX-XXXX" '
+                'aria-describedby="%s"%s></p><p class="muted" id="code-hint">%s</p><p class="muted" id="code-warn">'
+                '%s</p>%s<p><button class="btn">%s</button></p></form>' % (
+                    texts.tr(lang, "link.ask") % texts.tr(lang, "link.app"), texts.tr(lang, "link.enter"),
+                    html.escape(value[:12], quote=True), described, invalid, texts.tr(lang, "link.hint"),
+                    texts.tr(lang, "link.warn"), note, texts.tr(lang, "link.button")), texts.tr(lang, "link.title"), back)
 
 
 def error_note(text, ident="code-err"):
@@ -476,8 +531,21 @@ def etag_matches(header, etag):
 
 
 class Handler(BaseHTTPRequestHandler):
-    timeout = 10  # чтение сокета
-    server_version = "dota-tracker"
+    timeout = 10  # одно чтение или запись сокета; на весь запрос — REQUEST_DEADLINE (DeadlineReader)
+    server_version = "DotaImprove"
+    sys_version = ""  # без версии Python в заголовке Server
+
+    def version_string(self):
+        return self.server_version
+
+    def setup(self):
+        super().setup()
+        self.reader = DeadlineReader(self.connection, self.timeout)
+        self.rfile = io.BufferedReader(self.reader, self.rbufsize if self.rbufsize > 0 else io.DEFAULT_BUFFER_SIZE)
+
+    def handle_one_request(self):
+        self.reader.deadline = time.monotonic() + REQUEST_DEADLINE  # срок — на каждый запрос соединения
+        super().handle_one_request()
 
     def parse_request(self):
         """С тестовым входом — только запросы с Host из DT_BASE_URL (127.0.0.1:порт, localhost:порт, [::1]:порт):
@@ -500,6 +568,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def send(self, code, body=b"", ctype="text/plain; charset=utf-8", headers=(), entry=None):
         """Ответ; entry — запись FileCache с этим же телом: сжатое берётся из неё. HEAD — те же заголовки без тела."""
+        # каркас сайта (docs/index.html; его 304 тоже — заголовки 304 заменяют сохранённые) — по телу до сжатия
+        site = ctype.startswith("text/html") and (code == 304 or entry is not None or b"app.js?v=" in body)
         # Тексты сжимаем: снимок игрока 185 КБ уходит как 25 КБ, скрипт сайта — в четыре раза меньше.
         if getattr(self.server, "dev_login", False):  # тестовый вход: метка в каждом ответе и полоса на страницах сервера
             headers = [*headers, (DEV_LOGIN_HEADER, "1")]
@@ -517,6 +587,15 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        if ctype.startswith("text/html"):
+            self.send_header("Content-Security-Policy", SITE_CSP if site else SERVER_CSP)
+        else:
+            self.send_header("Content-Security-Policy", NO_FRAMES)
+        if not any(k == "Referrer-Policy" for k, _ in headers):  # закрытый профиль ставит свой no-referrer
+            self.send_header("Referrer-Policy", REFERRER)
+        if self.server.cfg.base_url.startswith("https://"):
+            self.send_header("Strict-Transport-Security", HSTS)
         for k, v in headers:
             self.send_header(k, v)
         self.end_headers()
@@ -573,7 +652,8 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/auth/steam":
                 state = secrets.token_urlsafe(16)
                 query = urllib.parse.parse_qs(url.query)
-                code = device_code(query.get("device", [""])[0])
+                # после входа — на /link (привязка клиента); сам код дальше не едет: игрок вводит его из окна клиента
+                to_link = "1" if query.get("link") == ["1"] or device_code(query.get("device", [""])[0]) else ""
                 lang = query.get("lang", [""])[0]  # язык страницы, с которой пришли: для нового аккаунта
                 # источник регистрации: src со ссылки главной (её Referer/utm), иначе utm/внешний Referer самого
                 # входа; едет в той же cookie login_state (после точки) — новой cookie нет
@@ -587,7 +667,7 @@ class Handler(BaseHTTPRequestHandler):
                           if getattr(self.server, "dev_login", False) else steam.login_url(self.server.cfg.base_url, state))
                 self.redirect(target,
                               [self.cookie("login_state", state + ("." + src if src else ""), 600),
-                               self.cookie("login_device", code, 600),
+                               self.cookie("login_device", to_link, 600),
                                self.cookie("login_lang", lang if lang in texts.LANGS else "", 600)])
             elif url.path == "/auth/steam/callback":
                 self.callback(db, urllib.parse.parse_qs(url.query))
@@ -633,7 +713,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.not_found()
                 self.json(status(db, owner["account_id"]))
             elif url.path == "/link":
-                # пустое поле (?code=) — не то же, что заход без кода: parse_qs без keep_blank_values его теряет
+                # ?code= (даже пустой) — пришёл из клиента: гостю кнопка входа; parse_qs без keep_blank_values его теряет
                 self.link(db, urllib.parse.parse_qs(url.query, keep_blank_values=True).get("code", [None])[0])
             elif url.path == "/admin":
                 u = user_of(db, self.token("sid"), int(time.time()))
@@ -767,6 +847,10 @@ class Handler(BaseHTTPRequestHandler):
                 return real
         return self.client_address[0]
 
+    def limit_key(self, db, kind):
+        """Ключ лимита «по адресу»: HMAC адреса, IPv6 — его сети /64 (rate_addr)."""
+        return accounts.addr_key(db, kind, rate_addr(self.addr()))
+
     def own_host(self):
         return crm.host_of(self.server.cfg.base_url)
 
@@ -804,7 +888,7 @@ class Handler(BaseHTTPRequestHandler):
             ("Content-Disposition", 'attachment; filename="dotaimprove-%d.zip"' % u["account_id"])])
 
     def callback(self, db, query):
-        if not accounts.allow(db, accounts.addr_key(db, "login", self.addr()), 10, 60):
+        if not accounts.allow(db, self.limit_key(db, "login"), 10, 60):
             return self.too_often()
         state, (mine, _, src) = query.get("state", [""])[0], self.token("login_state").partition(".")
         params = {k: v[0] for k, v in query.items() if k.startswith("openid.")}
@@ -825,8 +909,7 @@ class Handler(BaseHTTPRequestHandler):
         token = login(db, sid, int(time.time()), self.server.cfg.admins, self.server.cfg,
                       chosen if chosen in texts.LANGS else self.lang(), invite=self.token("join") or None,
                       source=src if crm.SOURCE.fullmatch(src) else None)
-        code = device_code(self.token("login_device"))
-        self.redirect("/link?code=" + code if code else "/", [self.cookie("sid", token, SESSION_TTL),
+        self.redirect("/link" if self.token("login_device") else "/", [self.cookie("sid", token, SESSION_TTL),
                       self.cookie("login_state", "", 0), self.cookie("login_device", "", 0),
                       self.cookie("login_lang", "", 0), self.cookie("join", "", 0)])
 
@@ -835,39 +918,31 @@ class Handler(BaseHTTPRequestHandler):
         Код 403, как у любого несостоявшегося входа: сессии нет."""
         lang = self.token("login_lang")
         lang = lang if lang in texts.LANGS else self.lang()
-        code = device_code(self.token("login_device"))
-        again = "/auth/steam?" + urllib.parse.urlencode({"lang": lang, **({"device": code} if code else {})})
+        again = "/auth/steam?" + urllib.parse.urlencode({"lang": lang, **({"link": "1"} if self.token("login_device") else {})})
         body = page(lang, "", '<p>%s</p><p><a class="btn" href="%s">%s</a></p>' % (
             texts.tr(lang, "login.cancelled"), html.escape(again), texts.tr(lang, "login.again")),
             texts.tr(lang, "login.title"))
         self.send(403, body.encode(), TYPES[".html"], [("Cache-Control", "no-store")])
 
     def link(self, db, code):
-        """Страница подтверждения кода устройства; без входа — сначала вход. code: None — заход без кода,
-        "" — отправлено пустое поле (та же ошибка role="alert", что у неверного кода, а не немая перезагрузка)."""
+        """Страница привязки клиента; без входа — сначала вход. code — из адреса (клиент открывает /link?code=…):
+        None — заход без кода. Код только решает, показать ли гостю кнопку входа; в поле он не подставляется
+        (link_ask) — игрок вводит его сам из окна клиента."""
         now = int(time.time())
         u = user_of(db, self.token("sid"), now)
-        back = self.path
+        back = "/link"
         if u is None:
-            code = device_code(code or "")
-            url = "/auth/steam" + ("?device=" + code if code else "")
             lang = self.lang()
             title = texts.tr(lang, "link.title")
-            if code:
-                body = page(lang, "", f'<p><a class="btn" href="{url}">{texts.tr(lang, "link.login")}</a></p>',
-                            title, back)
-            else:  # без кода вход ничего не привяжет: объясняем, откуда берётся эта страница
+            if code is not None:
+                body = page(lang, "", '<p><a class="btn" href="/auth/steam?link=1">%s</a></p>' % texts.tr(
+                    lang, "link.login"), title, back)
+            else:  # заход без кода: объясняем, откуда берётся эта страница
                 body = page(lang, "", "<p>%s</p>" % texts.tr(lang, "link.guest"), title, back)
             return self.send(200, body.encode(), TYPES[".html"], [("Cache-Control", "no-store")])
-        row = devices.pending(db, code, now) if code else None
         lang = self.lang(u)
-        if row is None:
-            note = "" if code is None else error_note(texts.tr(lang, "link.notfound" if code.strip() else "link.empty"))
-            return self.send(200, link_ask(lang, note, code or "", back).replace(WHO, who(u, lang)).encode(),
-                             TYPES[".html"])
-        shown = row["user_code"][:4] + "-" + row["user_code"][4:]
-        body = link_page(lang, html.escape(row["name"] or "Dota Tracker"), shown, back)
-        self.send(200, body.replace(WHO, who(u, lang)).encode(), TYPES[".html"])
+        self.send(200, link_ask(lang, back=back).replace(WHO, who(u, lang)).encode(), TYPES[".html"],
+                  [("Cache-Control", "no-store")])
 
     def bearer(self):
         kind, _, token = self.headers.get("Authorization", "").partition(" ")
@@ -884,7 +959,7 @@ class Handler(BaseHTTPRequestHandler):
                 data = json.loads(raw or b"{}")
             else:
                 data = {k: v[0] for k, v in urllib.parse.parse_qs(raw.decode()).items()}
-        except ValueError:
+        except (ValueError, RecursionError):  # [[[[… в пределах MAX_BODY: глубина, а не размер
             return None
         return data if isinstance(data, dict) else None
 
@@ -893,14 +968,21 @@ class Handler(BaseHTTPRequestHandler):
         data = self.body()
         if data is None:
             return self.send(400, b"bad request\n")
+        if path in ("/api/v1/device/start", "/api/v1/device/poll") and not self.headers.get(
+                "Content-Type", "").startswith("application/json"):  # простой кросс-сайтовый POST формы — мимо
+            return self.send(415, b"json required\n")
         if path == "/api/v1/device/start":
-            if not accounts.allow(db, accounts.addr_key(db, "device_start", self.addr()), 5, 600, now):
+            if not accounts.allow(db, self.limit_key(db, "device_start"), 5, 600, now):
                 return self.too_often()
-            out = devices.start(db, data.get("name"), now)
+            out = devices.start(db, data.get("name"), now, self.limit_key(db, "device_pending"))
             if out is None:
                 return self.send(429, b"too many codes\n")
             return self.json(dict(out, verify_url=self.server.cfg.base_url + "/link"))
         if path == "/api/v1/device/poll":
+            code_key = "device_poll:" + devices._hash(str(data.get("device_code", "")))[:16]
+            if not (accounts.allow(db, code_key, devices.POLL_PER_MIN, 60, now)
+                    and accounts.allow(db, self.limit_key(db, "device_poll"), 120, 60, now)):
+                return self.too_often()
             state, token = devices.poll(db, data.get("device_code", ""), now)
             return self.json({"status": state, "token": token} if token else {"status": state})
         u = devices.user_of(db, self.bearer())
@@ -956,7 +1038,7 @@ class Handler(BaseHTTPRequestHandler):
         if props is None:
             return self.send(400, b"bad event\n")
         u = user_of(db, self.token("sid"), now)
-        key = "usage:u%d" % u["id"] if u else accounts.addr_key(db, "usage", self.addr())
+        key = "usage:u%d" % u["id"] if u else self.limit_key(db, "usage")
         if not accounts.allow(db, key, 60, 3600, now):
             return self.too_often()
         usage.record(db, u["id"] if u else None, kind, props, now)
@@ -1080,17 +1162,22 @@ class Handler(BaseHTTPRequestHandler):
             if u is None:
                 return self.send(401, b"login required\n")
             if path == "/api/device/approve":
-                ok = devices.approve(db, (self.body() or {}).get("code", ""), u["id"], now)
+                if not accounts.allow(db, "approve:%d" % u["id"], 20, 600, now):  # перебор кодов под своим входом
+                    return self.too_often()
+                code = str((self.body() or {}).get("code", ""))
+                ok = devices.approve(db, code, u["id"], now)
                 lang = self.lang(u)
-                if ok:  # дальше игроку в кабинет: там согласие с условиями, без него сбор не идёт
-                    text = "<p>%s</p>%s<p><a class=\"btn\" href=\"/u/%d/\">%s</a></p>" % (
-                        texts.tr(lang, "link.done"),
-                        "" if u["consent_version"] else '<p class="muted">%s</p>' % texts.tr(lang, "link.consent"),
-                        u["account_id"], texts.tr(lang, "link.cabinet"))
-                else:
-                    text = error_note(texts.tr(lang, "link.notfound"), "link-err")
+                if not ok:  # та же форма с ошибкой и введённым кодом: игрок поправит опечатку, не набирая заново
+                    note = error_note(texts.tr(lang, "link.notfound" if code.strip() else "link.empty"))
+                    return self.send(410 if code.strip() else 400, link_ask(lang, note, code, "/link").replace(
+                        WHO, who(u, lang)).encode(), TYPES[".html"], [("Cache-Control", "no-store")])
+                # дальше игроку в кабинет: там согласие с условиями, без него сбор не идёт
+                text = "<p>%s</p>%s<p><a class=\"btn\" href=\"/u/%d/\">%s</a></p>" % (
+                    texts.tr(lang, "link.done"),
+                    "" if u["consent_version"] else '<p class="muted">%s</p>' % texts.tr(lang, "link.consent"),
+                    u["account_id"], texts.tr(lang, "link.cabinet"))
                 body = page(lang, "", text, texts.tr(lang, "link.title")).replace(WHO, who(u, lang))
-                return self.send(200 if ok else 410, body.encode(), TYPES[".html"])
+                return self.send(200, body.encode(), TYPES[".html"])
             if path == "/api/device/revoke":
                 data = self.body() or {}
                 ok = type(data.get("id")) is int and devices.revoke_own(db, data["id"], u["id"])
@@ -1226,10 +1313,37 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class Server(ThreadingHTTPServer):
-    def __init__(self, address, handler):
+    BUSY = (b"HTTP/1.1 503 Service Unavailable\r\nServer: DotaImprove\r\nContent-Type: text/plain; charset=utf-8\r\n"
+            b"Content-Length: 5\r\nRetry-After: 5\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\nbusy\n")
+
+    def __init__(self, address, handler, max_conn=MAX_CONN):
         if ":" in address[0]:  # IPv6: так слушают за прокси площадки (alwaysdata выдаёт $IP вида ::)
             self.address_family = socket.AF_INET6
+        self.slots = threading.BoundedSemaphore(max_conn)
         super().__init__(address, handler)
+
+    def process_request(self, request, client_address):
+        """Поток на соединение, но не больше max_conn сразу: сверх — 503 из цикла приёма, без потока и без чтения
+        запроса (сотни медленных соединений иначе съели бы память площадки в 256 МБ)."""
+        if not self.slots.acquire(blocking=False):
+            try:
+                request.settimeout(1)
+                request.sendall(self.BUSY)
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
 
 
 def make_server(cfg, opener=None, log=print):

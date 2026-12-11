@@ -82,7 +82,8 @@ class LinkTest(AccountCase):
         code = device["user_code"].replace("-", "")
         status, _, page = self.req("/link?code=" + device["user_code"])
         self.assertEqual(status, 200)
-        self.assertIn(("/auth/steam?device=" + code).encode(), page)
+        self.assertIn(b"/auth/steam?link=1", page)
+        self.assertNotIn(code[:4].encode(), page)  # код из ссылки дальше не едет: игрок вводит его сам
         _, start, _ = self.req("/auth/steam?device=" + code)
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(start.getheader("Location")).query)
         return_to = query["openid.return_to"][0]
@@ -92,7 +93,7 @@ class LinkTest(AccountCase):
         status, finish, _ = self.req("/auth/steam/callback?" + urllib.parse.urlencode({**params, "state": state}),
                                      headers={"Cookie": cookies})
         self.assertEqual(status, 302)
-        self.assertEqual(finish.getheader("Location"), "/link?code=" + code)
+        self.assertEqual(finish.getheader("Location"), "/link")
 
     def test_profile_uses_linked_steam_account(self):
         self.assertTrue(self.link())
@@ -174,9 +175,9 @@ class ServerRulesTest(AccountCase):
         cookie = {"Cookie": "sid=" + self.sid}
         status, _, page = self.req("/link?code=" + s["user_code"], headers=cookie)
         self.assertEqual(status, 200)
-        self.assertIn(s["user_code"].encode(), page)
+        self.assertNotIn(s["user_code"].encode(), page)  # не подставлен: фишинг готовой ссылкой
         self.assertIn(b'action="/api/device/approve"', page)
-        self.assertIn("Код устарел или не найден".encode(), self.req("/link?code=AAAA-AAAA", headers=cookie)[2])
+        self.assertIn("«DotaImprove для Windows»".encode(), page)  # фиксированное имя, не присланное клиентом
         self.assertIn(b"/auth/steam", self.req("/link?code=" + s["user_code"])[2])  # без входа — сначала вход
         self.db.execute("UPDATE device_codes SET name='<script>x</script>'")
         self.assertNotIn(b"<script>x", self.req("/link?code=" + s["user_code"], headers=cookie)[2])
@@ -222,7 +223,9 @@ class ServerRulesTest(AccountCase):
             self.assertIn('<a href="/">', page)
             self.assertNotIn("/auth/steam", page)
         code = self.start()["user_code"]
-        self.assertIn(b'class="btn" href="/auth/steam?device=' + code.replace("-", "").encode(), self.req("/link?code=" + code)[2])
+        page = self.req("/link?code=" + code)[2]
+        self.assertIn(b'class="btn" href="/auth/steam?link=1"', page)
+        self.assertNotIn(code.replace("-", "")[:4].encode(), page)
 
     def test_parallel_polls_give_one_token(self):
         s = self.start()
