@@ -72,17 +72,19 @@ class DbCase(unittest.TestCase):
 
 
 class TestAccountShare(DbCase):
-    conf = dict(beta.DEFAULTS, opendota_day=1000, account_day_share=0.05)
+    conf = dict(beta.DEFAULTS, opendota_day=1000)  # доля — из DEFAULTS (10 %)
 
     def test_default_share_in_checked_in_file(self):
-        self.assertEqual(beta.settings()["account_day_share"], 0.05)
-        self.assertEqual(budget.account_cap(dict(beta.DEFAULTS, opendota_day=2200)), 110)
+        self.assertEqual(beta.settings()["account_day_share"], beta.DEFAULTS["account_day_share"])
+        self.assertEqual(budget.account_cap(dict(beta.DEFAULTS, opendota_day=2200)), 220)
+        # первый сбор (collect.MAX_FETCH) и ещё проверки после игр помещаются в долю
+        self.assertGreaterEqual(budget.account_cap(beta.settings()), 150 + 60)
 
     def test_player_over_share_waits_others_run(self):
         self.user(1, seat=1, consent="v")
         self.user(2, seat=1, consent="v")
-        budget.add(self.db, 50, NOW, account=1)  # 5 % от 1000 — доля игрока 1 выбрана
-        self.assertEqual((budget.used(self.db, NOW), budget.used_account(self.db, 1, NOW)), (50, 50))
+        budget.add(self.db, 100, NOW, account=1)  # 10 % от 1000 — доля игрока 1 выбрана
+        self.assertEqual((budget.used(self.db, NOW), budget.used_account(self.db, 1, NOW)), (100, 100))
         with patch.object(budget.beta, "settings", return_value=self.conf):
             for kind, key in (("sync", "1"), ("followup", "1:5:0")):
                 with self.assertRaises(jobs.Defer) as ctx:
@@ -96,7 +98,7 @@ class TestAccountShare(DbCase):
         budget.add(self.db, 30, NOW, account=7)
         with patch.object(budget.beta, "settings", return_value=self.conf):
             with budget.scope(1000, "followup", account=7):
-                self.assertEqual(budget.allowance(self.db, NOW), 20)
+                self.assertEqual(budget.allowance(self.db, NOW), 70)
             with budget.scope(1000, "followup"):
                 self.assertEqual(budget.allowance(self.db, NOW), 970)
 
@@ -113,7 +115,7 @@ class TestAccountShare(DbCase):
             for bad in (0, 2, "много", -0.1):
                 with open(path, "w", encoding="utf-8") as f:
                     json.dump({"account_day_share": bad}, f)
-                self.assertEqual(beta.settings(path)["account_day_share"], 0.05, bad)
+                self.assertEqual(beta.settings(path)["account_day_share"], 0.1, bad)
 
     def test_job_wrapper_counts_into_account(self):
         """Сбор игрока идёт в scope его аккаунта: pipeline.spawn переносит счёт и в долю аккаунта."""
@@ -127,12 +129,17 @@ class TestFollowupChain(DbCase):
     def test_one_chain_per_account(self):
         first = pipeline.match_ended(self.db, 5, 100)
         self.assertEqual(pipeline.match_ended(self.db, 5, 100), first)
-        self.assertEqual(pipeline.match_ended(self.db, 5, 101), first)  # другой (выдуманный) матч — та же цепочка
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM jobs WHERE kind='followup'").fetchone()[0], 1)
+        self.assertEqual(pipeline.match_ended(self.db, 5, 99), first)  # запоздавший сигнал старого — та же цепочка
+        newer = pipeline.match_ended(self.db, 5, 101)  # следующая катка — заменяет ждущую цепочку
+        keys = [r[0] for r in self.db.execute("SELECT key FROM jobs WHERE kind='followup'")]
+        self.assertEqual(keys, ["5:101:0"])  # цепочка у аккаунта по-прежнему одна
+        self.assertEqual(pipeline.match_ended(self.db, 5, 101), newer)
+        first = newer
         other = pipeline.match_ended(self.db, 6, 100)  # чужой аккаунт — своя цепочка
         self.assertNotEqual(other, first)
         self.db.execute("UPDATE jobs SET state='done'")
-        self.assertEqual(pipeline.match_ended(self.db, 5, 100), first)  # отработавшая — не перезапускается
+        self.assertEqual(pipeline.match_ended(self.db, 5, 101), first)  # отработавшая — не перезапускается
+        self.assertEqual(pipeline.match_ended(self.db, 5, 100), first)  # и старый матч после неё — тоже
         self.assertNotEqual(pipeline.match_ended(self.db, 5, 102), first)  # новый матч после цепочки — новая
 
 
@@ -244,6 +251,28 @@ class TestSeatQueue(DbCase):
         self.assertTrue(beta.ban(self.db, uid, NOW + 5, False))
         self.assertEqual((self.row(1)["banned"], self.row(1)["queued"]), (None, NOW + 5))
 
+
+    def test_token_issued_during_ban_does_not_work(self):
+        """Гонка poll и бана: устройство вставлено уже после отзыва — токен заблокированному всё равно не служит."""
+        uid = self.user(1, seat=5, consent="v")
+        self.db.execute("INSERT INTO device_codes(device_hash, user_code, name, expires, user_id) "
+                        "VALUES (?, 'ABCDEFGH', 'ПК', ?, ?)", (devices._hash("dc"), NOW + 600, uid))
+        self.assertTrue(beta.ban(self.db, uid, NOW))
+        self.db.execute("INSERT INTO devices(token_hash, user_id, name, created) VALUES (?, ?, 'ПК', ?)",
+                        (devices._hash("late"), uid, NOW))  # poll успел вставить устройство после отзыва
+        self.assertIsNone(devices.user_of(self.db, "late"))
+        self.assertEqual(devices.poll(self.db, "dc", NOW)[0], "expired")  # ждущий код снят баном
+
+    def test_ban_is_one_transaction(self):
+        uid = self.user(1, seat=5, consent="v")
+        self.db.execute("INSERT INTO device_codes(device_hash, user_code, name, expires, user_id) "
+                        "VALUES ('h', 'ABCDEFGH', 'ПК', ?, ?)", (NOW + 600, uid))
+        self.db.execute("CREATE TRIGGER boom BEFORE DELETE ON device_codes BEGIN SELECT RAISE(ABORT, 'boom'); END")
+        with self.assertRaises(Exception):
+            beta.ban(self.db, uid, NOW)
+        self.assertIsNone(self.row(1)["banned"])  # сбой посреди бана — ничего не применилось
+        self.assertEqual(self.row(1)["beta"], 5)
+        self.assertFalse(self.db.in_transaction)
 
 class TestHttp(ServerCase):
     def setUp(self):
