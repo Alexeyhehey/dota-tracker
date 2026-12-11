@@ -1,11 +1,12 @@
-"""Наблюдатель новых каток: заказывает разбор, обновляет данные и публикует их.
+"""Наблюдатель новых каток: заказывает разбор и обновляет личные данные игрока в локальной копии docs/data.
 Запускается планировщиком каждые 10 минут через pythonw, без окон. Лог: .cache/watch.log
 
-Новая катка публикуется сразу, без ждущего разбора (К/С/У, добивания, GPM, предметы, нетворс), и ещё раз —
-когда OpenDota её разберёт (тайминги, источники золота, разобранные предметы).
+Новая катка попадает в локальный снимок сразу, без ждущего разбора (К/С/У, добивания, GPM, предметы, нетворс), и ещё
+раз — когда OpenDota её разберёт (тайминги, источники золота, разобранные предметы). В открытый репозиторий личные
+файлы не публикуются (решение владельца 11.12.2026): см. publish.update_private.
 
 python tracker/watch.py --after-game ID  — запускает оверлей в конце катки: ждёт, пока катка появится в OpenDota
-(обычно 1–3 минуты), и сразу публикует её. Так катка на сайте через ~5 минут после игры, а не через 10–60."""
+(обычно 1–3 минуты), и сразу обновляет снимок. Так ступени оверлея готовы через ~5 минут после игры."""
 import json
 import os
 import sys
@@ -140,12 +141,13 @@ def find_ready(pending, now):
 
 
 def process_ready(ids):
+    """Досбор каток: личный снимок обновляется только в локальной рабочей копии, в репозиторий не уходит."""
     ids_arg = ",".join(str(mid) for mid in ids)
 
-    def generate(checkout):
-        env = {**publish.child_env(), "DOTA_OD_CACHE": od.CACHE}
+    def generate(data):
+        env = {**publish.child_env(), "DOTA_OD_CACHE": od.CACHE, "DOTA_DATA": str(data)}
         args = [sys.executable, "tracker/collect.py", "--refetch", ids_arg]
-        result = publish.run(checkout, args, 600, env=env)
+        result = publish.run(ROOT, args, 600, env=env)
         output = publish.checked(result, "collect")
         lines = output.splitlines()
         # Старый сборщик при пропуске возвращал ошибку; его успешный результат означает полный набор.
@@ -154,15 +156,19 @@ def process_ready(ids):
             done = json.loads(lines.pop().split(": ", 1)[1])
         return done, publish.summary("\n".join(lines), result.stderr)
 
-    (done, summary), notices = publish.publish(ROOT, ["docs/data"], "watch: катка " + ids_arg, generate)
-    return set(done), ["collect " + ids_arg, summary, *notices]
+    (done, summary), changed = publish.update_private(ROOT, generate)
+    return set(done), ["collect " + ids_arg, summary, local_notice(changed)]
+
+
+def local_notice(changed):
+    return "локально обновлены: " + ", ".join(changed) if changed else "локальные данные без изменений"
 
 
 def process_ai(actions, errors):
     try:
-        summary, notices = publish.publish(ROOT, publish.AI_PATHS, "watch: разбор каток",
-                                           lambda checkout: local_ai.generate(checkout, "3", 600))
-        actions.extend(["ai", summary, *notices])
+        summary, changed = publish.update_private(ROOT, lambda data: local_ai.generate(data, "3", 600),
+                                                  local_ai.NAMES)
+        actions.extend(["ai", summary, local_notice(changed)])
     except Exception as e:  # noqa: BLE001
         errors.append("разбор моделью: %s" % e)
 
@@ -275,7 +281,7 @@ def appeared(cfg, match_id):
 
 
 def after_game(match_id, sleep=time.sleep):
-    """Конец катки: заказать её у OpenDota, дождаться появления и сразу опубликовать. Пишет итог в лог."""
+    """Конец катки: заказать её у OpenDota, дождаться появления и сразу обновить снимок. Пишет итог в лог."""
     with open(CONFIG, encoding="utf-8") as f:
         cfg = json.load(f)
     key = str(match_id)

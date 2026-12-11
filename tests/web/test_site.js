@@ -929,6 +929,15 @@ test("Драфт: нет файла драфта — сообщение, а не
 /* ---------- этап 2: кабинет — видимость, герои, данные ---------- */
 const byText = (root, text) => find(root, (n) => n.tag === "button" && n.textContent === text);
 
+test("Кабинет — видимость без поля в ответе: как у сервера по умолчанию, «Только я»", async () => {
+  const user = { ...me, pool: [] };
+  delete user.visibility;
+  const root = (await server(user, {})).viewAccount();
+  assert.equal(byText(root, "Только я").attrs["aria-pressed"], "true");
+  assert.equal(byText(root, "Все").attrs["aria-pressed"], "false");
+  assert.match(root.textContent, /видишь только ты/);
+});
+
 test("Кабинет — видимость: три варианта, PUT /api/me/settings, для «По ссылке» видна ссылка", async () => {
   const user = { ...me, visibility: "public", pool: [] };
   const t = await server(user, { "PUT /api/me/settings": { json: { ok: true,
@@ -1805,7 +1814,7 @@ const answer = (json, status = 200) => ({ status, json });
 test("Условия и конфиденциальность: ru и en, версия, GitHub для связи, переход между документами", () => {
   const t = beta();
   for (const [kind, title, must] of [["terms", "Условия использования", /Алекс \(Лёша\)[^]*не связаны с Valve[^]*товарный знак Valve[^]*OpenDota/],
-    ["privacy", "Конфиденциальность", /Рекламы, сторонней аналитики[^]*через 7 дней[^]*90 дней[^]*открыта всем/]]) {
+    ["privacy", "Конфиденциальность", /Рекламы, сторонней аналитики[^]*через 7 дней[^]*90 дней[^]*закрыта: её видишь только ты/]]) {
     const root = t.viewLegal(kind);
     assert.equal(root.childNodes[0].textContent, title);
     assert.match(root.textContent, /Версия 2026-12-10/);
@@ -1815,7 +1824,7 @@ test("Условия и конфиденциальность: ru и en, верс
   }
   t.useLang("en");
   assert.match(t.viewLegal("terms").textContent, /Terms of use[^]*not affiliated with Valve[^]*trademark of Valve Corporation/);
-  assert.match(t.viewLegal("privacy").textContent, /Public profile[^]*open to everyone/);
+  assert.match(t.viewLegal("privacy").textContent, /Who can see your profile[^]*is private: only you/);
 });
 
 test("Политика (версия 2026-12-10): события по аккаунту, заметки админа, гости без cookie для счёта, срок 48 ч и 90 дней — ru и en", () => {

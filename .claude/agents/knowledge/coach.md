@@ -45,7 +45,7 @@
   `check()` и `catalog_pack.ROLE_KEYS`.
 - `DETAIL_VERSION` 3: перекачка только последних 20 подробных матчей героя; матч, вернувшийся без разбора,
   получает `dv` 3 без порчи записи (иначе вечная перекачка).
-- Проверка регрессий 1–3: сравнить `hero_block` + `rules.flags` ветки и main на `docs/data/p149662075.json`
+- Проверка регрессий 1–3: сравнить `hero_block` + `rules.flags` ветки и main на `docs/data/p149662075.json` (только локальная копия: с 11.12 не в репозитории; в тестах — `tests/fixtures/synthetic_spectre.json`)
   (Spectre, Jugg, Legion, PA) — совпадают.
 
 ## Патч ориентиров и сборки (09.12, ветка claude/catalog-builds; контракт `design/builds-contract.md`)

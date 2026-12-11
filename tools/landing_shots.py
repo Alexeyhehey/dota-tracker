@@ -4,7 +4,8 @@
                                   [--frame кадр-игры.png|jpg --frame-lang ru,en --crop x,y,w,h --crop-m x,y,w,h
                                    --blur x,y,w,h ...]
 
-Сайт поднимай статикой из docs/ (`python -m http.server 8095 --bind 127.0.0.1`): данные — docs/data/p149662075.json,
+Сайт поднимай статикой из docs/ (`python -m http.server 8095 --bind 127.0.0.1`): данные — локальный docs/data/p149662075.json
+(в репозитории его нет: личные данные; собери `python tracker/collect.py`),
 матч 9117724250 (Spectre, поражение 5/8/22: цель «не больше 4 смертей»), герой 67
 (тот же, что landing.EXAMPLE). Снимки — в 2x от показа на главной (WebP, quality 82): страница матча —
 окно 1100 px, график и цели — 640 px (ровно колонка главной), телефон — 390 px. Кадр игры с оверлеем (--frame) —

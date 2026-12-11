@@ -65,7 +65,8 @@ class TestMigration4(unittest.TestCase):
                 self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], len(dbm.MIGRATIONS))
                 u = db.execute("SELECT * FROM users").fetchone()
                 self.assertEqual((u["name"], u["config_json"]), ("x", '{"mmr_anchor": 3000}'))
-                self.assertEqual((u["role"], u["visibility"], u["lang"], u["plan"]), ("player", "public", "ru", "free"))
+                # 'public' от умолчания миграции 4 миграция 11 закрывает: его никто не выбирал
+                self.assertEqual((u["role"], u["visibility"], u["lang"], u["plan"]), ("player", "private", "ru", "free"))
                 for col in ("share_token", "plan_until", "email", "consent_version", "deleted"):
                     self.assertIsNone(u[col])
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM votes").fetchone()[0], 1)
@@ -80,11 +81,40 @@ class TestMigration4(unittest.TestCase):
                 db.close()
 
 
+class TestMigration11(unittest.TestCase):
+    def test_from_v10_public_becomes_private_link_stays(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = dbm.connect(os.path.join(d, "a.db"))
+            try:
+                with patch.object(dbm, "MIGRATIONS", dbm.MIGRATIONS[:10]):
+                    dbm.migrate(db)
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 10)
+                add = "INSERT INTO users(steam_id, account_id, created, last_seen, visibility, share_token) " \
+                      "VALUES (?, ?, 1, 1, ?, ?)"
+                db.execute("INSERT INTO users(steam_id, account_id, created, last_seen) VALUES (1, 11, 1, 1)")  # умолчание
+                db.execute(add, (2, 12, "public", None))
+                db.execute(add, (3, 13, "link", "tok12345abc"))
+                db.execute(add, (4, 14, "private", None))
+                db.execute(add, (5, 15, "public", "oldtoken123"))  # был «по ссылке», потом открыл: токен остаётся
+                dbm.migrate(db)
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], len(dbm.MIGRATIONS))
+                got = [tuple(r) for r in db.execute("SELECT account_id, visibility, share_token FROM users "
+                                                    "ORDER BY account_id")]
+                self.assertEqual(got, [(11, "private", None), (12, "private", None), (13, "link", "tok12345abc"),
+                                       (14, "private", None), (15, "private", "oldtoken123")])
+                db.execute("UPDATE users SET visibility='public' WHERE account_id=12")  # выбор после миграции
+                db.execute("PRAGMA user_version=10")  # повтор после сбоя не падает и закрывает снова только public
+                dbm.migrate(db)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM users WHERE visibility='link'").fetchone()[0], 1)
+            finally:
+                db.close()
+
+
 class TestCanRead(DbCase):
     def test_visibility(self):
         other = {"id": 999}
         u = dict(self.user)
-        self.assertTrue(accounts.can_read(u))  # открыт по умолчанию
+        self.assertTrue(accounts.can_read(u))  # public — всем (по умолчанию теперь private, миграция 11)
         self.assertTrue(accounts.can_read(u, other))
         u.update(visibility="link", share_token="tok12345")
         self.assertFalse(accounts.can_read(u))
@@ -370,7 +400,7 @@ class TestApi(ServerCase):
 
     def test_me_has_account_fields(self):
         me = self.me()
-        self.assertEqual((me["visibility"], me["lang"], me["plan"], me["pool"], me["share"]), ("public", "ru", "free", [], None))
+        self.assertEqual((me["visibility"], me["lang"], me["plan"], me["pool"], me["share"]), ("private", "ru", "free", [], None))
         self.assertEqual(me["limits"]["pool_size"], 8)
         self.assertIs(me["admin"], True)  # STEAM_ID в DT_ADMIN_STEAM_IDS
         self.assertEqual(self.db.execute("SELECT role FROM users").fetchone()[0], "admin")
@@ -380,7 +410,12 @@ class TestApi(ServerCase):
 
     def test_settings_and_visibility(self):
         page, data = "/u/%d/" % AID, "/u/%d/data/index.json" % AID
-        self.assertEqual(self.req(page)[0], 200)  # открыт по умолчанию
+        self.assertEqual(self.req(page)[0], 404)  # закрыт по умолчанию: гостю — как несуществующий
+        self.assertEqual(self.req(data)[0], 404)
+        self.assertEqual(self.req("/api/u/%d/status" % AID)[0], 404)
+        self.assertEqual(self.req(page, headers={"Cookie": "sid=" + self.sid})[0], 200)  # владелец видит свой
+        self.send("PUT", "/api/me/settings", {"visibility": "public"})
+        self.assertEqual(self.req(page)[0], 200)  # открыть может только сам игрок
         status, _, body = self.send("PUT", "/api/me/settings", {"visibility": "link", "lang": "en", "email": "a@b.co"})
         self.assertEqual(status, 200)
         me = json.loads(body)["user"]
@@ -406,6 +441,32 @@ class TestApi(ServerCase):
         self.assertEqual(json.loads(self.send("PUT", "/api/me/settings", {"visibility": "link"})[2])["user"]["share"], share)
         self.send("PUT", "/api/me/settings", {"visibility": "public"})
         self.assertEqual(self.req(page)[0], 200)
+
+    def test_new_account_is_private_and_hidden_from_guests_and_admin(self):
+        """Решение 11.12.2026: профиль закрыт по умолчанию. Гость, чужой вошедший и админ получают 404 на страницу,
+        данные и состояние сбора; владелец видит своё; повторный вход выбранную видимость не сбрасывает."""
+        self.assertEqual(self.db.execute("SELECT visibility FROM users WHERE id=?", (self.uid,)).fetchone()[0],
+                         "private")
+        paths = ("/u/%d/" % AID, "/u/%d/data/p%d.json" % (AID, AID), "/u/%d/data/index.json" % AID,
+                 "/api/u/%d/status" % AID)
+        for path in paths:
+            self.assertEqual(self.req(path)[0], 404, path)
+            self.assertEqual(self.req(path, headers={"Cookie": "sid=" + self.sid})[0], 200, path)
+        # чужой профиль: тот же 404, что у несуществующего, и для админа (этот вход — admin)
+        other = AID + 1
+        self.db.execute("INSERT INTO users(steam_id, account_id, created, last_seen, visibility) "
+                        "VALUES (?, ?, 1, 1, ?)", (STEAM_ID + 1, other, accounts.DEFAULT_VISIBILITY))
+        write(os.path.join(pipeline.player_dir(self.srv.cfg, other), "p%d.json" % other), {"matches": []})
+        self.assertIs(self.me()["admin"], True)
+        for path in ("/u/%d/" % other, "/u/%d/data/p%d.json" % (other, other), "/api/u/%d/status" % other):
+            self.assertEqual(self.req(path, headers={"Cookie": "sid=" + self.sid})[0], 404, path)
+            ghost = path.replace(str(other), str(AID + 2))  # такой же адрес несуществующего игрока
+            self.assertEqual(self.req(path)[2], self.req(ghost)[2], path)
+        self.assertEqual(self.req("/admin", headers={"Cookie": "sid=" + self.sid})[0], 200)  # админка на месте
+        self.send("PUT", "/api/me/settings", {"visibility": "public"})
+        self.relogin("again")
+        self.assertEqual(self.me()["visibility"], "public")
+        self.assertEqual(self.req("/u/%d/" % AID)[0], 200)
 
     def test_settings_validation_and_origin(self):
         for bad in ({"visibility": "friends"}, {"lang": "de"}, {"email": "no-at"}, {"email": 5}, {}):
@@ -464,6 +525,7 @@ class TestApi(ServerCase):
         self.assertGreater(json.loads(body)["purge"], time.time() + 6 * 86400)
         self.assertIsNone(self.me())
         self.assertEqual(self.send("POST", "/api/v1/client/me", {}, dev)[0], 401)
+        self.db.execute("UPDATE users SET visibility='public'")  # открытый, чтобы проверить, что скрывает удаление
         self.assertEqual(self.req("/u/%d/" % AID)[0], 404)  # удалённый профиль скрыт
         self.assertEqual(self.send("POST", "/api/me/undelete")[0], 401)  # сессия закрыта
         sid = self.relogin()  # вход в эти 7 дней снимает пометку

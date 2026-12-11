@@ -1062,6 +1062,7 @@ class TestAccount(ServerCase):
                 self.assertEqual(landing.webp_size(f.read()), im.size, name)
 
     def test_server_pages_use_account_language(self):
+        self.db.execute("UPDATE users SET visibility='public'")  # страницы гостя — у открытого профиля
         self.db.execute("UPDATE users SET lang='en'")
         page = self.req("/link", headers={**self.h, "Accept-Language": "ru"})[2].decode()
         self.assertIn("Signed in as", page)
@@ -1198,6 +1199,7 @@ class TestAccount(ServerCase):
             self.assertEqual(self.db.execute("SELECT lang FROM users").fetchone()[0], lang, header)
 
     def test_status_gives_error_code_for_the_site(self):
+        self.db.execute("UPDATE users SET visibility='public'")  # страницы гостя — у открытого профиля
         self.db.execute("UPDATE jobs SET error='RuntimeError: OpenDota не отвечает', attempts=1")
         self.db.execute("UPDATE users SET lang='en'")
         status = json.loads(self.req(f"/api/u/{self.aid}/status", headers=self.h)[2])
@@ -1207,6 +1209,7 @@ class TestAccount(ServerCase):
         self.assertIn("The OpenDota data source isn&#x27;t responding right now. We&#x27;ll retry on our own.", page)
 
     def test_first_import_refreshes_only_while_work_is_pending(self):
+        self.db.execute("UPDATE users SET visibility='public'")  # страницы гостя — у открытого профиля
         path = f"/u/{self.aid}/"
         guest = {"Accept-Language": "ru"}  # владельцу — каркас сайта, серверные страницы видят другие
         _, response, data = self.req(path, headers=guest)
@@ -1222,6 +1225,7 @@ class TestAccount(ServerCase):
         self.assertIn("Повторить импорт через Steam", failed)
 
     def test_status_reports_pending_match_followup_for_the_right_account(self):
+        self.db.execute("UPDATE users SET visibility='public'")  # страницы гостя — у открытого профиля
         jobs.enqueue(self.db, "followup", f"{self.aid}:55:0")
         jobs.enqueue(self.db, "followup", f"{self.aid}0:64:0")
         path = f"/api/u/{self.aid}/status"

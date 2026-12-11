@@ -822,7 +822,7 @@ class EqualFlagsCase(unittest.TestCase):
         for k in ("name", "lane_role", "core", "boots", "key_items", "stages"):
             self.assertEqual(hcfg[k], hc[k], k)
 
-        snapshot = read(os.path.join(ROOT, "docs", "data", "p149662075.json"))
+        snapshot = read(os.path.join(ROOT, "tests", "fixtures", "synthetic_spectre.json"))  # снимков игроков в репозитории нет
         matches = [m for m in snapshot["matches"] if m["hero"] == 67 and not m.get("lite")]
         self.assertTrue(matches)
         hn = lambda k: k
