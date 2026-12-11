@@ -2,7 +2,11 @@
 import argparse
 import hashlib
 import json
+import os
+import re
 import shutil
+import struct
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -16,6 +20,9 @@ import installed  # noqa: E402
 
 CONFIG = ROOT / "tools" / "beta.json"  # публичный адрес беты и канал обновлений
 SETUP = ROOT / "tools" / "setup.cmd"  # заготовка установщика одним файлом
+SETUP_EXE = ROOT / "tools" / "setup_exe.cs"  # загрузчик DotaImprove-Setup.exe: запускает PowerShell-часть setup.cmd
+SETUP_MANIFEST = ROOT / "tools" / "setup_exe.manifest"  # asInvoker: без запроса прав администратора
+SCRIPT_LIMIT = 32000  # скрипт идёт загрузчиком через переменную окружения, а она не длиннее 32767 знаков
 START = '@echo off\r\nstart "" "%~dp0runtime\\pythonw.exe" "%~dp0launcher.pyw"\r\n'
 
 
@@ -73,6 +80,89 @@ def setup_script(archive, url, version):
     return "\r\n".join(text.splitlines()) + "\r\n"
 
 
+def csc_path():
+    """csc.exe из .NET Framework 4.x: есть в любой Windows 10/11, ставить ничего не нужно. Нет — None."""
+    windows = Path(os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows")
+    for framework in ("Framework64", "Framework"):
+        path = windows / "Microsoft.NET" / framework / "v4.0.30319" / "csc.exe"
+        if path.is_file():
+            return path
+    return None
+
+
+def setup_exe(script, out):
+    """DotaImprove-Setup.exe из текста setup_script: его PowerShell-часть (после #PS#) вшита ресурсом загрузчика.
+
+    Логика установки одна на .cmd и .exe. Сборка воспроизводима: одинаковый скрипт — одинаковые байты .exe.
+    """
+    csc = csc_path()
+    if csc is None:
+        raise RuntimeError("нет csc.exe из .NET Framework 4.x: установщик .exe собирается только в Windows")
+    ps = script[script.rindex("#PS#") + 4:].lstrip("\r\n")
+    version = re.search(r"^\$version = '(\d+(?:\.\d+)*)'\r?$", ps, re.M)
+    if not version or len(ps) > SCRIPT_LIMIT:
+        raise ValueError("установщик .exe: нет версии в скрипте или скрипт длиннее %d знаков" % SCRIPT_LIMIT)
+    # Антивирус может держать свежий .exe открытым: недоудалённая временная папка — не ошибка сборки.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        tmp = Path(tmp)
+        (tmp / "setup.ps1").write_bytes(ps.encode("utf-8"))
+        (tmp / "info.cs").write_text(
+            '[assembly: System.Reflection.AssemblyTitle("DotaImprove Setup")]\n'
+            '[assembly: System.Reflection.AssemblyProduct("DotaImprove")]\n'
+            '[assembly: System.Reflection.AssemblyInformationalVersion("%s")]\n' % version.group(1), encoding="ascii")
+        exe = tmp / "DotaImprove-Setup.exe"
+        done = subprocess.run(
+            [str(csc), "/nologo", "/noconfig", "/reference:System.dll", "/target:exe",
+             "/platform:anycpu", "/optimize+", "/debug-", "/codepage:65001", "/utf8output",
+             "/win32manifest:" + str(SETUP_MANIFEST), "/resource:%s,setup.ps1" % (tmp / "setup.ps1"),
+             "/out:" + str(exe), str(tmp / "info.cs"), str(SETUP_EXE)],
+            capture_output=True, timeout=120)
+        if done.returncode:
+            raise RuntimeError("csc.exe: " + done.stdout.decode("utf-8", "replace"))
+        data = deterministic(exe.read_bytes())
+    Path(out).write_bytes(data)
+    return Path(out)
+
+
+def deterministic(data):
+    """Убирает из сборки csc 4.x (у него нет /deterministic) время сборки и случайный MVID модуля."""
+    data = bytearray(data)
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[pe:pe + 4] != b"PE\0\0":
+        raise ValueError("не PE-файл")
+    sections, optional_size = struct.unpack_from("<H", data, pe + 6)[0], struct.unpack_from("<H", data, pe + 20)[0]
+    optional = pe + 24
+    magic = struct.unpack_from("<H", data, optional)[0]
+    directories = optional + (96 if magic == 0x10B else 112)
+    table = optional + optional_size
+
+    def offset(rva):
+        for n in range(sections):
+            size, address, _, raw = struct.unpack_from("<IIII", data, table + 40 * n + 8)
+            if address <= rva < address + size:
+                return rva - address + raw
+        raise ValueError("RVA %#x вне секций" % rva)
+
+    struct.pack_into("<I", data, pe + 8, 0)  # TimeDateStamp
+    clr = offset(struct.unpack_from("<I", data, directories + 14 * 8)[0])
+    root = offset(struct.unpack_from("<I", data, clr + 8)[0])
+    if struct.unpack_from("<I", data, root)[0] != 0x424A5342:
+        raise ValueError("нет метаданных .NET")
+    at = root + 16 + struct.unpack_from("<I", data, root + 12)[0]
+    streams = struct.unpack_from("<H", data, at + 2)[0]
+    at += 4
+    for _ in range(streams):
+        start, size = struct.unpack_from("<II", data, at)
+        name = bytes(data[at + 8:data.index(b"\0", at + 8)])
+        if name == b"#GUID":
+            mvid = root + start
+            data[mvid:mvid + 16] = bytes(16)
+            data[mvid:mvid + 16] = hashlib.sha256(data).digest()[:16]
+            return bytes(data)
+        at += 8 + (len(name) + 4) // 4 * 4
+    raise ValueError("нет потока #GUID")
+
+
 def client_config(path, server=None, manifest=None, public_keys=None):
     """client.json для ZIP: адреса и ключи из файла конфигурации сборки, параметры командной строки важнее."""
     base = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -98,8 +188,10 @@ def main():
     versioned = out.with_name(url.rsplit("/", 1)[1])
     shutil.copy2(out, versioned)
     setup = out.with_name("DotaImprove-Setup.cmd")
-    setup.write_bytes(setup_script(versioned, url, version).encode("utf-8"))
-    print(out, versioned, setup, sep="\n")
+    script = setup_script(versioned, url, version)
+    setup.write_bytes(script.encode("utf-8"))  # прежний установщик — пока владелец не решит его убрать
+    exe = setup_exe(script, out.with_name("DotaImprove-Setup.exe"))
+    print(out, versioned, setup, exe, sep="\n")
 
 
 if __name__ == "__main__":

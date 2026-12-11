@@ -18,7 +18,7 @@ import urllib.parse
 from . import accounts, beta, pipeline, texts
 
 REPO = "https://github.com/Alexeyhehey/dota-tracker"
-SETUP_URL = REPO + "/releases/download/stable/DotaImprove-Setup.cmd"
+SETUP_URL = REPO + "/releases/download/stable/DotaImprove-Setup.exe"
 CSP = ("default-src 'self'; img-src 'self' https://cdn.cloudflare.steamstatic.com; script-src 'none'; "
        "style-src 'self'; base-uri 'none'; form-action 'self'")
 
@@ -43,7 +43,7 @@ def _site_text(key):
 
 STYLE = _style_href()
 CSS = STYLE, "/landing.css?v=9"
-SMART = _site_text("start.smart")  # браузер и SmartScreen ругаются на .cmd без подписи — что нажать
+SMART = _site_text("start.smart")  # браузер и SmartScreen ругаются на установщик без подписи — что нажать
 OG_LOCALE = {"ru": "ru_RU", "en": "en_US"}
 
 # Матч владельца 149662075 на снимках главной: Spectre, поражение 04.12 5/8/22 — тренер нашёл ошибки (8 смертей, у врага

@@ -1,6 +1,6 @@
 # DotaImprove Beta для Windows
 
-Установка одним файлом: пользователь скачивает DotaImprove-Setup.cmd и запускает его. Установщик скачивает ZIP своей версии, сверяет SHA-256, распаковывает в %LOCALAPPDATA%\DotaImprove, кладёт ярлык DotaImprove на рабочий стол и в меню «Пуск» и запускает приложение. Повторный запуск установщика при целой установке той же или более новой версии только обновляет ярлыки и запускает приложение (уже запущенное поднимает своё окно). Если версия старее вшитой или нет ключевого файла (launcher.pyw, client.json, runtime\pythonw.exe, runtime\python.exe, versions\<текущая>\tracker\overlay.py), установщик ставит вшитую версию заново тем же путём с проверкой SHA-256: копирует profile (вход, токен GSI, настройки), переносит install_id и max_seq из state.json, прежнюю папку оставляет как DotaImprove.old-<время> (хранится только последняя). При запущенном приложении переустановку не начинает. Ошибки объясняются по-русски или по-английски по языку Windows: нет связи с GitHub, файл повреждён, нет места, нет доступа; сырой текст — строкой ниже. Удаление: закрыть приложение, удалить папку и два ярлыка.
+Установка одним файлом: пользователь скачивает DotaImprove-Setup.exe и запускает его (прав администратора не просит; пока переход не закончен, рядом публикуется прежний DotaImprove-Setup.cmd с той же логикой). Установщик скачивает ZIP своей версии, сверяет SHA-256, распаковывает в %LOCALAPPDATA%\DotaImprove, кладёт ярлык DotaImprove на рабочий стол и в меню «Пуск» и запускает приложение. Повторный запуск установщика при целой установке той же или более новой версии только обновляет ярлыки и запускает приложение (уже запущенное поднимает своё окно). Если версия старее вшитой или нет ключевого файла (launcher.pyw, client.json, runtime\pythonw.exe, runtime\python.exe, versions\<текущая>\tracker\overlay.py), установщик ставит вшитую версию заново тем же путём с проверкой SHA-256: копирует profile (вход, токен GSI, настройки), переносит install_id и max_seq из state.json, прежнюю папку оставляет как DotaImprove.old-<время> (хранится только последняя). При запущенном приложении переустановку не начинает. Ошибки объясняются по-русски или по-английски по языку Windows: нет связи с GitHub, файл повреждён, нет места, нет доступа; сырой текст — строкой ниже. Удаление: закрыть приложение, удалить папку и два ярлыка.
 
 Переносимый вариант остался: распаковать ZIP в отдельную папку и запустить DotaImprove.cmd. Python и Tcl/Tk уже внутри. Права администратора не нужны.
 
@@ -44,7 +44,7 @@
 python tools/build_beta.py --runtime C:/Python315
 ~~~
 
-Результат в dist: Dota-Tracker-Beta-Windows.zip, его копия с номером версии DotaImprove-<версия>-Windows.zip и установщик DotaImprove-Setup.cmd. В установщик вшиты адрес копии с номером версии (zip_url в tools/beta.json) и её SHA-256, поэтому прежние установщики работают и после новых выпусков. Адрес сервера, манифест и ключи берутся из tools/beta.json. Параметры --server, --manifest и --public-key заменяют их для локальных проверок, loopback там допускается. Сервер по адресу из server — это экземпляр python -m server за HTTPS-прокси с постоянной SQLite. GitHub Pages обслуживает статический сайт и не исполняет Python-сервер Steam-входа.
+Результат в dist: Dota-Tracker-Beta-Windows.zip, его копия с номером версии DotaImprove-<версия>-Windows.zip и установщики DotaImprove-Setup.exe и DotaImprove-Setup.cmd. Логика одна — tools/setup.cmd; .exe — загрузчик tools/setup_exe.cs, собранный csc.exe из .NET Framework 4.x (есть в любой Windows 10/11), с PowerShell-частью setup.cmd ресурсом; сборка воспроизводима байт в байт. В установщик вшиты адрес копии с номером версии (zip_url в tools/beta.json) и её SHA-256, поэтому прежние установщики работают и после новых выпусков. Адрес сервера, манифест и ключи берутся из tools/beta.json. Параметры --server, --manifest и --public-key заменяют их для локальных проверок, loopback там допускается. Сервер по адресу из server — это экземпляр python -m server за HTTPS-прокси с постоянной SQLite. GitHub Pages обслуживает статический сайт и не исполняет Python-сервер Steam-входа.
 
 ## Выпуск стабильного обновления
 
@@ -64,7 +64,7 @@ python tools/release_sign.py dist/dota-tracker-0.1.3.zip --key-id stable-1 --key
 
 ~~~powershell
 gh release upload stable dist/dota-tracker-0.1.3.zip dist/DotaImprove-0.1.3-Windows.zip dist/Dota-Tracker-Beta-Windows.zip --clobber
-gh release upload stable dist/DotaImprove-Setup.cmd --clobber
+gh release upload stable dist/DotaImprove-Setup.exe dist/DotaImprove-Setup.cmd --clobber
 gh release upload stable dist/manifest.json dist/manifest.json.sig --clobber
 ~~~
 

@@ -77,13 +77,25 @@ class BetaConfigTest(unittest.TestCase):
 KEY_FILES = ("launcher.pyw", "client.json", "runtime/pythonw.exe", "runtime/python.exe")
 
 
+def remove_tree(path):
+    """Удаляет папку проверки: антивирус секунду-другую держит только что собранный .exe открытым."""
+    for _ in range(20):
+        try:
+            shutil.rmtree(path)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            time.sleep(0.5)
+    shutil.rmtree(path, ignore_errors=True)
+
+
 class SetupScriptTest(unittest.TestCase):
     """Установщик одним файлом: ставит проверенный ZIP в папку пользователя и делает ярлык."""
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.tmp = Path(tmp.name)
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(remove_tree, self.tmp)
         self.archive = self.tmp / "served" / "app.zip"
         self.archive.parent.mkdir()
         with zipfile.ZipFile(self.archive, "w") as archive:
@@ -108,14 +120,24 @@ class SetupScriptTest(unittest.TestCase):
 
     def run_setup_out(self, url, target, cwd=None, **extra):
         """(код выхода, вывод). Сообщения — по-английски: в трубу Windows PowerShell пишет в кодовой странице OEM."""
-        script = self.tmp / "DotaImprove-Setup.cmd"
-        script.write_bytes(build_beta.setup_script(self.archive, url, "1.2.3").encode("utf-8"))
         env = dict(os.environ, DOTAIMPROVE_TEST=str(target), DOTAIMPROVE_LANG="en")
         for name, value in extra.items():  # os.environ в Windows хранит имена заглавными; None — убрать переменную
             env.pop(name.upper(), None) if value is None else env.__setitem__(name.upper(), value)
-        done = subprocess.run(["cmd", "/c", str(script)], env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                              timeout=120, cwd=cwd)
+        done = self.launch(build_beta.setup_script(self.archive, url, "1.2.3"), env, cwd=cwd)
         return done.returncode, done.stdout.decode("ascii", "replace")
+
+    kind = "cmd"  # SetupExeTest гоняет те же проверки через DotaImprove-Setup.exe
+
+    def launch(self, text, env, cwd=None, timeout=120, name="DotaImprove-Setup"):
+        """Запускает установщик из текста setup_script так, как его запустит игрок: .cmd или собранный .exe."""
+        path = self.tmp / (name + "." + self.kind)
+        if self.kind == "exe":
+            build_beta.setup_exe(text, path)
+            argv = [str(path)]
+        else:
+            path.write_bytes(text.encode("utf-8"))
+            argv = ["cmd", "/c", str(path)]
+        return subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, cwd=cwd)
 
     def closed_url(self):
         """Адрес, где никто не слушает: так выглядит «нет связи» для установщика."""
@@ -253,11 +275,8 @@ class SetupScriptTest(unittest.TestCase):
         script = build_beta.setup_script(self.archive, url, "1.2.3")
         with zipfile.ZipFile(self.archive, "a") as archive:  # архив на сервере подменён после сборки установщика
             archive.writestr("extra.txt", "x")
-        path = self.tmp / "old-setup.cmd"
-        path.write_bytes(script.encode("utf-8"))
-        done = subprocess.run(["cmd", "/c", str(path)], env=dict(os.environ, DOTAIMPROVE_TEST=str(other),
-                                                                  DOTAIMPROVE_LANG="en"),
-                              stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+        done = self.launch(script, dict(os.environ, DOTAIMPROVE_TEST=str(other), DOTAIMPROVE_LANG="en"),
+                           name="old-setup")
         self.assertEqual(done.returncode, 1)
         self.assertEqual(os.listdir(other), [])
         out = done.stdout.decode("ascii", "replace")
@@ -389,15 +408,12 @@ class SetupScriptTest(unittest.TestCase):
         target = self.tmp / "назад"
         target.mkdir()
         home = self.fake_install(target, "1.2.2", {"current": "1.2.2", "max_seq": 7, "install_id": "abc"})
-        script = self.tmp / "DotaImprove-Setup.cmd"
         text = build_beta.setup_script(self.archive, self.serve(), "1.2.3")
         text = text.replace("try { Rename-Item $new 'DotaImprove'; break }",
                             "try { throw [IO.IOException]'test: new folder is locked' }")
         self.assertIn("test: new folder is locked", text)
-        script.write_bytes(text.encode("utf-8"))
         env = dict(os.environ, DOTAIMPROVE_TEST=str(target), DOTAIMPROVE_LANG="en")
-        done = subprocess.run(["cmd", "/c", str(script)], env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                              timeout=180)
+        done = self.launch(text, env, timeout=180)
         out = done.stdout.decode("ascii", "replace")
         self.assertEqual(done.returncode, 1, out)
         self.assertIn("test: new folder is locked", out)
@@ -442,6 +458,45 @@ Write-Output ("huge=" + ((VersionKey '1.4294967296') -gt (VersionKey '1.99')))
         out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
                              capture_output=True, text=True, timeout=60).stdout.split()
         self.assertEqual(out, ["null=True", "order=True", "huge=True"])
+
+
+@unittest.skipUnless(sys.platform == "win32" and build_beta.csc_path(), "нужен csc.exe из .NET Framework 4.x")
+class SetupExeTest(SetupScriptTest):
+    """DotaImprove-Setup.exe: те же проверки установки, что у .cmd, плюс вшитые данные и воспроизводимость."""
+
+    kind = "exe"
+
+    def build(self, url="https://example.com/dl/app-1.2.3.zip", version="1.2.3", name="setup.exe"):
+        text = build_beta.setup_script(self.archive, url, version)
+        return build_beta.setup_exe(text, self.tmp / name).read_bytes(), text
+
+    def test_exe_pins_version_address_and_hash(self):
+        data, text = self.build()
+        digest = hashlib.sha256(self.archive.read_bytes()).hexdigest().upper()
+        # Ресурс setup.ps1 — PowerShell-часть того же setup.cmd с подставленными метками, байт в байт.
+        ps = text[text.rindex("#PS#") + 4:].lstrip("\r\n").encode("utf-8")
+        self.assertIn(ps, data)
+        for line in ("$url = 'https://example.com/dl/app-1.2.3.zip'", "$sha = '%s'" % digest, "$version = '1.2.3'"):
+            self.assertIn(line.encode("ascii"), data)
+        self.assertNotRegex(data, rb"@(ZIP_URL|SHA256|VERSION)@")
+        self.assertIn("1.2.3".encode("utf-16-le"), data)  # версия видна в свойствах файла
+        self.assertIn(b'level="asInvoker"', data)  # без запроса прав администратора, хотя имя со словом Setup
+        self.assertLess(len(data), 100 << 10)
+
+    def test_exe_build_is_reproducible(self):
+        first, _ = self.build(name="a.exe")
+        time.sleep(1.1)  # csc пишет в PE время сборки: секунда разницы попала бы в байты
+        second, _ = self.build(name="b.exe")
+        self.assertEqual(first, second)
+        other, _ = self.build(url="https://example.com/dl/app-1.2.4.zip", version="1.2.4", name="c.exe")
+        self.assertNotEqual(first, other)
+
+    def test_exe_refuses_a_script_without_version(self):
+        text = build_beta.setup_script(self.archive, "https://example.com/a.zip", "1.2.3")
+        with self.assertRaises(ValueError):
+            build_beta.setup_exe(text.replace("$version = '1.2.3'", "$version = '1.2.3\"'"), self.tmp / "x.exe")
+        with self.assertRaises(ValueError):
+            build_beta.setup_exe(text + "#" * build_beta.SCRIPT_LIMIT, self.tmp / "x.exe")
 
 
 if __name__ == "__main__":

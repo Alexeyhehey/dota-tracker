@@ -580,7 +580,7 @@ test("Кабинет — профиль, устройства, приложен�
   assert.match(text, /ПК/);
   assert.match(text, /Ноут/);
   assert.match(text, /Идёт сбор/);
-  assert.ok(links(root).some(([, u]) => u.endsWith("/stable/DotaImprove-Setup.cmd")));
+  assert.ok(links(root).some(([, u]) => u.endsWith("/stable/DotaImprove-Setup.exe")));
   assert.ok(links(root).some(([, u]) => u === "https://www.dotabuff.com/players/7"));
   assert.ok(password(root));
   await click(root, "Выйти");
@@ -1916,7 +1916,7 @@ test("Лист ожидания: «ты в очереди №N», проверк
   // что будет дальше и что клиент можно ставить уже сейчас (без места он честно ждёт: match_end → reason "seat")
   assert.match(t.byId.app.textContent, /сайт сам начнёт собирать твои матчи[^]*ничего делать не нужно/);
   assert.match(t.byId.app.textContent, /Клиент можно поставить уже сейчас[^]*разбор матчей начнётся, когда место появится/);
-  assert.ok(hrefs(t.byId.app).some(([text, href]) => text === "Скачать установщик" && href.endsWith("/DotaImprove-Setup.cmd")));
+  assert.ok(hrefs(t.byId.app).some(([text, href]) => text === "Скачать установщик" && href.endsWith("/DotaImprove-Setup.exe")));
   assert.match(t.byId.app.textContent, /Браузер и Windows могут предупредить/);
   const gold = [...t.byId.app.walk()].filter((n) => /(^| )main( |$)/.test(n.className || ""));
   assert.equal(gold.length, 1, "золото — только «Проверить снова»");
@@ -1962,7 +1962,7 @@ test("Нет матчей: ищем, потом «Expose Public Match Data» с 
   assert.match(root.textContent, /Включи «Expose Public Match Data»/);
   assert.match(root.textContent, /шестерёнки[^]*вкладку Social[^]*Options[^]*Expose Public Match Data[^]*Проверить снова/);
   // установщик виден и без матчей: иначе новичку негде скачать клиент
-  assert.ok(hrefs(root).some(([text, href]) => text === "Скачать установщик" && /DotaImprove-Setup\.cmd$/.test(href)));
+  assert.ok(hrefs(root).some(([text, href]) => text === "Скачать установщик" && /DotaImprove-Setup\.exe$/.test(href)));
   assert.match(root.textContent, /Перед первой игрой/);
   await click(root, "Проверить снова");
   await tick(); await tick();
@@ -2021,7 +2021,7 @@ test("«Начало»: четыре шага, незакрытые ведут �
   // предупреждение браузера при скачивании .cmd
   assert.match(panel.textContent, /Браузер и Windows[^]*В браузере подтверди, что сохраняешь файл/);
   assert.ok(find(panel, (n) => n.tag === "code" && n.textContent === "-gamestateintegration"));
-  assert.ok(hrefs(panel).some(([text, href]) => text === "Скачать установщик" && href.endsWith("/DotaImprove-Setup.cmd")));
+  assert.ok(hrefs(panel).some(([text, href]) => text === "Скачать установщик" && href.endsWith("/DotaImprove-Setup.exe")));
   assert.ok(hrefs(panel).some(([, href]) => href === "/link"));
   const main = [...panel.walk()].filter((n) => /\bmain\b/.test(n.className || ""));
   assert.equal(main.length, 1, "золотая кнопка одна — у ближайшего шага");
@@ -2345,7 +2345,7 @@ test("Нет матчей: «Перед первой игрой» — истор
     assert.ok(prep, lang);
     assert.match(prep.textContent, lang === "ru" ? /Перед первой игрой[^]*Social → Options[^]*Borderless Window[^]*Скачать установщик/
       : /Before your first game[^]*Social → Options[^]*Borderless Window[^]*Download the installer/);
-    assert.ok(hrefs(prep).some(([, href]) => /DotaImprove-Setup\.cmd$/.test(href)));
+    assert.ok(hrefs(prep).some(([, href]) => /DotaImprove-Setup\.exe$/.test(href)));
     assert.ok(hrefs(prep).some(([, href]) => href === "/link"));
     assert.equal(find(prep, (n) => /(^| )main( |$)/.test(n.className || "")), undefined, "золото — только у главной кнопки экрана");
   }

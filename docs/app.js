@@ -3111,7 +3111,7 @@ const importStatus = async (aid) => {
 function clientOffer(note) {
   return add(h("section", "panel gate gate-client"), h("h2", null, t("gate.client.h")), note ? h("p", null, note) : null,
     h("p", null, t("start.s2.text")),
-    add(h("div", "links"), link(DL + "DotaImprove-Setup.cmd", t("acct.dl"), "btn", true), link("/link", t("start.s2.link"))),
+    add(h("div", "links"), link(DL + "DotaImprove-Setup.exe", t("acct.dl"), "btn", true), link("/link", t("start.s2.link"))),
     h("p", "muted", t("start.smart")));
 }
 // Настройка Dota до первой игры — один список и для «Перед первой игрой» (матчей нет), и для шага «Настроить Dota»
@@ -3126,7 +3126,7 @@ function prepPanel() {
   const step = (title, ...kids) => add(h("li"), h("b", null, title), ...kids);
   const list = add(h("ol", "gate-steps prep-steps"), ...dotaSetup(),
     step(t("start.s2"), h("p", null, t("start.s2.text")),
-      add(h("div", "links"), link(DL + "DotaImprove-Setup.cmd", t("acct.dl"), "btn", true), link("/link", t("start.s2.link"))),
+      add(h("div", "links"), link(DL + "DotaImprove-Setup.exe", t("acct.dl"), "btn", true), link("/link", t("start.s2.link"))),
       h("p", "muted", t("acct.appnote")), h("p", "muted", t("start.smart"))));
   return add(h("section", "panel gate gate-prep"), h("h2", null, t("prep.h")), list);
 }
@@ -3246,7 +3246,7 @@ function startPanel(primary = true) {
   const body = [
     () => null,
     () => add(h("div", "step-body"), h("p", null, t("start.s2.text")),
-      add(h("div", "links"), link(DL + "DotaImprove-Setup.cmd", t("acct.dl"), primary && first === 1 ? "btn main" : "btn", true),
+      add(h("div", "links"), link(DL + "DotaImprove-Setup.exe", t("acct.dl"), primary && first === 1 ? "btn main" : "btn", true),
         link("/link", t("start.s2.link"))), h("p", "muted", t("start.smart"))),
     () => add(h("div", "step-body"), h("p", null, t("start.s3.text")), add(h("ol", "prep-steps"), ...dotaSetup()),
       h("p", "muted", t("start.s3.text2"))),
@@ -3354,7 +3354,7 @@ function viewAccount() {
   if (light) pf.append(add(h("p", "links"), link("#/", t("acct.tomatches"))));
   else root.append(matchImportPanel());
   const ap = panel(t("acct.app"));
-  add(ap, add(h("div", "links"), link(DL + "DotaImprove-Setup.cmd", t("acct.dl"), "btn", true),
+  add(ap, add(h("div", "links"), link(DL + "DotaImprove-Setup.exe", t("acct.dl"), "btn", true),
     link("/link", t("acct.linkcode"))),
     h("p", "muted", t("acct.appnote")));
   ap.append(h("h3", null, t("acct.devices")));

@@ -1033,7 +1033,7 @@ class TestAccount(ServerCase):
             self.assertLess(page.index(landing.SETUP_URL), block.start())  # сразу под кнопкой скачивания
             steps = re.findall(r"<li>(.*?)</li>", block.group(1))
             self.assertEqual(len(steps), 4)
-            self.assertIn("DotaImprove-Setup.cmd", steps[0])
+            self.assertIn("DotaImprove-Setup.exe", steps[0])
             # подсказка о предупреждениях — та же строка, что в кабинете (start.smart из app.js), без копии в texts
             self.assertIn(smart, steps[2])
             self.assertIn(json.dumps(htmlmod.unescape(steps[2]), ensure_ascii=False), app_js)
