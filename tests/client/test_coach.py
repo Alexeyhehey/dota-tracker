@@ -9,10 +9,17 @@ from unittest import mock
 from tracker import coach
 
 
+def fixed_bench():
+    """Настоящий bench.json, но добивание Spectre закреплено: ночная выгрузка данных не ломает фразы тестов."""
+    bench = coach.load_json(os.path.join(coach.paths.DATA_DIR, "bench.json"))
+    bench["heroes"]["67"]["lh"] = {"10": [48, 57, 64], "20": [128, 152, 167], "30": [240, 283, 312]}
+    return bench
+
+
 class CoachTest(unittest.TestCase):
     def setUp(self):
         self.phrases = []
-        self.coach = coach.Coach(say=self.phrases.append, log_path=None, levels={67: {"10": 1, "20": 1, "30": 1}})
+        self.coach = coach.Coach(say=self.phrases.append, log_path=None, bench=fixed_bench(), levels={67: {"10": 1, "20": 1, "30": 1}})
 
     def state(self, minute, last_hits=0, match_id="1", game_state="DOTA_GAMERULES_STATE_GAME_IN_PROGRESS",
               hero="npc_dota_hero_spectre", items=None):
@@ -36,7 +43,7 @@ class CoachTest(unittest.TestCase):
 
     def test_first_step_goal_is_pro_median(self):
         phrases = []
-        c = coach.Coach(say=phrases.append, log_path=None, levels={67: {"10": 0, "20": 1, "30": 1}})
+        c = coach.Coach(say=phrases.append, log_path=None, bench=fixed_bench(), levels={67: {"10": 0, "20": 1, "30": 1}})
         c.handle(self.state(10, 45))
         c.handle(self.state(10, 50, match_id="2"))
         self.assertIn("Десять минут. Крипов 45, цель 48 — медиана профи.", phrases)
