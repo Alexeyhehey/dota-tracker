@@ -247,6 +247,23 @@ class PanelViewTest(unittest.TestCase):
         self.assertEqual(installed.fit_window(600, 40, 200, area), (600, False, 88))  # низ ушёл за край — вверх
         self.assertEqual(installed.fit_window(900, 40, 50, None), (900, False, None))
 
+    def test_minimized_window_is_not_moved_or_resized(self):
+        """Свёрнутое окно стоит в -32000: fit не должен его двигать, иначе оно разворачивается квадратиком 16x28."""
+        calls = []
+
+        class Win:
+            def state(self):
+                return "iconic"
+
+            def __getattr__(self, name):
+                return lambda *a, **k: calls.append(name)
+
+        panel = installed.Panel.__new__(installed.Panel)
+        panel.canvas, panel.window = Win(), Win()
+        installed.Panel.fit(panel, 700)
+        self.assertEqual(calls, [])
+        self.assertEqual(panel.content_h, 700)  # при показе refit подгонит по запомненной высоте
+
     def test_busy_account_disables_its_buttons_but_not_the_dashboard(self):
         view = installed.panel_view(view_state(profile=LINKED, busy=True, notes={"steam": "Запрашиваем код…"}))
         self.assertEqual({k: b["enabled"] for k, b in self.buttons(view).items()},

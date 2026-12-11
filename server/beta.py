@@ -16,7 +16,7 @@ from . import jobs
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG = os.path.join(ROOT, "tools", "beta.json")
 CONSENT_VERSION = "2026-12-10"  # версия условий и политики (docs/terms, docs/privacy); новая — новая дата
-DEFAULTS = {"seats": 25, "new_per_day": 8, "open": False, "opendota_day": 2200, "account_day_share": 0.05}
+DEFAULTS = {"seats": 25, "new_per_day": 8, "open": False, "opendota_day": 2200, "account_day_share": 0.1}
 CODE = re.compile(r"^[A-Za-z0-9_-]{8,32}$")
 NOTE_MAX = 200
 DAY = 86400
@@ -173,18 +173,23 @@ def take_seat(db, user_id, now):
 def ban(db, user_id, now, banned=True):
     """Блокировка входа: место снимается, сессии и устройства закрываются, ждущие сборы снимаются. Снятие
     блокировки ставит игрока в конец листа ожидания. True — состояние изменилось."""
-    row = db.execute("SELECT account_id, banned FROM users WHERE id=?", (user_id,)).fetchone()
-    if row is None or bool(row["banned"]) == banned:
-        return False
-    if banned:
-        db.execute("UPDATE users SET banned=?, beta=NULL WHERE id=?", (now, user_id))
-        db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
-        db.execute("UPDATE devices SET revoked=1 WHERE user_id=? AND revoked=0", (user_id,))
-        db.execute("DELETE FROM device_codes WHERE user_id=?", (user_id,))
-        _drop_jobs(db, row["account_id"])
-    else:
-        db.execute("UPDATE users SET banned=NULL, queued=? WHERE id=?", (now, user_id))
-    return True
+    db.execute("BEGIN IMMEDIATE")  # одним шагом: параллельный вход или выдача токена не проскочат между запросами
+    try:
+        row = db.execute("SELECT account_id, banned FROM users WHERE id=?", (user_id,)).fetchone()
+        changed = row is not None and bool(row["banned"]) != banned
+        if changed and banned:
+            db.execute("UPDATE users SET banned=?, beta=NULL WHERE id=?", (now, user_id))
+            db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+            db.execute("UPDATE devices SET revoked=1 WHERE user_id=? AND revoked=0", (user_id,))
+            db.execute("DELETE FROM device_codes WHERE user_id=?", (user_id,))
+            _drop_jobs(db, row["account_id"])
+        elif changed:
+            db.execute("UPDATE users SET banned=NULL, queued=? WHERE id=?", (now, user_id))
+        db.execute("COMMIT")
+    except BaseException:
+        db.execute("ROLLBACK")
+        raise
+    return changed
 
 
 def _drop_jobs(db, account_id):

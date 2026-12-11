@@ -10,6 +10,7 @@ import mimetypes
 import os
 import re
 import secrets
+import select
 import socket
 import threading
 import time
@@ -1369,28 +1370,98 @@ class Server(ThreadingHTTPServer):
     BUSY = (b"HTTP/1.1 503 Service Unavailable\r\nServer: DotaImprove\r\nContent-Type: text/plain; charset=utf-8\r\n"
             b"Content-Length: 5\r\nRetry-After: 5\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\nbusy\n")
 
+    DRAIN_SECONDS = 0.5   # сколько ждать, пока отказанный клиент дошлёт запрос и закроет своё направление
+    DRAIN_MAX = 256       # отказанных соединений на дочитывании сразу; сверх — закрываем сразу (под select на Windows)
+
     def __init__(self, address, handler, max_conn=MAX_CONN):
         if ":" in address[0]:  # IPv6: так слушают за прокси площадки (alwaysdata выдаёт $IP вида ::)
             self.address_family = socket.AF_INET6
         self.slots = threading.BoundedSemaphore(max_conn)
+        self._draining = []   # [(сокет, срок)] — отказы 503, ждущие дочитывания
+        self._drain_lock = threading.Lock()
+        self._drain_wake = threading.Event()
+        self._drainer = None
+        self._closed = False
         super().__init__(address, handler)
 
+    def server_close(self):
+        super().server_close()
+        with self._drain_lock:
+            self._closed = True
+            pending, self._draining = self._draining, []
+        self._drain_wake.set()
+        for sock, _ in pending:
+            sock.close()
+
     def process_request(self, request, client_address):
-        """Поток на соединение, но не больше max_conn сразу: сверх — 503 из цикла приёма, без потока и без чтения
-        запроса (сотни медленных соединений иначе съели бы память площадки в 256 МБ)."""
+        """Поток на соединение, но не больше max_conn сразу: сверх — 503 из цикла приёма, без своего потока (сотни
+        медленных соединений иначе съели бы память площадки в 256 МБ); дочитывает отказы один общий поток."""
         if not self.slots.acquire(blocking=False):
-            try:
-                request.settimeout(1)
-                request.sendall(self.BUSY)
-            except OSError:
-                pass
-            self.shutdown_request(request)
+            self.refuse(request)
             return
         try:
             super().process_request(request, client_address)
         except BaseException:
             self.slots.release()
             raise
+
+    def refuse(self, request):
+        """503 и FIN, а закрытие — после дочитывания запроса одним общим потоком. Закрыть сокет с непрочитанным
+        запросом — это RST, и клиент (Windows — всегда) теряет уже присланный ему ответ."""
+        try:
+            request.settimeout(1)
+            request.sendall(self.BUSY)
+            request.shutdown(socket.SHUT_WR)
+            request.setblocking(False)
+        except OSError:
+            request.close()
+            return
+        with self._drain_lock:
+            if self._closed or len(self._draining) >= self.DRAIN_MAX:
+                request.close()
+                return
+            self._draining.append((request, time.monotonic() + self.DRAIN_SECONDS))
+            if self._drainer is None:
+                self._drainer = threading.Thread(target=self._drain_loop, name="drain-503", daemon=True)
+                self._drainer.start()
+        self._drain_wake.set()
+
+    def _drain_loop(self):
+        while True:
+            with self._drain_lock:
+                if self._closed:
+                    return
+                items = list(self._draining)
+                if not items:
+                    self._drain_wake.clear()
+            if not items:
+                self._drain_wake.wait()
+                continue
+            try:
+                readable = set(select.select([sock for sock, _ in items], [], [], 0.05)[0])
+            except (OSError, ValueError):
+                readable = {sock for sock, _ in items}  # сокет уже негоден — recv ниже скажет, какой
+            now = time.monotonic()
+            done = []
+            for sock, deadline in items:
+                finished = now >= deadline
+                if sock in readable:
+                    try:
+                        if not sock.recv(65536):
+                            finished = True  # клиент закрыл своё направление: запрос прочитан
+                    except (BlockingIOError, InterruptedError):
+                        pass
+                    except OSError:
+                        finished = True
+                if finished:
+                    done.append((sock, deadline))
+            with self._drain_lock:
+                self._draining = [item for item in self._draining if item not in done]
+            for sock, _ in done:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
 
     def process_request_thread(self, request, client_address):
         try:

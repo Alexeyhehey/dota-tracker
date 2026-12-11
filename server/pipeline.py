@@ -232,31 +232,46 @@ def analyze(cfg, db, account_id, run=run):
 
 
 def followup(cfg, db, key, run=run):
-    """После сигнала о конце матча: сбор сейчас и повторы, пока матча с разобранным реплеем нет в снимке."""
+    """После сигнала о конце матча: сбор сейчас и повторы, пока матча с разобранным реплеем нет в снимке.
+
+    Пока шёл сбор, игрок мог закончить следующую катку: match_ended тогда уже поставил цепочку нового матча, и
+    эта цепочка не продолжается — у аккаунта одна цепочка, а её сбор приносит и этот матч."""
     account_id, match_id, step = (int(x) for x in key.split(":"))
     sync(cfg, db, account_id, run, refetch=match_id)
     m = next((m for m in matches(cfg, account_id) or [] if m["id"] == match_id), None)
     if (m is None or not m.get("parsed")) and step + 1 < len(FOLLOWUP):
-        jobs.enqueue(db, "followup", "%d:%d:%d" % (account_id, match_id, step + 1), delay=FOLLOWUP[step + 1])
+        db.execute("BEGIN IMMEDIATE")  # проверка и постановка — одним шагом против параллельного match_ended
+        try:
+            newer = db.execute(
+                "SELECT 1 FROM jobs WHERE kind='followup' AND state='queued' AND key GLOB ? AND key NOT GLOB ? "
+                "LIMIT 1", ("%d:*" % account_id, "%d:%d:*" % (account_id, match_id))).fetchone()
+            if newer is None:
+                jobs.enqueue(db, "followup", "%d:%d:%d" % (account_id, match_id, step + 1), delay=FOLLOWUP[step + 1])
+            db.execute("COMMIT")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
 
 
 def match_ended(db, account_id, match_id):
-    """Планирует первую проверку через две минуты. Цепочка у аккаунта одна: пока какая-то его цепочка ждёт или
-    идёт, новый сигнал (тот же матч или выдуманный другой) её не размножает — сбор цепочки и так приносит все новые
-    матчи игрока. Цепочка этого же матча уже отработала — повтор её не перезапускает (после failed — заново)."""
+    """Планирует первую проверку через две минуты. Цепочка у аккаунта одна: повтор сигнала того же матча её не
+    размножает, а сигнал более нового матча заменяет ждущую цепочку цепочкой нового (свежая катка важнее; её сбор
+    приносит и прошлую, а лимит 10 сигналов в час на аккаунт держит подделку). Идущий шаг старой цепочки
+    дорабатывает, но следующего не ставит (followup). Цепочка этого же матча уже отработала — повтор её не
+    перезапускает (после failed — заново)."""
     db.execute("BEGIN IMMEDIATE")
     try:
-        active = db.execute(
-            "SELECT id FROM jobs WHERE kind='followup' AND key GLOB ? AND state IN ('queued', 'running') "
-            "ORDER BY id DESC LIMIT 1", ("%d:*" % int(account_id),)).fetchone()
         prefix = "%d:%d:" % (account_id, match_id)
-        same = db.execute("SELECT id, state FROM jobs WHERE kind='followup' AND key GLOB ? ORDER BY id DESC LIMIT 1",
-                          (prefix + "*",)).fetchone()
-        if active is not None:
-            task_id = active["id"]
-        elif same is not None and same["state"] != "failed":  # цепочка этого матча уже отработала
-            task_id = same["id"]
+        active = db.execute(
+            "SELECT id, key, state FROM jobs WHERE kind='followup' AND key GLOB ? AND state IN ('queued', 'running') "
+            "ORDER BY id DESC LIMIT 1", ("%d:*" % int(account_id),)).fetchone()
+        last = active or db.execute("SELECT id, key, state FROM jobs WHERE kind='followup' AND key GLOB ? "
+                                    "ORDER BY id DESC LIMIT 1", ("%d:*" % int(account_id),)).fetchone()
+        if last is not None and int(last["key"].split(":")[1]) >= int(match_id) and last["state"] != "failed":
+            task_id = last["id"]  # тот же матч (идёт или отработал) или запоздавший сигнал старого: номера растут
         else:
+            if active is not None and active["state"] == "queued":  # ждущая цепочка другого матча уступает место
+                db.execute("DELETE FROM jobs WHERE id=? AND state='queued'", (active["id"],))
             task_id = jobs.enqueue(db, "followup", prefix + "0", delay=FOLLOWUP[0])
         db.execute("COMMIT")
     except BaseException:

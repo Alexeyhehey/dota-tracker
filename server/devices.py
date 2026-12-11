@@ -69,11 +69,12 @@ def poll(db, device_code, now):
 
 
 def user_of(db, token):
-    """Пользователь по токену устройства или None (нет токена, неверный, отозван)."""
+    """Пользователь по токену устройства или None (нет токена, неверный, отозван, игрок заблокирован: токен мог
+    выйти из poll в момент бана, уже после отзыва устройств)."""
     if not token:
         return None
     return db.execute("SELECT u.* FROM devices d JOIN users u ON u.id = d.user_id "
-                      "WHERE d.token_hash=? AND d.revoked=0", (_hash(token),)).fetchone()
+                      "WHERE d.token_hash=? AND d.revoked=0 AND u.banned IS NULL", (_hash(token),)).fetchone()
 
 
 def revoke(db, token):
