@@ -607,5 +607,5 @@ select.pos-select { font: inherit; padding: 6px 10px; border-radius: 8px; border
   .panel .links a:not(.btn), .gate-foot a, .gate-foot button { display: inline-flex; align-items: center; min-height: 40px; }
   #top .menu-btn, #top .detail-toggle, header.top .acct a { align-items: center; min-height: 40px; }
   .links button, form.who button, .keyform button, .choice button { min-height: 40px; }
-  footer a, .foot-dev summary { display: inline-flex; align-items: center; min-height: 40px; }
+  #foot .links a, .foot-dev summary { display: inline-flex; align-items: center; min-height: 40px; }
 }
