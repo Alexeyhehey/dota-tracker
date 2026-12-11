@@ -135,6 +135,22 @@ class PublishTest(TestCase):
             self.assertEqual((data / "p7.json").read_text(encoding="utf-8"), "новый")
             self.assertEqual(sorted(p.name for p in data.iterdir()), ["ai.json", "bench.json", "index.json", "p7.json"])
 
+    def test_update_private_keeps_a_parallel_write(self):
+        """watch собирает матчи, а local_ai тем временем пишет ai.json: старая копия ai.json не должна его затереть."""
+        with TemporaryDirectory() as tmp:
+            data = Path(tmp) / "docs/data"
+            data.mkdir(parents=True)
+            (data / "ai.json").write_text("старый", encoding="utf-8")
+            (data / "p7.json").write_text("старый", encoding="utf-8")
+
+            def collect(work):
+                (data / "ai.json").write_text("свежий", encoding="utf-8")  # параллельный писатель
+                (work / "p7.json").write_text("новый", encoding="utf-8")
+
+            _, changed = publish.update_private(tmp, collect)
+            self.assertEqual(changed, ["p7.json"])
+            self.assertEqual((data / "ai.json").read_text(encoding="utf-8"), "свежий")
+
     def test_local_ai_writes_results_locally_and_never_touches_git(self):
         seen = []
 

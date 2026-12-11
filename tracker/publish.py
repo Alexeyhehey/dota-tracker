@@ -102,7 +102,7 @@ def update_private(root, generate, names=None):
 
     generate(data_dir) получает каталог копии (для DOTA_DATA). Общие файлы (bench, const и т. п.) остаются как в
     репозитории: их обновляет workflow, иначе локальная копия расходилась бы с main. names — какие личные файлы
-    вернуть (по умолчанию все личные, что появились или изменились).
+    вернуть (по умолчанию все личные, что generate создал или изменил).
     """
     target = Path(root) / DATA
     with tempfile.TemporaryDirectory(prefix="dota-private-") as tmp:
@@ -111,12 +111,17 @@ def update_private(root, generate, names=None):
             shutil.copytree(target, data)
         else:
             data.mkdir()
+        # Снимок на старте: возвращаем только то, что изменил generate. Иначе параллельный писатель (local_ai
+        # пишет ai.json, пока watch собирает матчи) потерял бы свою запись под нашей старой копией.
+        start = {f.name: f.read_bytes() for f in data.iterdir() if f.is_file() and is_private(f.name)}
         result = generate(data)
         changed = []
         with update_lock(root):
             target.mkdir(parents=True, exist_ok=True)
             for src in sorted(data.iterdir()):
                 if not src.is_file() or not is_private(src.name) or names is not None and src.name not in names:
+                    continue
+                if start.get(src.name) == src.read_bytes():
                     continue
                 dst = target / src.name
                 if dst.is_file() and dst.read_bytes() == src.read_bytes():
