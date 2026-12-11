@@ -2342,6 +2342,28 @@ test("Нет матчей: «Перед первой игрой» — истор
   }
 });
 
+// Новичок видел два разных списка: без матчей — без параметра запуска, в кабинете — без Expose Public Match Data.
+test("Настройка Dota — один список в «Перед первой игрой» и в шаге «Настроить Dota»: история матчей, окно без рамки, параметр запуска (ru/en)", () => {
+  const t = beta({}, { "GET /api/u/7/status": answer({ synced: null, queued: true }) });
+  t.setSleep(() => new Promise(() => {}));
+  // путь к параметрам запуска — тот же, что называет клиент, когда параметра нет (tracker/i18n.py)
+  const i18n = readFileSync(__dirname + "/../../tracker/i18n.py", "utf8");
+  const flagPath = [...i18n.matchAll(/"win\.chk\.flag\.bad": "[^":]*: ([^"]*)"/g)].map((m) => m[1]);
+  assert.equal(flagPath.length, 2);
+  const steps = (root) => [...root.walk()].filter((n) => /(^| )setup-step( |$)/.test(n.className || "")).map((n) => n.textContent);
+  for (const [lang, i] of [["ru", 0], ["en", 1]]) {
+    t.useLang(lang);
+    const prep = steps(find(t.viewImport(), (n) => /gate-prep/.test(n.className || "")));
+    const start = steps(t.startPanel());
+    assert.equal(prep.length, 3, lang);
+    assert.deepEqual(start, prep, lang + ": в кабинете тот же список");
+    assert.match(prep[0], /Expose Public Match Data/, lang);
+    assert.match(prep[1], /Borderless Window/, lang);
+    assert.match(prep[2], /-gamestateintegration/, lang);
+    assert.ok(prep[2].includes(flagPath[i]), lang + ": путь как в клиенте — " + flagPath[i]);
+  }
+});
+
 test("Нет матчей: кабинет и «Выйти» видны на экране поиска; кабинет без снимка — видимость, данные, выход", async () => {
   const t = beta({ visibility: "public" }, { "GET /api/u/7/status": answer({ synced: null, queued: true }), "POST /api/logout": answer({ ok: true }) });
   t.setSleep(() => new Promise(() => {}));

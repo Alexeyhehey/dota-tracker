@@ -42,7 +42,7 @@ def _site_text(key):
 
 
 STYLE = _style_href()
-CSS = STYLE, "/landing.css?v=8"
+CSS = STYLE, "/landing.css?v=9"
 SMART = _site_text("start.smart")  # браузер и SmartScreen ругаются на .cmd без подписи — что нажать
 OG_LOCALE = {"ru": "ru_RU", "en": "en_US"}
 
