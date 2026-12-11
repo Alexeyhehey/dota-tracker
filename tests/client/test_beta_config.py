@@ -371,6 +371,7 @@ class SetupScriptTest(unittest.TestCase):
         self.assertEqual(json.loads((home / "state.json").read_text(encoding="utf-8"))["current"], "1.2.3")
 
     @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    @unittest.skipUnless(_CYRILLIC_ANSI, "папки теста названы по-русски, а кодовая страница системы их не вмещает (CI)")
     def test_newer_or_same_healthy_install_is_not_touched(self):
         for version in ("1.2.4", "1.2.3"):
             target = self.tmp / ("целая-" + version)

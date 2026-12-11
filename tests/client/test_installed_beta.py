@@ -354,7 +354,8 @@ class PanelWindowTest(unittest.TestCase):
                     setattr(self.panel, key, value)
                 self.panel.form["font"] = 13 + n  # настройки изменены: появляется строка перезапуска
                 self.panel.refresh()
-                width, height = int(c.cget("width")), int(c.cget("height"))
+                # на маленьком экране (машина CI) окно ниже содержимого и прокручивается: граница — вся прокрутка
+                width, height = int(c.cget("width")), max(int(c.cget("height")), self.panel.content_h)
                 texts = []
                 for item in c.find_all():
                     x0, y0, x1, y1 = c.bbox(item)
