@@ -17,6 +17,18 @@ from pathlib import Path
 from tracker import installed
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def _cyrillic_ansi():
+    """cmd и tar.exe установщика видят пути в кодовой странице ANSI: на английской Windows (CI) русская папка
+    превращается в вопросы. У игроков из СНГ кодовая страница русская, поэтому проверяем там, где она такая."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    return ctypes.windll.kernel32.GetACP() == 1251
+
+
+_CYRILLIC_ANSI = _cyrillic_ansi()
 sys.path.insert(0, str(ROOT / "tools"))
 
 
@@ -121,6 +133,7 @@ class SetupScriptTest(unittest.TestCase):
         return "http://127.0.0.1:%d/app.zip" % server.server_address[1]
 
     @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    @unittest.skipUnless(_CYRILLIC_ANSI, "папки теста названы по-русски, а кодовая страница системы их не вмещает (CI)")
     def test_setup_survives_powershell_7_modules_in_the_environment(self):
         # Запуск из терминала PowerShell 7 (или Codex) оставляет в PSModulePath его модули;
         # Windows PowerShell находит там Get-FileHash, загрузить не может, и установка падает на проверке суммы.
@@ -138,6 +151,7 @@ class SetupScriptTest(unittest.TestCase):
         self.assertTrue((target / "DotaImprove" / "launcher.pyw").is_file())
 
     @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    @unittest.skipUnless(_CYRILLIC_ANSI, "папки теста названы по-русски, а кодовая страница системы их не вмещает (CI)")
     def test_setup_waits_while_fresh_files_are_being_scanned(self):
         # Антивирус проверяет только что распакованные файлы и секунду-другую не даёт переименовать папку:
         # на настоящем ZIP так падала каждая четвёртая установка («Отказано в доступе … DotaImprove.new»).
@@ -170,6 +184,7 @@ class SetupScriptTest(unittest.TestCase):
         self.assertFalse((target / "DotaImprove.new").exists())
 
     @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    @unittest.skipUnless(_CYRILLIC_ANSI, "папки теста названы по-русски, а кодовая страница системы их не вмещает (CI)")
     def test_setup_installs_makes_shortcut_and_refuses_a_changed_archive(self):
         url = self.serve()
         target = self.tmp / "папка пользователя"
