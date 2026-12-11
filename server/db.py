@@ -119,6 +119,17 @@ def _migration8(db):
 MIGRATIONS.append(_migration8)  # тест — tests/backend/test_crm.py TestMigration8
 
 
+def _migration9(db):
+    """Лист ожидания и блокировка: users.queued — с какого времени игрок в очереди (NULL — с регистрации; у кого
+    админ забрал место или кто восстановился без свободного места — в конец), users.banned — время блокировки
+    входа администратором (NULL — не заблокирован)."""
+    _add_column(db, "users", "queued", "INTEGER")
+    _add_column(db, "users", "banned", "INTEGER")
+
+
+MIGRATIONS.append(_migration9)  # тест — tests/backend/test_quota.py TestMigration9
+
+
 def connect(path):
     """Новое соединение (одно на поток). Автокоммит: транзакции — явным BEGIN."""
     db = sqlite3.connect(path, timeout=5, isolation_level=None)
