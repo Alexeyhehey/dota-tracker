@@ -140,6 +140,22 @@ def _migration10(db):
 MIGRATIONS.append(_migration10)  # тест — tests/backend/test_sec_web.py TestMigration10
 
 
+def _migration11(db):
+    """Профиль закрыт по умолчанию (решение владельца 11.12.2026): 'public' всем ставился умолчанием столбца, его
+    никто не выбирал, — переводим в 'private'. 'link' выбран игроком сам и остаётся. DEFAULT столбца в SQLite без
+    пересборки таблицы не поменять: значение для новых строк задаёт INSERT в app.login (accounts.DEFAULT_VISIBILITY);
+    при переезде на PostgreSQL — ALTER COLUMN visibility SET DEFAULT 'private'."""
+    db.execute("UPDATE users SET visibility=? WHERE visibility=? AND account_id IS NOT ?",
+               ("private", "public", OWNER_PUBLIC_ACCOUNT))
+
+
+# Владелец оставил свой профиль открытым (11.12.2026): это пример разбора с главной (landing.EXAMPLE).
+OWNER_PUBLIC_ACCOUNT = 149662075
+
+
+MIGRATIONS.append(_migration11)  # тест — tests/backend/test_accounts.py TestMigration11
+
+
 def connect(path):
     """Новое соединение (одно на поток). Автокоммит: транзакции — явным BEGIN."""
     db = sqlite3.connect(path, timeout=5, isolation_level=None)

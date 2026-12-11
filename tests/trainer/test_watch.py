@@ -57,20 +57,22 @@ class WatchTest(unittest.TestCase):
             stdout, stderr = collect_out or ("refetched: [%s]" % cmd[-1], "")
             return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr=stderr)
 
-        def fake_publish(root, paths, message, generate):
-            actions = generate(Path(self.tmp.name))
+        def fake_update_private(root, generate, names=None):
+            self.assertEqual(root, self.tmp.name)
+            actions = generate(Path(self.tmp.name) / "data")
             if changes:
-                self.commands.append((["publish", message, *paths], {}))
+                label = "ai" if names else "collect " + self.commands[-1][0][-1]
+                self.commands.append((["private", label], {}))
             if push_code:
-                raise RuntimeError("git push")
-            return actions, ["данные опубликованы"]
+                raise RuntimeError("запись не удалась")
+            return actions, ["p1.json"] if changes else []
 
         get = Mock(side_effect=fake_get)
         post = Mock(side_effect=request_error)
         run = Mock(side_effect=fake_run)
         with patch.object(watch.od, "get", get), patch.object(watch.od, "post", post), \
                 patch.object(watch.publish, "run", run), \
-                patch.object(watch.publish, "publish", side_effect=fake_publish):
+                patch.object(watch.publish, "update_private", side_effect=fake_update_private):
             watch.main()
         return get, post, run
 
@@ -98,7 +100,7 @@ class WatchTest(unittest.TestCase):
         )
         post.assert_called_once_with("request/101")
         self.assert_collect(101)  # на сайт сразу, не дожидаясь разбора
-        self.assertTrue(any(cmd == ["publish", "watch: катка 101", "docs/data"] for cmd, _ in self.commands))
+        self.assertTrue(any(cmd == ["private", "collect 101"] for cmd, _ in self.commands))
         self.assertEqual({"last": 100, "pending": {"101": NOW}, "seen": {"1": [101]}}, self.state())
 
     def test_legacy_last_blocks_only_matches_at_or_below_it(self):
@@ -144,7 +146,7 @@ class WatchTest(unittest.TestCase):
             state={"last": 101, "pending": {"101": NOW - 60}},
         )
         self.assert_collect(101)
-        self.assertTrue(any(cmd == ["publish", "watch: катка 101", "docs/data"] for cmd, _ in self.commands))
+        self.assertTrue(any(cmd == ["private", "collect 101"] for cmd, _ in self.commands))
         self.assertEqual({}, self.state()["pending"])
 
     def test_no_git_changes_means_no_commit(self):
@@ -197,16 +199,16 @@ class WatchTest(unittest.TestCase):
         self.run_watch([], detail=detail, changes=True, collect_out=("refetched: [102]", ""),
                        state={"last": 100, "pending": {"101": NOW - 45 * 60, "102": NOW}})
         self.assert_collect("101,102")
-        self.assertIn((["publish", "watch: катка 101,102", "docs/data"], {}), self.commands)
+        self.assertIn((["private", "collect 101,102"], {}), self.commands)
         self.assertEqual(self.state()["pending"], {"101": NOW - 45 * 60})
 
     def test_model_failure_happens_after_data_publication_and_queue_update(self):
         self.run_watch([], detail={"version": 1}, changes=True, ai_code=1,
                        state={"last": 100, "pending": {"101": NOW}})
         self.assertEqual([cmd[1] for cmd, _ in self.commands],
-                         ["tracker/collect.py", "watch: катка 101", "tracker/ai.py"])
+                         ["tracker/collect.py", "collect 101", "tracker/ai.py"])
         self.assertEqual(self.state()["pending"], {})
-        self.assertIn("данные опубликованы", self.log())
+        self.assertIn("локально обновлены: p1.json", self.log())
         self.assertIn("ошибка модели", self.log())
 
     def test_model_keys_reach_only_ai_child(self):
@@ -264,11 +266,11 @@ class WatchTest(unittest.TestCase):
             self.commands.append(cmd)
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-        def fake_publish(root, paths, message, generate):
-            actions = generate(Path(self.tmp.name))
+        def fake_update_private(root, generate, names=None):
+            actions = generate(Path(self.tmp.name) / "data")
             if changes:
-                self.commands.append(["publish", message, *paths])
-            return actions, ["данные опубликованы"]
+                self.commands.append(["private", "ai" if names else "collect " + self.commands[-1][-1]])
+            return actions, ["p1.json"] if changes else []
 
         real_lock = watch.publish.update_lock
 
@@ -285,7 +287,7 @@ class WatchTest(unittest.TestCase):
         post = Mock(side_effect=post_error)
         with patch.object(watch.od, "get", Mock(side_effect=fake_get)), patch.object(watch.od, "post", post), \
                 patch.object(watch.publish, "run", Mock(side_effect=fake_run)), \
-                patch.object(watch.publish, "publish", side_effect=fake_publish), \
+                patch.object(watch.publish, "update_private", side_effect=fake_update_private), \
                 patch.object(watch.publish, "update_lock", side_effect=fake_lock), \
                 patch.object(watch.time, "time", side_effect=lambda: clock[0]):
             found = watch.after_game(105, sleep=sleep)
@@ -303,7 +305,7 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(3, len(checks))
         self.assertEqual([watch.AFTER_GAME_STEP_SEC] * 2, self.sleeps)
         self.assertIn([sys.executable, "tracker/collect.py", "--refetch", "105"], self.commands)
-        self.assertIn(["publish", "watch: катка 105", "docs/data"], self.commands)
+        self.assertIn(["private", "collect 105"], self.commands)
         # Плановый запуск её не перепубликует сразу, но после разбора — да.
         self.assertEqual({"last": 100, "pending": {"105": NOW}, "seen": {"1": [105]}}, self.state())
         self.assertIn("после игры за 60 с", self.log())
@@ -327,13 +329,13 @@ class WatchTest(unittest.TestCase):
         found, post, _ = self.run_after_game(appear_after=2, post_error=[RuntimeError("OpenDota 500"), None])
         self.assertTrue(found)
         self.assertEqual(2, post.call_count)
-        self.assertIn(["publish", "watch: катка 105", "docs/data"], self.commands)
+        self.assertIn(["private", "collect 105"], self.commands)
 
     def test_after_game_waits_for_scheduled_run_lock(self):
         found, _, _ = self.run_after_game(appear_after=1, busy=2)
         self.assertTrue(found)
         self.assertEqual([5, 5], self.sleeps)
-        self.assertIn(["publish", "watch: катка 105", "docs/data"], self.commands)
+        self.assertIn(["private", "collect 105"], self.commands)
 
     def test_after_game_gives_up_and_keeps_state(self):
         found, _, checks = self.run_after_game(appear_after=None)

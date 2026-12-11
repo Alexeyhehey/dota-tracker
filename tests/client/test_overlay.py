@@ -663,8 +663,23 @@ class SelfUpdateTest(unittest.TestCase):
         self.assertEqual(window.server.mock_calls, [])
 
     def test_data_snapshot_rejects_corruption_and_mid_read_updates(self):
-        root = Path(__file__).resolve().parents[2]
-        baseline = overlay.watched_data(root)
+        # данные игрока (index, p<id>, ai) в открытом репозитории не лежат: копия общих файлов + синтетический игрок
+        repo = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as tmp_root:
+            root = Path(tmp_root)
+            data = root / "docs" / "data"
+            data.mkdir(parents=True)
+            (root / "config.json").write_bytes((repo / "config.json").read_bytes())
+            for name in ("const", "bench", "draft"):
+                (data / (name + ".json")).write_bytes((repo / "docs" / "data" / (name + ".json")).read_bytes())
+            (data / "index.json").write_text('{"players":[{"account_id":7,"name":"X"}]}', encoding="utf-8")
+            (data / "p7.json").write_text('{"heroes":{},"matches":[]}', encoding="utf-8")
+            (data / "ai.json").write_text('{"matches":{}}', encoding="utf-8")
+            self.check_data_snapshot(overlay.watched_data(root))
+            (data / "p7.json").write_text('{"heroes":{}}', encoding="utf-8")  # снимок игрока без матчей не годен
+            self.assertFalse(overlay.data_ready(overlay.watched_data(root)))
+
+    def check_data_snapshot(self, baseline):
         self.assertTrue(overlay.data_ready(baseline))
         with tempfile.TemporaryDirectory() as tmp:
             copy = Path(tmp) / "ai.json"

@@ -17,7 +17,7 @@
   42 с на 1000 игроков), 7 — `user_heroes.build`, `users.beta`, `invites` (функция `_migration7`: ALTER через
   `_add_column`, переживает повтор), 8 — мини-CRM (`_migration8`: `users.source/crm_status/matches/new_matches`,
   `devices.last_seen/version`, `user_days`, `admin_notes`, `visits`, `traffic_daily`; `user_days` заполняется из
-  `usage` и дня регистрации), 9 — `users.queued` (время встать в очередь), `users.banned`, 10 — `device_codes.addr` (ключ лимита). INSERT…SELECT…ON CONFLICT в SQLite требует `WHERE` в SELECT (иначе «near DO»). С 7-й `PRAGMA user_version` пишется в той же транзакции, что и миграция;
+  `usage` и дня регистрации), 9 — `users.queued` (время встать в очередь), `users.banned`, 10 — `device_codes.addr` (ключ лимита), 11 — все `public`→`private` (`link` не трогает). INSERT…SELECT…ON CONFLICT в SQLite требует `WHERE` в SELECT (иначе «near DO»). С 7-й `PRAGMA user_version` пишется в той же транзакции, что и миграция;
   элемент `MIGRATIONS` может быть функцией `(db)`. Каждое
   соединение: WAL, `foreign_keys=ON`, `busy_timeout`. Транзакции — явный `BEGIN IMMEDIATE`.
 - `server/jobs.py` — очередь в SQLite: `enqueue` без дублей по `(kind, key)` среди queued/running, повтор с задержкой.
@@ -28,6 +28,9 @@
   sync), ночью после 02:00 UTC — `usage_rollup` и `backup`. Конвейер запускает скрипты
   `tracker/` отдельным процессом с личным `config.json` игрока (`write_config`).
 - `server/accounts.py` — `can_read`, `allow` (лимиты), `entitlements` (заглушка), пул героев, выгрузка, удаление.
+  Профиль закрыт по умолчанию (11.12.2026): `DEFAULT_VISIBILITY`, его ставит INSERT в `app.login`; DEFAULT столбца
+  в схеме остался `'public'` (в SQLite без пересборки таблицы не сменить) — новые INSERT в users только с visibility.
+  Личные `docs/data` (`p<id>`, `index`, `ai*`, `votes`) не в репозитории: тестам — `tests/fixtures/synthetic_spectre.json`.
 - `server/devices.py` — привязка клиента кодом устройства (как RFC 8628), токены хранятся хешами.
 - `server/usage.py` — статистика: белый список `KINDS` (вид → поля с проверкой), приём `POST /api/usage` (сайт:
   visit, goal_shown; гость — `user_id NULL`) и `POST /api/v1/client/usage` (клиент: overlay_match, client_error ≤ 20/сут,
@@ -165,19 +168,17 @@
 
 ## Выкладка
 - Сервер переходит на ревизию из файла `~/dotaimprove-ref` (полный хэш); стартовый скрипт сверяет его каждые 20 с.
-  Перезапуск = 10–30 с ответа 502. Порядок и доступы — у оркестратора (вне репозитория).
-- Изменился `deploy/alwaysdata-bootstrap.sh` — его надо положить на площадку заново.
+  Перезапуск = 10–30 с ответа 502. Порядок и доступы — у оркестратора. Изменился `deploy/alwaysdata-bootstrap.sh` — класть заново.
 
 ## Грабли
 - `sqlite3` с `isolation_level=None`: без явного `BEGIN IMMEDIATE` две записи — две транзакции. Ошибки OpenDota
   (522, таймауты) — норма: задача откладывается, а не падает навсегда.
-- Тест-миграции: номер версии сравнивать с `len(MIGRATIONS)`, а не с числом.
-- `ServerCase.ENV` — добавка к окружению (`DT_TRUST_PROXY=1` + `X-Real-IP` — разные адреса в тесте). Фикстура `ServerCase.login()` сама шлёт согласие (`consent=False` — без него); пользователи, вставленные в тестах
+- `ServerCase.ENV` — добавка к окружению (`DT_TRUST_PROXY=1` + `X-Real-IP` — разные адреса в тесте). Фикстура `ServerCase.login()` сама шлёт согласие (`consent=False` — без него), профиль после неё закрыт — тесты страниц гостя ставят `UPDATE users SET visibility='public'`; пользователи, вставленные в тестах
   SQL-ом, без `beta`/`consent_version` не собираются — в фикстурах `UPDATE users SET beta=created, consent_version=…`.
 - Обработчик в `pipeline.handlers` получает вид задачи из словаря (тесты зовут его с `{"key": …}` без `kind`).
 - Локальный `python -m server` с игроком, у которого свежий `last_seen`, сразу ставит sync/catalog_refresh и ходит
   в OpenDota. Для показа и замеров — пустые обработчики задач (`app.make_server` + `jobs.worker` с `lambda job: None`) и `HTTPS_PROXY`/`HTTP_PROXY` на мёртвый адрес.
-- `TestBackup.test_folder_cap…` чувствителен к размеру пустой базы: новая миграция — больше страниц схемы.
+- Тест-миграции: версию сравнивать с `len(MIGRATIONS)`; `TestBackup.test_folder_cap…` чувствителен к размеру пустой базы.
 - `print` с кириллицей и «≥» падает в консоли cp1251 — журнал в try. Python 3.15: `json.loads` глубже ~25k → RecursionError.
 - Копия идёт в единственном рабочем потоке: архив игроков задерживает sync/followup; диск площадки 1 ГБ на всё.
 - Клиент: отказ 4xx — `account.Rejected`; очередь `usage.jsonl` отвергнутое выбрасывает, очередь `match_end` — нет.
@@ -189,8 +190,7 @@
 - `entitlements().ai_per_day` не подключён к `analyze` (там `--limit 5`).
 - `share_token` нельзя перевыпустить (отзыв — переключить на «Только я»).
 - Роль героя в пуле не выбирается в кабинете (берётся `main_role` из каталога).
-- Счёт бюджета — попытки урлов OpenDota из процессов конвейера; запросы самого сервера (их нет) не считаются.
-  Отложенный followup на завтра почти бесполезен (матч уже разобран или нет) — оставлен ради простоты.
+- Счёт бюджета — попытки урлов OpenDota из процессов конвейера. Отложенный на завтра followup почти бесполезен.
 - Матч, чью цепочку заменила следующая катка, без разбора реплея ждёт планового сбора (~3 ч). Места по
   приглашению тоже считаются в `new_per_day` открытого набора.
 - Процесс сбора через полночь UTC записывает весь расход в новые сутки (запас 2200 из ~3000 это покрывает).

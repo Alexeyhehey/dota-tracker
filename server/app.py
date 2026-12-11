@@ -356,9 +356,12 @@ def login(db, steam_id, now, admins=(), cfg=None, lang="ru", invite=None, source
         accounts.purge(cfg, db, steam.account_id(steam_id), now=now)
         old = None
     # язык задаётся при первом входе (по cookie или языку браузера); дальше его меняет только сам игрок
-    db.execute("INSERT INTO users(steam_id, account_id, created, last_seen, role, lang) VALUES (?, ?, ?, ?, ?, ?) "
+    # видимость — только у новой строки: умолчание столбца ('public') осталось от миграции 4, профиль закрыт сразу
+    db.execute("INSERT INTO users(steam_id, account_id, created, last_seen, role, lang, visibility) "
+               "VALUES (?, ?, ?, ?, ?, ?, ?) "
                "ON CONFLICT(steam_id) DO UPDATE SET last_seen=excluded.last_seen, role=excluded.role",
-               (steam_id, steam.account_id(steam_id), now, now, role, lang if lang in texts.LANGS else "ru"))
+               (steam_id, steam.account_id(steam_id), now, now, role, lang if lang in texts.LANGS else "ru",
+                accounts.DEFAULT_VISIBILITY))
     uid = db.execute("SELECT id FROM users WHERE steam_id=?", (steam_id,)).fetchone()[0]
     if accounts.undelete(db, uid, now):
         beta.after_undelete(db, uid, now)  # место, только если оно ещё есть

@@ -95,40 +95,107 @@ class PublishTest(TestCase):
         self.assertNotIn("GROQ_API_KEY", env)
         self.assertNotIn("GEMINI_API_KEY", env)
 
-    def test_local_ai_publishes_results_and_inputs_together(self):
-        revisions = []
+    def test_publish_refuses_private_player_data(self):
+        for paths in (["docs/data"], ["docs/data/"], ["docs"], ["."], ["docs/data/p149662075.json"],
+                      ["docs/data/bench.json", "docs/data/index.json"], ["docs/data/ai.json"],
+                      ["docs/data/ai_inputs.json"], ["docs/data/votes.json"]):
+            with self.subTest(paths=paths), patch.object(publish, "git") as git, self.assertRaises(RuntimeError):
+                publish.publish(".", paths, "publish", lambda _: None)
+            git.assert_not_called()
+        publish.check_public(["docs/data/bench.json", "docs/data/const.json", "docs/data/draft.json",
+                              "docs/data/winprob.json", "data.json"])
+
+    def test_update_private_returns_only_personal_files_to_the_working_copy(self):
+        with TemporaryDirectory() as tmp:
+            data = Path(tmp) / "docs/data"
+            data.mkdir(parents=True)
+            (data / "bench.json").write_text("общий", encoding="utf-8")
+            (data / "p7.json").write_text("старый", encoding="utf-8")
+            (data / "ai.json").write_text("тот же", encoding="utf-8")
+
+            def generate(work):
+                self.assertNotEqual(work, data)
+                self.assertEqual((work / "p7.json").read_text(encoding="utf-8"), "старый")
+                for name, text in (("bench.json", "новый общий"), ("p7.json", "новый"), ("index.json", "индекс"),
+                                   ("ai.json", "тот же"), ("draft.json", "драфт")):
+                    (work / name).write_text(text, encoding="utf-8")
+                return "итог"
+
+            result, changed = publish.update_private(tmp, generate)
+            self.assertEqual((result, changed), ("итог", ["index.json", "p7.json"]))
+            self.assertEqual((data / "bench.json").read_text(encoding="utf-8"), "общий")
+            self.assertEqual((data / "p7.json").read_text(encoding="utf-8"), "новый")
+            self.assertFalse((data / "draft.json").exists())
+            def only_ai(work):
+                (work / "p7.json").write_text("ещё", encoding="utf-8")
+                (work / "ai.json").write_text("разбор", encoding="utf-8")
+
+            _, changed = publish.update_private(tmp, only_ai, ("ai.json",))
+            self.assertEqual(changed, ["ai.json"])
+            self.assertEqual((data / "p7.json").read_text(encoding="utf-8"), "новый")
+            self.assertEqual(sorted(p.name for p in data.iterdir()), ["ai.json", "bench.json", "index.json", "p7.json"])
+
+    def test_update_private_keeps_a_parallel_write(self):
+        """watch собирает матчи, а local_ai тем временем пишет ai.json: старая копия ai.json не должна его затереть."""
+        with TemporaryDirectory() as tmp:
+            data = Path(tmp) / "docs/data"
+            data.mkdir(parents=True)
+            (data / "ai.json").write_text("старый", encoding="utf-8")
+            (data / "p7.json").write_text("старый", encoding="utf-8")
+
+            def collect(work):
+                (data / "ai.json").write_text("свежий", encoding="utf-8")  # параллельный писатель
+                (work / "p7.json").write_text("новый", encoding="utf-8")
+
+            _, changed = publish.update_private(tmp, collect)
+            self.assertEqual(changed, ["p7.json"])
+            self.assertEqual((data / "ai.json").read_text(encoding="utf-8"), "свежий")
+
+    def test_local_ai_writes_results_locally_and_never_touches_git(self):
+        seen = []
 
         def run(cwd, args, timeout, **kwargs):
-            for path in ("docs/data/ai.json", "docs/data/ai_inputs.json"):
-                (cwd / path).write_text("новые данные", encoding="utf-8")
+            work = Path(kwargs["env"]["DOTA_DATA"])
+            seen.append((cwd, args[1]))
+            for name in ("ai.json", "ai_inputs.json", "p1.json"):
+                (work / name).write_text("новые данные", encoding="utf-8")
             return subprocess.CompletedProcess(args, 0, "ok", "")
-
-        def git(cwd, cmd, *args):
-            if cmd == "worktree" and args[0] == "add":
-                (Path(args[2]) / "docs/data").mkdir(parents=True)
-            if cmd == "commit":
-                paths = args[args.index("--") + 1:]
-                revisions.append({path: (Path(cwd) / path).read_text(encoding="utf-8") for path in paths})
-            output = {"symbolic-ref": "main", "rev-parse": "head"}.get(cmd, "")
-            if cmd == "config":
-                output = "origin" if args[-1].endswith(".remote") else "refs/heads/main"
-            return subprocess.CompletedProcess(args, int(cmd == "diff"), output, "")
 
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {"GROQ_API_KEY": "test"}), \
                 patch.object(local_ai, "ROOT", tmp), patch.object(local_ai, "LOG", Path(tmp) / "ai.log"), \
                 patch.object(local_ai.publish, "run", side_effect=run), \
-                patch.object(local_ai.publish, "git", side_effect=git):
+                patch.object(local_ai.publish, "git") as git:
             local_ai.main()
-        self.assertEqual(revisions, [{"docs/data/ai.json": "новые данные", "docs/data/ai_inputs.json": "новые данные"}])
+            data = Path(tmp) / "docs/data"
+            self.assertEqual(sorted(p.name for p in data.iterdir()), ["ai.json", "ai_inputs.json"])
+            self.assertIn("локально обновлены: ai.json, ai_inputs.json", (Path(tmp) / "ai.log").read_text("utf-8"))
+        git.assert_not_called()
+        self.assertEqual(seen, [(tmp, "tracker/ai.py")])
 
 
 class WorkflowTest(TestCase):
-    def test_workflow_pins_actions_and_withholds_model_keys_for_issues(self):
+    def test_workflow_pins_actions_and_publishes_only_shared_data(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4", workflow)
         self.assertIn("actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5", workflow)
-        for key in ("GROQ_API_KEY", "GEMINI_API_KEY"):
-            self.assertIn(f"{key}: ${{{{ github.event_name != 'issues' && secrets.{key} || '' }}}}", workflow)
+        # Разборы и голоса — личные данные: workflow их не строит, ключей моделей не получает, issues не слушает.
+        for absent in ("GROQ_API_KEY", "GEMINI_API_KEY", "tracker/ai.py", "tracker/votes.py", "issues",
+                       "git add -- docs/data ", "git add -- docs/data\n", "p149662075"):
+            self.assertNotIn(absent, workflow)
+        self.assertIn("shared=(docs/data/bench.json docs/data/const.json docs/data/draft.json)", workflow)
+        self.assertIn('git add -- "${shared[@]}"', workflow)
+        self.assertIn('DOTA_DATA="$work/collect" python tracker/collect.py', workflow)
+        self.assertIn('DOTA_DATA="$work/draft" python tracker/draft.py build', workflow)
+
+    def test_gitignore_keeps_private_player_data_out(self):
+        names = ["docs/data/p149662075.json", "docs/data/index.json", "docs/data/ai.json",
+                 "docs/data/ai_inputs.json", "docs/data/votes.json", "docs/data/bench.json", "docs/data/draft.json"]
+        result = subprocess.run([GIT, "check-ignore", "--no-index", *names], cwd=WORKFLOW.parents[2],
+                                capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.stdout.split(), names[:5])
+        tracked = subprocess.run([GIT, "ls-files", "docs/data"], cwd=WORKFLOW.parents[2], capture_output=True,
+                                 text=True, encoding="utf-8").stdout.split()
+        self.assertFalse([name for name in tracked if publish.is_private(name.rsplit("/", 1)[-1])], tracked)
 
     @skipUnless(BASH and Path(BASH).is_file(), "нужен Bash")
     def test_workflow_retries_fetch_and_generator_failures(self):
@@ -152,6 +219,9 @@ class WorkflowTest(TestCase):
                 (( collections > 1 ))
               fi
             }
+            mktemp() { echo work; }
+            mkdir() { :; }
+            cp() { :; }
             sleep() { :; }
             date() { echo now; }
             """)

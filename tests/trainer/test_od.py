@@ -30,7 +30,8 @@ class AtomicWriteTest(unittest.TestCase):
 
     def test_bytes_equal_to_json_dump_for_real_snapshot(self):
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        with open(os.path.join(root, "docs", "data", "p149662075.json"), encoding="utf-8") as f:
+        # снимок того же вида, что p<id>.json; синтетический: снимков игроков в открытом репозитории нет
+        with open(os.path.join(root, "tests", "fixtures", "synthetic_spectre.json"), encoding="utf-8") as f:
             data = json.load(f)
         data["matches"][0]["name"] = "Ёж   😀 \"q\""  # не-ASCII, суррогатная пара, кавычки
         for ascii_only, seps in ((True, None), (False, (",", ":")), (False, None)):

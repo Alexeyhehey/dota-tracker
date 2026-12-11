@@ -334,6 +334,7 @@ class TestRoutes(ServerCase):
 
     def test_waiting_page_then_site(self):
         self.login()
+        self.db.execute("UPDATE users SET visibility='public'")  # страницы гостя открытого профиля
         self.assertEqual(self.req("/u/%d" % AID)[1].getheader("Location"), "/u/%d/" % AID)
         status, _, body = self.req("/u/%d/" % AID)
         self.assertEqual(status, 200)
@@ -365,6 +366,7 @@ class TestRoutes(ServerCase):
 
     def test_status_after_success(self):
         self.login()
+        self.db.execute("UPDATE users SET visibility='public'")
         pipeline.event(self.db, AID, "synced", now=1234)
         self.db.execute("UPDATE jobs SET state='done', error='старая ошибка'")
         self.assertEqual(json.loads(self.req("/api/u/%d/status" % AID)[2]), {"synced": 1234, "queued": False, "followup": False, "error": None,
@@ -372,6 +374,7 @@ class TestRoutes(ServerCase):
 
     def test_player_data_whitelist(self):
         self.login()
+        self.db.execute("UPDATE users SET visibility='public'")
         self.put("p%d.json" % AID, '{"matches": [1]}')
         self.put("index.json", '{"players": []}')
         self.put("config.json", '{"private": 1}')
