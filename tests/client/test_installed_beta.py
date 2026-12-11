@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 import unittest.mock
@@ -102,6 +103,16 @@ class InstalledUpdateTest(unittest.TestCase):
         installed.Panel.tick(panel)
         self.assertEqual(self.client.exit_code, launcher.RESTART)
         panel.root.destroy.assert_called_once()
+
+    def test_tick_shows_the_window_when_the_launcher_asks(self):
+        panel = SimpleNamespace(client=self.client, poll=Mock(), close_requested=False, idle=lambda: True, busy=False,
+                                gsi_status=None, root=Mock(), refresh=Mock(), tick=Mock(), profile=None, matchend=None,
+                                show=Mock(), show_signal=SimpleNamespace(poll=lambda: False))
+        installed.Panel.tick(panel)
+        panel.show.assert_not_called()
+        panel.show_signal.poll = lambda: True
+        installed.Panel.tick(panel)
+        panel.show.assert_called_once_with()
 
     def test_tick_retries_unsent_match_end_only_when_linked(self):
         panel = SimpleNamespace(client=self.client, poll=Mock(), close_requested=False, idle=lambda: True, busy=False,
@@ -207,8 +218,34 @@ class PanelViewTest(unittest.TestCase):
         self.assertEqual(view["summary"], "Dota на связи — панель работает.")
 
     def test_missing_dota_is_said_plainly(self):
-        view = installed.panel_view(view_state(dota_ok=None))
-        self.assertEqual(view["steps"][1]["text"], "Dota 2 не найдена в библиотеках Steam.")
+        view = installed.panel_view(view_state(dota_ok=None, steam=True))
+        self.assertIn("Steam есть, но Dota 2 нет в его библиотеках", view["steps"][1]["text"])
+        self.assertIn("Хранилище", view["steps"][1]["text"])
+
+    def test_missing_steam_is_said_before_any_press(self):
+        """Чистая Windows без Steam: шаг Dota сразу (без нажатия «Настроить Dota») называет причину и шаг."""
+        for lang, cause, step in (("ru", "Steam не найден на этом ПК", "нажми «Настроить Dota»"),
+                                  ("en", "Steam wasn't found on this PC", "press “Set up Dota”")):
+            with self.subTest(lang=lang):
+                installed.i18n.set_lang(lang)
+                self.addCleanup(installed.i18n.set_lang, "ru")
+                text = installed.panel_view(view_state(dota_ok=None, steam=False))["steps"][1]["text"]
+                self.assertIn(cause, text)
+                self.assertIn(step, text)
+
+    def test_steam_found_needs_the_folder_not_just_the_registry(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertTrue(installed.steam_found([root]))
+            self.assertFalse(installed.steam_found([os.path.join(root, "нет")]))
+            self.assertFalse(installed.steam_found([]))
+
+    def test_window_fits_the_work_area(self):
+        area = (0, 0, 1024, 728)  # 1024×768 минус панель задач
+        self.assertEqual(installed.fit_window(600, 40, 50, area), (600, False, None))
+        height, scroll, top = installed.fit_window(900, 40, 50, area)
+        self.assertEqual((height, scroll, top), (688, True, 0))
+        self.assertEqual(installed.fit_window(600, 40, 200, area), (600, False, 88))  # низ ушёл за край — вверх
+        self.assertEqual(installed.fit_window(900, 40, 50, None), (900, False, None))
 
     def test_busy_account_disables_its_buttons_but_not_the_dashboard(self):
         view = installed.panel_view(view_state(profile=LINKED, busy=True, notes={"steam": "Запрашиваем код…"}))
@@ -267,13 +304,17 @@ class PanelWindowTest(unittest.TestCase):
         self.addCleanup(self.destroy)
         for target, name, value in ((installed, "dota_configured", lambda *a, **k: False),
                                     (installed, "read_dota_files", lambda *a, **k: FILES_BAD),
-                                    (installed.Panel, "run_account", lambda panel, action: self.actions.append(action))):
+                                    (installed.Panel, "run_account", lambda panel, action: self.actions.append(action)),
+                                    # своё имя события: не перехватить просьбу «покажи окно» у настоящего клиента
+                                    (installed.launcher, "ShowSignal", lambda real=launcher.ShowSignal: real(self.signal_name))):
             patcher = unittest.mock.patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
         self.actions = []
+        self.signal_name = "Local\\DotaImproveShowWindowPanelTest%d" % id(self)
         self.panel = installed.Panel(self.tk_root, self.client, lambda: self.idle)
         self.panel.notes = {}
+        self.panel.steam = True  # не зависеть от Steam на машине тестов
         self.panel.refresh()
 
     def destroy(self):
@@ -299,7 +340,12 @@ class PanelWindowTest(unittest.TestCase):
                                         r"\reports\dotaimprove-0.1.13-20261209-120000.txt — перетащи файл в форму."
                                         " Он же в буфере обмена."}),
                   dict(profile=LINKED, gsi_text=installed.WAITING, dota_ok=True,
-                       files={"flag": None, "mode": None, "legacy": []})]
+                       files={"flag": None, "mode": None, "legacy": []}),
+                  # самые длинные заметки шага Dota — подсказки «Dota не найдена»
+                  dict(profile=None, gsi_text=installed.WAITING, dota_ok=None,
+                       notes={"dota": installed.i18n.t("win.note.no_dota")}),
+                  dict(profile=None, gsi_text=installed.WAITING, dota_ok=None,
+                       notes={"dota": installed.i18n.t("win.note.no_steam")})]
         c = self.panel.canvas
         for n, attrs in enumerate(states):
             with self.subTest(state=n):
@@ -322,6 +368,16 @@ class PanelWindowTest(unittest.TestCase):
                 for x0, y0, x1, y1, action in self.panel.hits:
                     self.assertEqual(self.panel.hit((x0 + x1) / 2, (y0 + y1) / 2), action)
 
+    def test_window_without_steam_says_so_at_once(self):
+        """Окно открыто на ПК без Steam: «Steam не найден» видно сразу, «Настроить Dota» не нажимали."""
+        with unittest.mock.patch.object(installed, "steam_found", lambda *a, **k: False):
+            self.panel.steam = installed.steam_found()
+        self.panel.dota_ok = None
+        self.panel.refresh()
+        c = self.panel.canvas
+        texts = [c.itemcget(i, "text") for i in c.find_all() if c.type(i) == "text"]
+        self.assertTrue(any("Steam не найден на этом ПК" in t for t in texts), texts)
+
     def test_clicks_reach_actions_and_settings_are_saved_at_once(self):
         self.press("link")
         self.assertEqual(self.actions, ["profile", "link"])
@@ -337,6 +393,28 @@ class PanelWindowTest(unittest.TestCase):
         self.assertIsNone(self.panel.drawn["restart"])  # вернули как было: перезапуск не нужен
         self.assertEqual(self.panel.drawn["overlay_note"], "")
 
+    def press_setup_without_dota(self, roots):
+        with unittest.mock.patch.object(installed.gsi_setup, "steam_roots", lambda: roots):
+            self.press("setup")
+        self.panel.refresh()
+        return self.panel.drawn["steps"][1]["text"]
+
+    def test_setup_without_steam_tells_to_install_steam(self):
+        """Чистая Windows без Steam: нажатие не молчит, а говорит, что ставить; путь в реестре без папки — тоже «нет Steam»."""
+        for roots in ([], [str(self.root_dir / "removed-steam")]):
+            text = self.press_setup_without_dota(roots)
+            self.assertIn("Steam не найден", text)
+            self.assertIn("Настроить Dota", text)
+            self.assertIsNone(self.panel.dota_ok)
+
+    def test_setup_with_steam_but_no_dota_explains_libraries(self):
+        steam = self.root_dir / "Steam"
+        (steam / "steamapps").mkdir(parents=True)
+        text = self.press_setup_without_dota([str(steam)])
+        self.assertIn("ни в одной библиотеке Steam", text)
+        self.assertIn("Хранилище", text)
+        self.assertNotIn("Steam не найден", text)
+
     def test_restart_button_restarts_only_when_idle(self):
         self.press("font+")
         self.idle = False
@@ -346,3 +424,21 @@ class PanelWindowTest(unittest.TestCase):
         self.panel.refresh()
         self.press("restart")
         self.assertEqual(self.client.exit_code, launcher.RESTART)
+
+    def test_window_hidden_by_close_comes_back_on_second_launch(self):
+        """Крестик во время проверки обновлений прячет окно (withdraw); второй клик по ярлыку — событие лаунчера —
+        возвращает его, и закрытие отменяется: игрок передумал."""
+        self.client.checking = True
+        self.panel.close()
+        self.tk_root.update()
+        self.assertEqual(self.panel.window.state(), "withdrawn")
+        self.assertTrue(self.panel.close_requested)
+        self.assertTrue(launcher.ask_to_show(self.signal_name))
+        with unittest.mock.patch.object(self.panel.window, "focus_force"):  # фокус у игрока не отнимаем
+            self.panel.tick()
+        self.tk_root.update()
+        self.assertEqual(self.panel.window.state(), "normal")
+        self.assertFalse(self.panel.close_requested)
+        self.client.checking = False
+        self.panel.tick()  # проверка закончилась — окно не закрывается само
+        self.assertEqual(self.panel.window.state(), "normal")

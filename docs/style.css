@@ -481,16 +481,28 @@ span.draft-portrait.noimg { display: grid; place-items: center; color: var(--mut
 .btn { display: inline-block; padding: 8px 20px; border-radius: 8px; border: 1px solid var(--accent);
   background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .btn:hover { text-decoration: none; filter: brightness(1.08); }
-header.top .who { color: var(--muted); font-size: 14px; }
+/* длинное имя — многоточием, а не за край шапки */
+header.top .who { color: var(--muted); font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 header.top form.who { margin: 0; }
 header.top form.who button { font: inherit; font-size: 14px; padding: 4px 10px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--bg); color: var(--text); cursor: pointer; }
+header.top .cabinet { font-size: 14px; }
+header.top form.lang-switch { margin: 0 0 0 auto; }
+button.btn { font: inherit; font-weight: 600; cursor: pointer; }
+/* поле кода на /link: подпись над полем, поле во всю ширину, поле и кнопка не ниже 44 px */
+.code-form { max-width: 420px; }
+.code-form p { margin: 0 0 8px; }
+.code-form label { display: block; margin-bottom: 6px; }
+.code-form input { display: block; width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; font-size: 16px; }
+.code-form .btn, main form .btn { min-height: 44px; }
+.home-link a { display: inline-flex; align-items: center; min-height: 40px; }
 
 /* кабинет, шапка с аккаунтом, голосование на сервере */
 header.top .acct { margin-left: auto; display: flex; align-items: center; gap: 8px; min-width: 0; }
 header.top .acct a { display: inline-flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 10px;
   border: 1px solid var(--line); border-radius: var(--r); }
-header.top .acct a span { overflow-wrap: anywhere; }
+header.top .acct a span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* переключатель языка RU / EN: маленький, без золота */
 .lang-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
 .lang-btn { font: inherit; font-size: 12px; font-weight: 600; letter-spacing: .04em; padding: 4px 9px; border: 0;
@@ -542,6 +554,11 @@ select.pos-select { font: inherit; padding: 6px 10px; border-radius: 8px; border
 .gate-queue { font-size: 20px; font-weight: 600; }
 .gate .links { margin-top: 16px; }
 .gate .btn { margin: 0; }
+.gate-prep h2 { margin-bottom: 12px; }
+.prep-steps li { margin-bottom: 12px; }
+.prep-steps li p { margin: 4px 0 0; }
+.prep-steps .links { margin: 8px 0 0; }
+.gate-foot { justify-content: center; align-items: center; margin: 0 auto 8px; max-width: 600px; }
 .legal { max-width: 720px; margin: 0 auto; }
 .legal h1 { margin-bottom: 4px; }
 .legal section { margin-top: 24px; }
@@ -563,7 +580,10 @@ select.pos-select { font: inherit; padding: 6px 10px; border-radius: 8px; border
 .step-body p { margin: 0 0 8px; }
 .step-body .links { margin: 8px 0; }
 .step-body .btn { margin: 0; }
-.start code, .gate code { padding: 2px 6px; border-radius: 6px; background: var(--panel-2); font-size: 13px; user-select: all; }
+.step-body .prep-steps { margin: 0 0 8px; padding-left: 20px; }
+.start-steps .prep-steps li { padding: 0; border-top: 0; margin-bottom: 8px; }
+.data-del { margin-top: 16px; }
+.start code, .gate code { padding: 2px 6px; border-radius: 6px; background: var(--panel-2); font-size: 13px; user-select: all; white-space: nowrap; }
 .hero-build { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 8px; }
 .hero-build p { margin: 0; }
 .hero-build .row, .hero-build > p:last-child { flex-basis: 100%; }
@@ -575,3 +595,26 @@ select.pos-select { font: inherit; padding: 6px 10px; border-radius: 8px; border
 .patch-note { margin: -4px 0 12px; font-size: 13px; }
 .patch-note:empty { display: none; }
 .hero-build p:empty, .build-line p:empty { display: none; }
+
+/* тестовый вход без Steam (DT_DEV_LOGIN, только локальный сервер): полоса сверху, чтобы снимок не спутать с сайтом */
+.dev-login-bar { background: var(--loss); color: var(--bg); font-size: 13px; font-weight: 600; text-align: center;
+  padding: 4px var(--gap, 16px); }
+
+/* телефон: цели нажатия не меньше 40 px (язык, ссылки рядом с кнопками) */
+@media (max-width: 600px) {
+  .lang-btn { min-width: 44px; min-height: 40px; padding: 8px 12px; }
+  header.top .cabinet { display: inline-flex; align-items: center; min-height: 40px; }
+  .panel .links a:not(.btn), .gate-foot a, .gate-foot button { display: inline-flex; align-items: center; min-height: 40px; }
+  #top .menu-btn, #top .detail-toggle, header.top .acct a { align-items: center; min-height: 40px; }
+  .links button, form.who button, .keyform button, .choice button { min-height: 40px; }
+  #foot .links a, .foot-dev summary { display: inline-flex; align-items: center; min-height: 40px; }
+}
+/* служебные страницы сервера (/admin): классы вместо style= — CSP страниц сервера запрещает инлайн-стили */
+.adm { margin-top: 16px; overflow-x: auto; }
+.adm-h { margin-top: 24px; }
+.adm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+.adm-ava { vertical-align: middle; border-radius: 4px; }
+.adm-ava-lg { border-radius: 8px; float: left; margin-right: 16px; }
+.adm-wrap { white-space: normal; }
+.adm-note { width: 100%; }
+.adm-inline { display: inline; }

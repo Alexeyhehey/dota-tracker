@@ -48,13 +48,15 @@ def openid_params(base, **over):
 
 
 class ServerCase(unittest.TestCase):
+    ENV = {}  # добавка к окружению сервера (например DT_DEV_LOGIN в test_dev_login)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.logs = []
         self.opener = FakeOpener()
         cfg = app.config({"DT_PORT": "0", "DT_DB": os.path.join(self.tmp.name, "t.db"),
-                          "DT_ADMIN_STEAM_IDS": str(STEAM_ID)})
+                          "DT_ADMIN_STEAM_IDS": str(STEAM_ID), **self.ENV})
         self.srv = app.make_server(cfg, self.opener, self.logs.append)
         self.port = self.srv.server_address[1]
         cfg.base_url = self.base = f"http://127.0.0.1:{self.port}"
@@ -122,7 +124,7 @@ class TestBind(unittest.TestCase):
                 c = http.client.HTTPConnection("::1", srv.server_address[1], timeout=5)
                 c.request("GET", "/healthz")
                 r = c.getresponse()
-                self.assertEqual((r.status, r.read()), (200, b"ok queued=0\n"))
+                self.assertEqual((r.status, r.read()), (200, b"ok\n"))
                 c.close()
             finally:
                 srv.shutdown()
@@ -369,7 +371,7 @@ class TestSession(ServerCase):
 
     def test_healthz(self):
         jobs.enqueue(self.db, "sync", "1")
-        self.assertEqual(self.req("/healthz")[2], b"ok queued=1\n")
+        self.assertEqual(self.req("/healthz")[2], b"ok\n")  # длину очереди снаружи не раскрываем (аудит, находка 10)
         echo = self.req("/healthz?headers=1", headers={"X-Forwarded-For": "203.0.113.7"})[2].decode()
         self.assertIn("X-Forwarded-For: 203.0.113.7", echo)  # только свои заголовки запросившего
         self.assertIn("peer: 127.0.0.1", echo)
@@ -385,6 +387,27 @@ class TestStatic(ServerCase):
         self.assertEqual(self.req("/app.js")[1].getheader("Content-Type").split(";")[0], "text/javascript")
         self.assertEqual(self.req("/nope.js")[0], 404)
         self.assertEqual(self.req("/data")[0], 404)  # каталог
+
+    def test_not_found_page(self):
+        """404 страницы — простая страница со ссылкой на главную (ru/en); данные и API — прежний текст. Закрытый
+        профиль отвечает тем же телом, что несуществующий."""
+        for lang, words in (("ru", "Страница не найдена"), ("en", "Page not found")):
+            status, r, body = self.req("/no-such-page", headers={"Accept-Language": lang})
+            page = body.decode()
+            self.assertEqual(status, 404)
+            self.assertTrue(r.getheader("Content-Type").startswith("text/html"))
+            self.assertIn('<html lang="%s">' % lang, page)
+            self.assertIn(words, page)
+            self.assertIn('<a href="/">', page)
+        for path in ("/nope.js", "/api/nope", "/catalog/v1/index.json", "/u/123/data/x.json"):
+            self.assertEqual(self.req(path)[2], b"not found\n", path)
+        missing = self.req("/u/424242/")
+        sid = self.login()
+        aid = self.db.execute("SELECT account_id FROM users").fetchone()[0]
+        self.db.execute("UPDATE users SET visibility='private'")
+        hidden = self.req("/u/%d/" % aid)
+        self.assertEqual((hidden[0], hidden[2]), (missing[0], missing[2]))
+        self.assertEqual(self.req("/u/%d/" % aid, headers={"Cookie": "sid=" + sid})[0], 200)
 
     def test_no_escape(self):
         secret = os.path.join(app.ROOT, "README.md")
@@ -757,14 +780,14 @@ class TestAccount(ServerCase):
         self.assertIn('href="' + app.SETUP_URL + '"', landing)
         self.assertIn("общедоступную историю матчей", landing)
         self.assertIn('class="btn-quiet" href="' + app.SETUP_URL, landing)
-        self.assertNotIn("Вы вошли как", landing)
+        self.assertNotIn("Ты в аккаунте", landing)
         self.db.execute("UPDATE users SET name=?", ("<script>x</script>",))
         page = self.req("/link", headers=self.h)[2].decode()
-        self.assertIn("Вы вошли как &lt;script&gt;x&lt;/script&gt;", page)
+        self.assertIn("Ты в аккаунте &lt;script&gt;x&lt;/script&gt;", page)
         self.assertNotIn("<script>", page)
         self.assertIn('action="/api/logout"', page)
         self.db.execute("UPDATE users SET name=NULL")
-        self.assertIn("Вы вошли как %d" % self.aid, self.req("/link", headers=self.h)[2].decode())
+        self.assertIn("Ты в аккаунте %d" % self.aid, self.req("/link", headers=self.h)[2].decode())
 
     def test_landing_language_follows_cookie_then_browser(self):
         ru = self.req("/", headers={})[2].decode()
@@ -981,6 +1004,42 @@ class TestAccount(ServerCase):
             f.write(b"<html>")
         self.assertNotIn("match-ru", landing.page("ru", self.base, None, site))
 
+    def test_landing_says_beta_seats_from_the_same_setting_as_server(self):
+        from server import landing
+        site = self.srv.cfg.site
+        # строка у входа — из того же beta.json "open", что решает сервер (beta.grant), а не хардкодом
+        closed = landing.page("ru", self.base, None, site, beta_open=False)
+        self.assertEqual(closed.count("Бета сейчас по приглашениям"), 2)  # у первой и у второй кнопки входа
+        self.assertNotIn("Мест в бете немного", closed)
+        opened = landing.page("en", self.base, None, site, beta_open=True)
+        self.assertIn("Beta seats are limited", opened)
+        self.assertNotIn("invite-only", opened)
+        with patch.object(beta, "settings", return_value=dict(beta.DEFAULTS, open=True)):
+            self.assertIn("Мест в бете немного", landing.page("ru", self.base, None, site))
+        with patch.object(beta, "settings", return_value=dict(beta.DEFAULTS, open=False)):
+            self.assertIn("Бета сейчас по приглашениям", self.req("/")[2].decode())
+
+    def test_landing_install_steps_next_to_download(self):
+        import html as htmlmod
+        from server import landing
+        from tracker import i18n
+        with open(os.path.join(self.srv.cfg.site, "app.js"), encoding="utf-8") as f:
+            app_js = f.read()
+        # оба окна Windows: синее SmartScreen и «Предупреждение системы безопасности» с кнопкой «Запустить»
+        for lang, smart in (("ru", "Подробнее"), ("ru", "«Запустить»"), ("en", "More info"), ("en", "“Run”")):
+            page = landing.page(lang, self.base, None, self.srv.cfg.site)
+            block = re.search(r'<details class="install"><summary>[^<]+</summary><ol>(.*?)</ol></details>', page)
+            self.assertIsNotNone(block, lang)
+            self.assertLess(page.index(landing.SETUP_URL), block.start())  # сразу под кнопкой скачивания
+            steps = re.findall(r"<li>(.*?)</li>", block.group(1))
+            self.assertEqual(len(steps), 4)
+            self.assertIn("DotaImprove-Setup.cmd", steps[0])
+            # подсказка о предупреждениях — та же строка, что в кабинете (start.smart из app.js), без копии в texts
+            self.assertIn(smart, steps[2])
+            self.assertIn(json.dumps(htmlmod.unescape(steps[2]), ensure_ascii=False), app_js)
+            # имя кнопки — как в окне клиента
+            self.assertIn({"ru": i18n.RU, "en": i18n.EN}[lang]["win.steam.signin"], htmlmod.unescape(steps[3]))
+
     def test_webp_size_reads_all_header_kinds(self):
         from server import landing
         vp8x = b"RIFF\0\0\0\0WEBPVP8X" + b"\0" * 8 + (1759).to_bytes(3, "little") + (989).to_bytes(3, "little")
@@ -1007,12 +1066,113 @@ class TestAccount(ServerCase):
         page = self.req("/link", headers={**self.h, "Accept-Language": "ru"})[2].decode()
         self.assertIn("Signed in as", page)
         self.assertIn("Sign out", page)
-        self.assertIn("Code from the app:", page)
+        self.assertIn('<label for="code">Code from the app</label>', page)
         self.assertNotRegex(page, "[а-яё]")
         # владелец без снимка получает каркас сайта (test_beta); серверную страницу видит гость — на его языке
         waiting = self.req(f"/u/{self.aid}/", headers={"Accept-Language": "en"})[2].decode()
         self.assertIn("Importing your matches from OpenDota", waiting)
         self.assertNotRegex(waiting, "[а-яё]")
+
+    def approve_form(self, code):
+        h = {**self.h, "Origin": self.base, "Content-Type": "application/x-www-form-urlencoded"}
+        return self.req("/api/device/approve", "POST", h, urllib.parse.urlencode({"code": code}))
+
+    def test_link_code_field_labelled_and_keeps_input(self):
+        """Поле кода: подпись <label for>, без автозаполнения, подсказка формата, шрифт 16 px через стили (иначе iOS
+        приближает страницу; style= запрещён CSP). Форма шлёт POST прямо на подтверждение. Неверный код: ошибка
+        role="alert" цветом проигрыша, введённое в форму остаётся в поле (экранированным)."""
+        page = self.req("/link", headers=self.h)[2].decode()
+        self.assertIn('<label for="code">Код из приложения</label>', page)
+        self.assertIn('<form class="code-form" method="post" action="/api/device/approve">', page)
+        field = re.search(r"<input [^>]*>", page).group(0)
+        for attr in ('id="code"', 'name="code"', 'autocomplete="off"', 'placeholder="XXXX-XXXX"',
+                     'aria-describedby="code-hint code-warn"', 'value=""'):
+            self.assertIn(attr, field)
+        self.assertNotIn("style=", page)
+        with open(os.path.join(app.ROOT, "docs", "style.css"), encoding="utf-8") as f:
+            self.assertRegex(f.read(), r"\.code-form input \{[^}]*font-size: 16px")
+        self.assertIn('id="code-hint">8 знаков', page)
+        self.assertNotIn('role="alert"', page)
+        status, _, body = self.approve_form('ZZZZ-"<9')
+        page = body.decode()
+        self.assertEqual(status, 410)
+        self.assertIn('<p class="loss" role="alert" id="code-err">Код устарел или не найден.', page)
+        field = re.search(r"<input [^>]*>", page).group(0)
+        self.assertIn('value="ZZZZ-&quot;&lt;9"', field)
+        self.assertIn('aria-describedby="code-hint code-warn code-err"', field)
+        self.assertNotIn('class="muted">Код устарел', page)
+
+    def test_link_empty_code_shows_alert(self):
+        """Пустая отправка формы: та же ошибка role="alert", что у неверного кода, а не немая перезагрузка;
+        поле required — пустую форму браузер не отправит вовсе. Заход на /link (с ?code= или без) ошибки не
+        показывает: код из адреса не используется."""
+        for q in ("/link", "/link?code=", "/link?code=ZZZZ-ZZZZ"):
+            page = self.req(q, headers=self.h)[2].decode()
+            self.assertIn(" required ", re.search(r"<input [^>]*>", page).group(0))
+            self.assertNotIn('role="alert"', page, q)
+        for code in ("", " "):
+            status, _, body = self.approve_form(code)
+            page = body.decode()
+            self.assertEqual(status, 400)
+            self.assertIn('<p class="loss" role="alert" id="code-err">Введи код из окна приложения', page, code)
+            field = re.search(r"<input [^>]*>", page).group(0)
+            self.assertIn('aria-describedby="code-hint code-warn code-err"', field)
+            self.assertIn('aria-invalid="true"', field)
+
+    def test_server_pages_have_meaningful_titles(self):
+        """Заголовок вкладки служебной страницы — смысловой, на языке страницы, а не просто «DotaImprove»."""
+        self.assertIn("<title>Привязать клиент — DotaImprove</title>", self.req("/link", headers=self.h)[2].decode())
+        self.assertIn("<title>Привязать клиент — DotaImprove</title>", self.req("/link")[2].decode())
+        self.db.execute("UPDATE users SET lang='en'")
+        self.assertIn("<title>Link the client — DotaImprove</title>", self.req("/link", headers=self.h)[2].decode())
+        self.assertIn("<title>Page not found — DotaImprove</title>",
+                      self.req("/nosuch.html", headers={"Accept-Language": "en"})[2].decode())
+        self.assertIn("<title>Страница не найдена — DotaImprove</title>",
+                      self.req("/nosuch.html", headers={"Accept-Language": "ru"})[2].decode())
+
+    def test_server_page_language_switch(self):
+        """RU/EN на служебных страницах: форма POST /api/lang ставит ту же cookie lang, что переключатель сайта,
+        у вошедшего меняет язык аккаунта и возвращает на ту же страницу; чужой адрес возврата — на главную."""
+        page = self.req("/link?code=AB", headers=self.h)[2].decode()
+        form = re.search(r'<form class="lang-switch"[^>]*>.*?</form>', page).group(0)
+        self.assertIn('action="/api/lang?back=%2Flink"', form)  # код из адреса не носим дальше
+        self.assertIn('value="ru" lang="ru" aria-pressed="true">RU', form)
+        self.assertIn('value="en" lang="en" aria-pressed="false">EN', form)
+        self.assertIn('<a class="cabinet" href="/u/%d/">Кабинет</a>' % self.aid, page)
+        self.assertNotIn('class="cabinet"', self.req("/link")[2].decode())  # гостю кабинета нет
+        self.assertIn('class="lang-switch"', self.req("/link")[2].decode())
+        form_h = {**self.h, "Content-Type": "application/x-www-form-urlencoded"}
+        status, r, _ = self.req("/api/lang?back=%2Flink%3Fcode%3DAB", "POST", form_h, "lang=en")
+        self.assertEqual((status, r.getheader("Location")), (303, "/link?code=AB"))
+        self.assertIn("lang=en;", r.getheader("Set-Cookie"))
+        self.assertNotIn("HttpOnly", r.getheader("Set-Cookie"))  # её перезаписывает и переключатель сайта
+        self.assertEqual(self.db.execute("SELECT lang FROM users").fetchone()[0], "en")
+        self.assertIn("Link the client", self.req("/link", headers=self.h)[2].decode())
+        # гость: только cookie; адрес возврата — только путь этого сайта
+        guest_h = {"Origin": self.base, "Content-Type": "application/x-www-form-urlencoded"}
+        for back in ("//evil.example/x", "/\\evil.example", "https://evil.example/", ""):
+            status, r, _ = self.req("/api/lang?" + urllib.parse.urlencode({"back": back}), "POST", guest_h, "lang=ru")
+            self.assertEqual((status, r.getheader("Location")), (303, "/"), back)
+        self.assertEqual(self.req("/api/lang", "POST", form_h, "lang=de")[0], 400)
+        self.assertEqual(self.req("/api/lang", "POST", {"Cookie": "sid=" + self.sid,
+                                  "Content-Type": "application/x-www-form-urlencoded"}, "lang=ru")[0], 403)
+        self.assertEqual(self.db.execute("SELECT lang FROM users").fetchone()[0], "en")
+        # 404 одинакова для любого адреса: переключатель без back, возврат — по Referer этого же сайта
+        guest = self.req("/nosuch.html", headers={"Cookie": "lang=en", "Accept-Language": "ru"})[2].decode()
+        self.assertIn('<form class="lang-switch" method="post" action="/api/lang" ', guest)
+        self.assertIn("Page not found", guest)
+        for ref, where in ((self.base + "/nosuch.html", "/nosuch.html"), ("https://evil.example/x", "/")):
+            r = self.req("/api/lang", "POST", {**guest_h, "Referer": ref}, "lang=ru")[1]
+            self.assertEqual(r.getheader("Location"), where, ref)
+
+    def test_server_pages_speak_informally_and_link_home(self):
+        """Тексты страниц сервера по-русски на «ты», как весь сайт; на каждой служебной странице есть ссылка на главную."""
+        from server import texts
+        formal = re.compile(r"(?i)\b(вы|вас|вам|ваш\w*)\b|\w+(ите|йте|ьте)\b")
+        for key, text in texts.STRINGS["ru"].items():
+            self.assertNotRegex(text, formal, key)
+        for path, headers in (("/link", self.h), ("/link", {}), ("/nosuch.html", {})):
+            self.assertEqual(self.req(path, headers=headers)[2].decode().count('<a href="/">'), 1, path)
 
     def test_new_account_gets_language_from_browser(self):
         self.db.execute("DELETE FROM users")

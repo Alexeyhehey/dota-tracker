@@ -16,6 +16,9 @@ _lang = "ru"
 RU = {
     # ---- окно клиента ----
     "win.waiting": "Ждём данные игры",
+    "launch.running": "DotaImprove уже запущен, но его окно не найдено. Подождите несколько секунд и откройте "
+                      "ярлык снова.",
+    "launch.failed": "Не удалось запустить приложение. Подробности: {log}",
     "win.restart_note": "Сохранено. Изменения применятся после перезапуска DotaImprove.",
     "win.tip.overlay": "Счётчик FPS поверх полосы героев закрывает портреты — перенесите его вниз экрана "
                        "(MSI Afterburner / RivaTuner, Steam, NVIDIA).",
@@ -28,7 +31,8 @@ RU = {
     "win.steam.unlink": "Отвязать",
     "win.steam.signin": "Войти через Steam",
     "win.dota.ok": "Связь настроена. В параметрах запуска Dota должен стоять -gamestateintegration.",
-    "win.dota.none": "Dota 2 не найдена в библиотеках Steam.",
+    "win.dota.none": "Steam есть, но Dota 2 нет в его библиотеках — установи её в Steam (или добавь её папку: Настройки → Хранилище), запусти один раз и нажми «Настроить Dota».",
+    "win.dota.no_steam": "Steam не найден на этом ПК — установи Steam и Dota 2, запусти Dota один раз, затем нажми «Настроить Dota».",
     "win.dota.todo": "Один раз запиши настройки связи в папку Dota.",
     "win.dota.fix": "Связь записана. Осталось поправить красные строки ниже.",
     "win.dota.again": "Настроить заново",
@@ -58,6 +62,8 @@ RU = {
     "win.note.code_req": "Запрашиваем код устройства…",
     "win.note.written": "Настройки записаны. Добавь -gamestateintegration и перезапусти Dota.",
     "win.note.setup_fail": "Не удалось настроить связь. {exc}",
+    "win.note.no_steam": "Steam не найден на этом компьютере: клиент ищет его в реестре Windows, а Dota 2 — в библиотеках Steam. Установи Steam и Dota 2, запусти Dota один раз через Steam и нажми «Настроить Dota» снова.",
+    "win.note.no_dota": "Dota 2 не найдена ни в одной библиотеке Steam. Не установлена — установи её в Steam и нажми «Настроить Dota» снова. Стоит в другой папке — добавь эту папку в Steam (Настройки → Хранилище), запусти Dota один раз через Steam и нажми снова.",
     "win.note.range": "Размер панели от 8 до 40, непрозрачность от 20 до 100 %.",
     "win.note.save_fail": "Не удалось сохранить настройки. Попробуй ещё раз.",
     "win.note.checking": "проверяем обновления…",
@@ -66,6 +72,9 @@ RU = {
     "win.note.latest": "новой версии нет",
     "win.match.sent": "Матч {id} отправлен на разбор",
     "win.match.wait": "Матч {id} ждёт сети",
+    "win.match.seat": "Матч {id} не разобран: бета по приглашениям, ты в очереди",
+    "win.match.consent": "Матч {id} не разобран: прими условия на сайте",
+    "win.match.skipped": "Матч {id} получен, но сервер не поставил его на разбор",
     "err.foreign": "Файл {path} уже есть и сделан не нами, поэтому я его не трогаю.",
     "err.keyvalues": "Не удалось прочитать файл настроек Steam.",
     "err.token": "Ключ связи с игрой повреждён.",
@@ -237,6 +246,9 @@ RU = {
 EN = {
     # ---- window ----
     "win.waiting": "Waiting for game data",
+    "launch.running": "DotaImprove is already running, but its window was not found. Wait a few seconds and "
+                      "open the shortcut again.",
+    "launch.failed": "Could not start the app. Details: {log}",
     "win.restart_note": "Saved. The changes apply after DotaImprove restarts.",
     "win.tip.overlay": "An FPS counter over the hero bar covers the portraits — move it to the bottom of the screen "
                        "(MSI Afterburner / RivaTuner, Steam, NVIDIA).",
@@ -249,7 +261,8 @@ EN = {
     "win.steam.unlink": "Unlink",
     "win.steam.signin": "Sign in with Steam",
     "win.dota.ok": "Connection is set up. Dota's launch options must include -gamestateintegration.",
-    "win.dota.none": "Dota 2 wasn't found in your Steam libraries.",
+    "win.dota.none": "Steam is here, but Dota 2 isn't in its libraries — install it in Steam (or add its folder: Settings → Storage), launch it once, then press “Set up Dota”.",
+    "win.dota.no_steam": "Steam wasn't found on this PC — install Steam and Dota 2, launch Dota once, then press “Set up Dota”.",
     "win.dota.todo": "Write the connection settings into the Dota folder once.",
     "win.dota.fix": "The connection is written. Fix the red lines below.",
     "win.dota.again": "Set up again",
@@ -279,6 +292,8 @@ EN = {
     "win.note.code_req": "Requesting a device code…",
     "win.note.written": "Settings written. Add -gamestateintegration and restart Dota.",
     "win.note.setup_fail": "Couldn't set up the connection. {exc}",
+    "win.note.no_steam": "Steam wasn't found on this PC: the client looks for it in the Windows registry and for Dota 2 in your Steam libraries. Install Steam and Dota 2, launch Dota once through Steam, then press “Set up Dota” again.",
+    "win.note.no_dota": "Dota 2 wasn't found in any of your Steam libraries. Not installed — install it in Steam and press “Set up Dota” again. Installed in another folder — add that folder in Steam (Settings → Storage), launch Dota once through Steam and press again.",
     "win.note.range": "Panel size must be 8–40 and opacity 20–100%.",
     "win.note.save_fail": "Couldn't save the settings. Try again.",
     "win.note.checking": "checking for updates…",
@@ -287,6 +302,9 @@ EN = {
     "win.note.latest": "no new version",
     "win.match.sent": "Match {id} sent for analysis",
     "win.match.wait": "Match {id} is waiting for the network",
+    "win.match.seat": "Match {id} not analysed: the beta is invite-only, you're in the queue",
+    "win.match.consent": "Match {id} not analysed: accept the terms on the site",
+    "win.match.skipped": "Match {id} received, but the server didn't queue it for analysis",
     "err.foreign": "The file {path} already exists and wasn't made by us, so I'm leaving it alone.",
     "err.keyvalues": "Couldn't read the Steam settings file.",
     "err.token": "The game connection key is damaged.",

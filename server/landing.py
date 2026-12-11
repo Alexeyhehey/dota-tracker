@@ -15,7 +15,7 @@ import re
 import struct
 import urllib.parse
 
-from . import accounts, pipeline, texts
+from . import accounts, beta, pipeline, texts
 
 REPO = "https://github.com/Alexeyhehey/dota-tracker"
 SETUP_URL = REPO + "/releases/download/stable/DotaImprove-Setup.cmd"
@@ -30,8 +30,20 @@ def _style_href():
         return "/" + re.search(r'href="(style\.css\?v=\d+)"', f.read()).group(1)
 
 
+def _site_text(key):
+    """Строка из словарей docs/app.js — {"ru": …, "en": …} (словарь ru в файле первый, en — второй). Подсказка об
+    установщике одна на кабинет и главную: правят её в app.js, главная подхватывает при запуске сервера."""
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "app.js")
+    with open(path, encoding="utf-8") as f:
+        found = re.findall(r'^  "%s": ("(?:[^"\\]|\\.)*"),$' % re.escape(key), f.read(), re.M)
+    if len(found) != 2:
+        raise ValueError("app.js: %s найдено %d раз, ждём 2 (ru и en)" % (key, len(found)))
+    return dict(zip(texts.LANGS, (json.loads(s) for s in found)))
+
+
 STYLE = _style_href()
-CSS = STYLE, "/landing.css?v=7"
+CSS = STYLE, "/landing.css?v=9"
+SMART = _site_text("start.smart")  # браузер и SmartScreen ругаются на .cmd без подписи — что нажать
 OG_LOCALE = {"ru": "ru_RU", "en": "en_US"}
 
 # Матч владельца 149662075 на снимках главной: Spectre, поражение 04.12 5/8/22 — тренер нашёл ошибки (8 смертей, у врага
@@ -158,12 +170,26 @@ def head(lang, base):
   <link rel="stylesheet" href="{CSS[1]}">"""
 
 
-def page(lang, base, url, site, src=""):
-    """Главная на языке lang; url — адрес настоящего разбора (или None), site — папка docs/ со снимками;
-    src — источник захода (crm.source_of: utm:… / ref:…): едет в ссылке входа, чтобы записать источник
-    регистрации без cookie."""
+def install(lang):
+    """«Как установить» у кнопки скачивания: раскрывается без скрипта (<details>, на главной script-src 'none').
+    Третий шаг — та же подсказка о предупреждениях браузера и Windows, что в кабинете (start.smart из app.js)."""
     def t(key):
         return texts.tr(lang, key)
+    steps = (t("landing.install.1"), t("landing.install.2"), html.escape(SMART[lang]), t("landing.install.4"))
+    items = "".join("<li>%s</li>" % s for s in steps)
+    return f'<details class="install"><summary>{t("landing.install")}</summary><ol>{items}</ol></details>'
+
+
+def page(lang, base, url, site, src="", beta_open=None):
+    """Главная на языке lang; url — адрес настоящего разбора (или None), site — папка docs/ со снимками;
+    src — источник захода (crm.source_of: utm:… / ref:…): едет в ссылке входа, чтобы записать источник
+    регистрации без cookie. beta_open — набор в бету открыт (beta.json "open"; None — прочитать файл): строка у
+    входа честно говорит, что без места игрок попадёт в лист ожидания."""
+    def t(key):
+        return texts.tr(lang, key)
+    if beta_open is None:
+        beta_open = beta.settings()["open"]
+    seats = '<p class="landing-need">%s</p>' % t("landing.beta.open" if beta_open else "landing.beta.closed")
     auth = "/auth/steam?lang=%s" % lang + ("&amp;src=" + html.escape(urllib.parse.quote(src, safe=":")) if src else "")
     current = ' aria-current="page"'
     switch = "".join('<a href="%s" hreflang="%s" lang="%s"%s>%s</a>' % (
@@ -199,6 +225,7 @@ def page(lang, base, url, site, src=""):
         {look}
       </div>
       <p class="landing-need">{t("landing.need")}</p>
+      {seats}
     </div>
     {game}
   </section>
@@ -213,6 +240,7 @@ def page(lang, base, url, site, src=""):
       <span class="muted">{t("landing.borderless")}</span>
       <a href="{REPO}">{t("landing.code")}</a>
     </div>
+    {install(lang)}
   </section>
   <section class="landing-show" aria-labelledby="after-title">
     <div class="show-head">
@@ -226,6 +254,7 @@ def page(lang, base, url, site, src=""):
     <h2 id="steps-title">{t("landing.steps")}</h2>
     <ol>{steps}</ol>
     <div class="landing-actions">{login}</div>
+    {seats}
     <p class="landing-need">{t("landing.public")}</p>
   </section>
 </main>

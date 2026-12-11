@@ -4,6 +4,7 @@
   "new_per_day": 8,
   "open": false,
   "opendota_day": 2200,
+  "account_day_share": 0.05,
   "manifest": "https://github.com/Alexeyhehey/dota-tracker/releases/download/stable/manifest.json",
   "payload_url": "https://github.com/Alexeyhehey/dota-tracker/releases/download/stable/dota-tracker-{version}.zip",
   "zip_url": "https://github.com/Alexeyhehey/dota-tracker/releases/download/stable/DotaImprove-{version}-Windows.zip",

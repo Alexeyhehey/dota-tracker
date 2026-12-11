@@ -12,6 +12,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from version import VERSION  # noqa: E402
 
 MAX_SIZE = 100 * 1024 * 1024
+DAY = 24 * 60 * 60
+# Срок жизни манифеста: release_sign выпускает на 30 дней. Больше 60 — не наш выпуск (или украденный ключ,
+# которым хотят подписать «вечный» манифест), такой не принимаем.
+MAX_LIFETIME = 60 * DAY
+# Часы игрока могут отставать: манифест «из будущего» терпим не дальше суток.
+MAX_CLOCK_SKEW = DAY
 
 
 def parse_version(text):
@@ -59,8 +65,10 @@ def parse(raw):
     if m.get("schema") != 1:
         raise ValueError(f"неизвестная schema: {m.get('schema')!r}")
     _int(m, "seq", 0, 2 ** 63, "")
-    _ts(m.get("issued"), "issued")
-    _ts(m.get("expires"), "expires")
+    issued = _ts(m.get("issued"), "issued")
+    expires = _ts(m.get("expires"), "expires")
+    if not issued < expires <= issued + MAX_LIFETIME:
+        raise ValueError(f"expires: срок манифеста — от 1 с до {MAX_LIFETIME // DAY} суток после issued")
     flags = m.get("flags", {})
     if not isinstance(flags, dict) or not all(type(v) is bool for v in flags.values()):
         raise ValueError("flags: нужен словарь булевых")
@@ -87,9 +95,16 @@ def bucket(install_id, version):
     return int(sha256((install_id + version).encode()).hexdigest()[:8], 16) % 100
 
 
+def from_future(manifest, now):
+    """Манифест выпущен больше чем на сутки позже now: часы подделаны или манифест подписан «впрок»."""
+    return _ts(manifest["issued"], "issued") > now + MAX_CLOCK_SKEW
+
+
 def decide(manifest, state, channel, now, current=VERSION):
     """Цель обновления {"version", "sha256", "size", "urls"} или None."""
     if manifest["seq"] < state.get("max_seq", 0) or now >= _ts(manifest["expires"], "expires"):
+        return None
+    if from_future(manifest, now):
         return None
     ch = manifest["channels"].get(channel)
     if ch is None:

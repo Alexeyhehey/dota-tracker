@@ -1,5 +1,6 @@
 """python -m server: HTTP-сервер, один рабочий поток очереди и планировщик опроса игроков."""
 import os
+import sys
 import threading
 
 from . import app, db as dbm, jobs, pipeline, usage
@@ -22,8 +23,13 @@ def scheduler(cfg, stop):
 
 def main():
     cfg = app.config()
-    os.makedirs(cfg.data, exist_ok=True)
-    srv = app.make_server(cfg)
+    try:  # тестовый вход без Steam — только на этой машине; make_server проверяет то же самое ещё раз
+        app.dev_login_guard(cfg)
+        os.makedirs(cfg.data, exist_ok=True)
+        srv = app.make_server(cfg)
+    except app.DevLoginRefused as e:
+        print("отказ старта:", e, file=sys.stderr, flush=True)
+        sys.exit(2)
     db = dbm.connect(cfg.db)
     try:
         pipeline.orphan_counts(cfg, db)  # счётчики OpenDota от задачи, прерванной прошлым остановом

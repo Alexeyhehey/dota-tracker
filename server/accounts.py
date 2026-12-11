@@ -286,7 +286,8 @@ def purge(cfg, db, account_id, run=None, now=None):
         os.unlink(export_path(cfg, account_id))
     except FileNotFoundError:
         pass
-    limit_keys = ["sync:%d" % account_id, "export:%d" % account_id] + [
+    limit_keys = ["sync:%d" % account_id, "export:%d" % account_id, "match_end:%d" % account_id,
+                  "sync_day:%d" % account_id] + [
         "match_end:" + r[0][:16] for r in db.execute("SELECT token_hash FROM devices WHERE user_id=?", (user["id"],))]
     db.execute("BEGIN IMMEDIATE")
     try:

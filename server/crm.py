@@ -143,6 +143,14 @@ def referrer(referer, own_host):
     return host
 
 
+def short_host(host, limit=40):
+    """Домен для гостевой статистики: не длиннее limit — левые метки отбрасываются (sub.sub.example.com →
+    example.com), одна метка длиннее — ''. Иначе каждый выдуманный длинный поддомен — своя строка навсегда."""
+    while len(host) > limit and "." in host:
+        host = host.split(".", 1)[1]
+    return host if len(host) <= limit else ""
+
+
 def utm_of(query):
     v = urllib.parse.parse_qs(query or "").get("utm_source", [""])[0]
     return v.lower() if UTM.fullmatch(v) else ""
@@ -208,7 +216,7 @@ def count_visit(db, sec, addr, ua, referer, query, own_host, now=None):
     day, salt = _salt(db, now // DAY)
     db.execute("INSERT INTO visits(day, hash, section, ref, utm, n) VALUES (?, ?, ?, ?, ?, 1) "
                "ON CONFLICT(day, hash, section) DO UPDATE SET n = visits.n + 1",
-               (day, visit_key(salt, addr, ua), sec, referrer(referer, own_host), utm_of(query)))
+               (day, visit_key(salt, addr, ua), sec, short_host(referrer(referer, own_host)), utm_of(query)))
 
 
 def _rollover(db, today):

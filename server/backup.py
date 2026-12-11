@@ -159,6 +159,10 @@ def make(cfg, db=None, key=None, run=None, now=None, env=os.environ, disk_usage=
                 if copy.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='visits'").fetchone():
                     copy.execute("DELETE FROM visits")
                 copy.execute("DELETE FROM kv WHERE key='visit_salt'")
+                # ключи лимитов по адресу (HMAC) живут до конца окна, коды устройств — 10 мин: в копию на 7 дней не идут
+                for table in ("limits", "device_codes"):
+                    if copy.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+                        copy.execute("DELETE FROM " + table)  # имя из константы выше
             finally:
                 copy.close()
         _write(path + ".tmp", path, vacuum)

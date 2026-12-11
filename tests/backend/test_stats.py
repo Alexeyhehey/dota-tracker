@@ -448,10 +448,13 @@ class TestAdmin(ServerCase):
 
     def test_admin_page_and_access(self):
         self.assertEqual(self.req("/admin")[0], 404)
-        self.srv.cfg.admins = set()
+        admins, self.srv.cfg.admins = self.srv.cfg.admins, set()
         sid = self.login()
         self.assertEqual(self.req("/admin", headers={"Cookie": "sid=" + sid})[0], 404)  # обычный игрок
         self.db.execute("UPDATE users SET role='admin'")
+        # роль в базе без Steam ID в DT_ADMIN_STEAM_IDS не действует (аудит, находка 11)
+        self.assertEqual(self.req("/admin", headers={"Cookie": "sid=" + sid})[0], 404)
+        self.srv.cfg.admins = admins
         self.seed()
         status, _, body = self.req("/admin", headers={"Cookie": "sid=" + sid})
         page = body.decode()

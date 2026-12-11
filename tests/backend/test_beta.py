@@ -523,7 +523,28 @@ class TestBetaApi(ServerCase):
         self.assertIn("Max-Age=%d" % app.JOIN_TTL, cookie)
         sid = self.enter(cookie="; join=" + code)
         self.assertEqual(self.me(sid)["beta"], {"seat": True, "queue": None})
-        self.assertEqual(self.req("/join/short")[0], 404)  # не код — обычная статика
+        self.assertEqual(self.req("/join/short")[0], 404)  # не код — «приглашение не найдено» (test_join_bad_code_explains)
+
+    def test_join_bad_code_explains(self):
+        """Неизвестный или погашенный другим код: 404 с понятным текстом и ссылкой на главную, cookie join не ставится.
+        Свой погашенный код — снова обычная страница."""
+        self.srv.cfg.admins = set()
+        for lang, words in (("ru", "Приглашение не найдено или уже использовано"),
+                            ("en", "This invitation wasn't found or has already been used")):
+            # неизвестный код и адреса, не похожие на код (короткий, лишние знаки, пустой): тот же ответ
+            for path in ("/join/nosuchcode1", "/join/short", "/join/bad%20code!", "/join/", "/join/a/b"):
+                status, r, body = self.req(path, headers={"Accept-Language": lang})
+                page = body.decode()
+                self.assertEqual(status, 404, path)
+                self.assertIn(words, page, path)
+                self.assertIn('<a href="/">', page)
+                self.assertNotIn("app.js", page)
+                self.assertFalse([v for k, v in r.getheaders() if k == "Set-Cookie"], path)
+        code = beta.create_invite(self.db, None)
+        sid = self.enter(cookie="; join=" + code)  # код погашен этим игроком
+        self.assertEqual(self.req("/join/" + code, headers=self.h(sid))[0], 200)
+        self.assertEqual(self.req("/join/" + code)[0], 404)  # гостю (другому человеку) — уже использован
+        self.assertEqual(self.req("/join/nosuchcode1", headers=self.h(sid))[0], 404)
 
     def test_join_link_when_logged_in(self):
         self.srv.cfg.admins = set()
@@ -562,7 +583,11 @@ class TestBetaApi(ServerCase):
     def test_owner_without_snapshot_gets_site_even_with_consent(self):
         sid = self.enter()
         self.req("/api/me/consent", "POST", self.h(sid), json.dumps({"version": beta.CONSENT_VERSION}))
-        self.assertIn(b'src="/app.js?v=', self.req("/u/%d/" % AID, headers=self.h(sid))[2])
+        body = self.req("/u/%d/" % AID, headers=self.h(sid))[2]
+        self.assertIn(b'src="/app.js?v=', body)
+        # метка «снимка нет»: app.js не просит index/const/p<id>.json (шесть 404 у каждого новичка); со снимком
+        # её нет — test_pipeline сверяет страницу с index.html байт в байт
+        self.assertIn(b'<main id="app" data-snapshot="none"', body)
         self.assertEqual(self.req("/u/%d/data/p%d.json" % (AID, AID), headers=self.h(sid))[0], 404)
 
     def test_gsi_ok_after_first_overlay_match(self):

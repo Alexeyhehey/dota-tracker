@@ -169,7 +169,9 @@ class ReporterTest(unittest.TestCase):
         if self.fail:
             raise self.fail
         self.calls.append((api_path, body["match_id"]))
-        return {"ok": True}
+        return self.reply
+
+    reply = {"ok": True}
 
     def queued(self):
         return [i["body"]["match_id"] for i in outbox.read(self.queue, time.time())]
@@ -180,6 +182,27 @@ class ReporterTest(unittest.TestCase):
         self.assertEqual(self.calls, [("/api/v1/client/match_end", int(MATCH))])
         self.assertEqual(self.queued(), [])
         self.assertEqual(self.r.status(), "Матч %s отправлен на разбор" % MATCH)
+
+    def test_server_without_seat_or_consent_does_not_promise_analysis(self):
+        """Сервер отвечает {"queued": false, "reason"}: матч дошёл, но «отправлен на разбор» было бы враньём."""
+        for reason, text in (("seat", "бета по приглашениям, ты в очереди"), ("consent", "прими условия на сайте"),
+                             ("later", "сервер не поставил его на разбор")):
+            self.reply = {"ok": True, "queued": False, "reason": reason}
+            self.r.report(MATCH)
+            self.assertEqual(self.queued(), [])  # успех: в очереди не копится
+            self.assertEqual(self.r.status(), "Матч %s не разобран: %s" % (MATCH, text) if reason != "later"
+                             else "Матч %s получен, но %s" % (MATCH, text))
+            self.assertNotIn("отправлен на разбор", self.r.status())
+        self.reply = {"ok": True}  # место появилось — следующий матч снова «отправлен»
+        self.r.report("8000000001")
+        self.assertEqual(self.r.status(), "Матч 8000000001 отправлен на разбор")
+
+    def test_reason_comes_also_from_a_later_flush(self):
+        self.fail = OSError("нет сети")
+        self.r.report(MATCH)
+        self.fail, self.reply = None, {"ok": True, "queued": False, "reason": "consent"}
+        self.r.flush()
+        self.assertEqual(self.r.status(), "Матч %s не разобран: прими условия на сайте" % MATCH)
 
     def test_not_a_real_match_is_ignored(self):
         for bad in ("demo", "0", "", None, "7x", str(2 ** 60)):
