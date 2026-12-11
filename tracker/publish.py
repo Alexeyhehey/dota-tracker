@@ -1,5 +1,12 @@
-"""Сериализация локальных обновлений и публикация данных поверх свежего upstream."""
+"""Сериализация локальных обновлений и публикация данных поверх свежего upstream.
+
+Личные данные игрока (снимок p<id>.json, index.json, разборы ai*.json, голоса votes.json) в открытый репозиторий
+не публикуются (решение владельца 11.12.2026): update_private собирает их во временной копии docs/data и кладёт
+обратно только в локальную рабочую копию, publish такие пути отклоняет.
+"""
 import os
+import re
+import shutil
 import subprocess
 import tempfile
 from contextlib import contextmanager
@@ -7,7 +14,22 @@ from pathlib import Path
 
 
 MODEL_KEYS = ("GROQ_API_KEY", "GEMINI_API_KEY")
-AI_PATHS = ["docs/data/ai.json", "docs/data/ai_inputs.json"]
+DATA = "docs/data"
+PRIVATE_FILES = ("index.json", "ai.json", "ai_inputs.json", "votes.json")
+
+
+def is_private(name):
+    """Личный ли файл docs/data: данные конкретного игрока, а не общие (bench, const, draft, winprob)."""
+    return name in PRIVATE_FILES or re.fullmatch(r"p\d+\.json", name) is not None
+
+
+def check_public(paths):
+    """Отказ, если среди путей публикации есть личные данные или весь docs/data целиком."""
+    for path in paths:
+        norm = os.path.normpath(path).replace(os.sep, "/").strip("/")
+        whole = norm in ("", ".") or (DATA + "/").startswith(norm + "/")  # docs/data целиком или его родитель
+        if whole or norm.startswith(DATA + "/") and is_private(norm[len(DATA) + 1:]):
+            raise RuntimeError("личные данные не публикуются: %s" % path)
 
 
 class Busy(RuntimeError):
@@ -75,8 +97,45 @@ def sync_local(root, branch, head):
     return "локальная копия обновлена"
 
 
+def update_private(root, generate, names=None):
+    """Собрать данные во временной копии docs/data и вернуть в рабочую копию только личные файлы.
+
+    generate(data_dir) получает каталог копии (для DOTA_DATA). Общие файлы (bench, const и т. п.) остаются как в
+    репозитории: их обновляет workflow, иначе локальная копия расходилась бы с main. names — какие личные файлы
+    вернуть (по умолчанию все личные, что generate создал или изменил).
+    """
+    target = Path(root) / DATA
+    with tempfile.TemporaryDirectory(prefix="dota-private-") as tmp:
+        data = Path(tmp) / "data"
+        if target.is_dir():
+            shutil.copytree(target, data)
+        else:
+            data.mkdir()
+        # Снимок на старте: возвращаем только то, что изменил generate. Иначе параллельный писатель (local_ai
+        # пишет ai.json, пока watch собирает матчи) потерял бы свою запись под нашей старой копией.
+        start = {f.name: f.read_bytes() for f in data.iterdir() if f.is_file() and is_private(f.name)}
+        result = generate(data)
+        changed = []
+        with update_lock(root):
+            target.mkdir(parents=True, exist_ok=True)
+            for src in sorted(data.iterdir()):
+                if not src.is_file() or not is_private(src.name) or names is not None and src.name not in names:
+                    continue
+                if start.get(src.name) == src.read_bytes():
+                    continue
+                dst = target / src.name
+                if dst.is_file() and dst.read_bytes() == src.read_bytes():
+                    continue
+                part = dst.with_name(dst.name + ".tmp")
+                shutil.copyfile(src, part)
+                os.replace(part, dst)
+                changed.append(src.name)
+    return result, changed
+
+
 def publish(root, paths, message, generate):
     """Собрать данные в отдельном checkout. Если upstream продвинулся, собрать их заново."""
+    check_public(paths)
     branch = checked(git(root, "symbolic-ref", "--short", "HEAD"), "текущая ветка")
     remote = checked(git(root, "config", "--get", f"branch.{branch}.remote"), "remote")
     ref = checked(git(root, "config", "--get", f"branch.{branch}.merge"), "upstream")

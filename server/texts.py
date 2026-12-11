@@ -65,7 +65,7 @@ STRINGS = {
         "landing.step1": "Открой общедоступную историю матчей в Dota 2",
         "landing.step2": "Войди через Steam — пароль к нам не попадает",
         "landing.step3": "Получай разбор и цель после каждой катки",
-        "landing.public": "Профиль открыт по умолчанию, скрыть его можно в кабинете.",
+        "landing.public": "Профиль закрыт по умолчанию, открыть его можно в кабинете.",
         "landing.beta.closed": "Бета сейчас по приглашениям: без приглашения после входа попадёшь в лист ожидания.",
         "landing.beta.open": "Мест в бете немного: если они закончились, после входа попадёшь в лист ожидания.",
         "landing.foot": "DotaImprove, бета. Данные матчей — OpenDota.",
@@ -159,7 +159,7 @@ STRINGS = {
         "landing.step1": "Turn on Expose Public Match Data in Dota 2",
         "landing.step2": "Sign in with Steam — your password never reaches us",
         "landing.step3": "Get a review and a goal after every game",
-        "landing.public": "Profiles are public by default. You can hide yours in your account.",
+        "landing.public": "Profiles are private by default. You can open yours in your account.",
         "landing.beta.closed": "The beta is invite-only for now: without an invitation you'll join the waiting list "
                                "after signing in.",
         "landing.beta.open": "Beta seats are limited: if they've run out, you'll join the waiting list after signing in.",

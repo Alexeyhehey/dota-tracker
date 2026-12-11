@@ -201,10 +201,11 @@ class GoalAndFlagCase(unittest.TestCase):
 
 
 class SnapshotCase(unittest.TestCase):
-    """Реальный снимок Лёши: его Spectre через Radiance получает сборку radiance с минутой профи из каталога."""
+    """Снимок Spectre через Radiance (синтетический, tests/fixtures: снимки игроков в открытом репозитории не лежат)
+    получает сборку radiance с минутой профи из каталога."""
 
     def test_spectre_with_radiance_keeps_the_pro_median(self):
-        with open(os.path.join(ROOT, "docs", "data", "p149662075.json"), encoding="utf-8") as f:
+        with open(os.path.join(ROOT, "tests", "fixtures", "synthetic_spectre.json"), encoding="utf-8") as f:
             snap = json.load(f)
         with open(os.path.join(ROOT, "docs", "data", "bench.json"), encoding="utf-8") as f:
             bench = json.load(f)["heroes"]["67"]

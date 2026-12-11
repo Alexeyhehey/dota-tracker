@@ -495,15 +495,15 @@ const RU = {
   "privacy.keep.h": "Хранение и удаление",
   "privacy.keep.p1": "Данные хранятся, пока у тебя есть аккаунт. В кабинете, в блоке «Данные», можно выгрузить всё о себе архивом — включая события и заметки администратора — или удалить аккаунт: всё это сотрётся насовсем через 7 дней, до этого удаление можно отменить.",
   "privacy.keep.p2": "События по аккаунту хранятся 90 дней, потом остаются только общие сводки без привязки к человеку. Суточный ключ гостя живёт 48 часов.",
-  "privacy.public.h": "Открытый профиль",
-  "privacy.public.p1": "По умолчанию страница с твоими матчами и разборами открыта всем. В кабинете её можно оставить только по ссылке или закрыть совсем — тогда её видишь только ты.",
+  "privacy.public.h": "Кто видит профиль",
+  "privacy.public.p1": "По умолчанию страница с твоими матчами и разборами закрыта: её видишь только ты и твоё приложение. В кабинете её можно открыть по ссылке или всем.",
   "privacy.third.h": "Кто ещё видит данные",
   "privacy.third.p1": "OpenDota — источник данных матчей, Steam — вход и профиль. Иконки героев и предметов браузер загружает с серверов Valve, поэтому они видят адрес твоего устройства, как при любом сайте с картинками.",
   "consent.title": "Прежде чем начать",
   "consent.lead": "DotaImprove — бесплатная бета открытого проекта. Коротко о главном:",
   "consent.b1": "Мы берём публичные данные твоих матчей из OpenDota и разбираем их, чтобы предложить одну цель на следующую игру.",
   "consent.b2": "Мы не собираем снимки экрана, чат, ввод с клавиатуры и данные о железе, IP-адреса не храним. Рекламы и сторонней аналитики нет.",
-  "consent.b3": "Страница с твоими матчами по умолчанию открыта всем; в кабинете её можно закрыть.",
+  "consent.b3": "Страница с твоими матчами по умолчанию закрыта; открыть её по ссылке или всем можно в кабинете.",
   "consent.b4": "Данные можно выгрузить и удалить: через 7 дней после удаления они стираются насовсем.",
   "consent.b5": "Бета без гарантий. Мы не связаны с Valve, Dota 2 — товарный знак Valve.",
   "consent.read": "Полные тексты: ",
@@ -1079,15 +1079,15 @@ const EN = {
   "privacy.keep.h": "Storage and deletion",
   "privacy.keep.p1": "Your data is kept while you have an account. In your account page, in the “Your data” block, you can export everything about you as an archive, including events and the administrator's notes, or delete the account: all of it is erased for good after 7 days, and until then you can undo the deletion.",
   "privacy.keep.p2": "Account events are kept for 90 days; after that only overall totals remain, not tied to a person. A visitor's one-day key lives for 48 hours.",
-  "privacy.public.h": "Public profile",
-  "privacy.public.p1": "By default the page with your matches and reviews is open to everyone. In your account page you can limit it to people with the link, or close it so that only you can see it.",
+  "privacy.public.h": "Who can see your profile",
+  "privacy.public.p1": "By default the page with your matches and reviews is private: only you and your app can see it. In your account page you can open it to people with the link or to everyone.",
   "privacy.third.h": "Who else sees data",
   "privacy.third.p1": "OpenDota is the source of match data and Steam provides sign-in and your profile. Your browser loads hero and item icons from Valve's servers, so they see your device's address, as on any site with pictures.",
   "consent.title": "Before you start",
   "consent.lead": "DotaImprove is a free beta of an open-source project. The short version:",
   "consent.b1": "We read your public match data from OpenDota and review it to suggest one goal for your next game.",
   "consent.b2": "We don't collect screenshots, chat, keystrokes or hardware details, and we don't store IP addresses. There are no ads or third-party analytics.",
-  "consent.b3": "The page with your matches is open to everyone by default; you can close it in your account page.",
+  "consent.b3": "The page with your matches is private by default; you can open it to people with the link or to everyone in your account page.",
   "consent.b4": "You can export and delete your data; it is erased for good 7 days after deletion.",
   "consent.b5": "Beta, no guarantees. We are not affiliated with Valve; Dota 2 is a trademark of Valve.",
   "consent.read": "Full texts: ",
@@ -3415,7 +3415,7 @@ function visibilityPanel(box) {
   const hint = h("p", "muted"), share = h("p");
   const row = h("div", "choice"), [line, msg] = note();
   const paint = () => {
-    const v = S.me.visibility || "public";
+    const v = S.me.visibility || "private";
     row.childNodes.forEach((b) => b.setAttribute("aria-pressed", String(b.value === v)));
     hint.textContent = t("vis." + v + ".hint");
     share.textContent = "";

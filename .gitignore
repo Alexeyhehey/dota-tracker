@@ -16,3 +16,10 @@ dist/
 *.db
 *.sqlite
 *.sqlite3
+
+# Личные данные игрока (решение владельца 11.12.2026): только в локальной копии, не в открытом репозитории.
+docs/data/p[0-9]*.json
+docs/data/index.json
+docs/data/ai.json
+docs/data/ai_inputs.json
+docs/data/votes.json

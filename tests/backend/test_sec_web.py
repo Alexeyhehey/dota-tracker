@@ -31,6 +31,13 @@ class TestSecurityHeaders(ServerCase):
         super().setUp()
         self.sid = self.login()
         self.h = {"Cookie": "sid=" + self.sid}
+        self.db.execute("UPDATE users SET visibility='public'")  # закрытый профиль шлёт no-referrer (ниже отдельно)
+
+    def test_private_profile_page_sends_no_referrer(self):
+        self.db.execute("UPDATE users SET visibility='private'")
+        _, r, _ = self.req("/u/%d/" % AID, headers=self.h)
+        self.common(r, "private")
+        self.assertEqual(r.getheader("Referrer-Policy"), "no-referrer")
 
     def common(self, r, what):
         self.assertEqual(r.getheader("X-Frame-Options"), "DENY", what)

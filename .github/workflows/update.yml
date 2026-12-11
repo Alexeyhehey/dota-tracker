@@ -1,15 +1,16 @@
 name: update
 
+# Общие данные сайта и клиента (эталоны, константы, драфт). Личные данные игрока (p<id>.json, index.json, разборы,
+# голоса) в открытый репозиторий не публикуются (решение владельца 11.12.2026): сбор идёт во временном каталоге,
+# в docs/data возвращаются только общие файлы. Без сохранённого снимка сбор каждый раз качает матчи заново,
+# поэтому запуск раз в сутки.
 on:
   schedule:
-    - cron: "23 */3 * * *"
+    - cron: "23 4 * * *"
   workflow_dispatch:
-  issues:
-    types: [opened]
 
 permissions:
   contents: write
-  issues: write
 
 concurrency:
   group: update
@@ -17,10 +18,6 @@ concurrency:
 
 jobs:
   update:
-    if: >-
-      github.event_name != 'issues' ||
-      (github.event.issue.user.login == github.repository_owner &&
-       startsWith(github.event.issue.title, 'vote '))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -28,31 +25,28 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
-      - name: Пересобрать и опубликовать данные
+      - name: Пересобрать и опубликовать общие данные
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          GROQ_API_KEY: ${{ github.event_name != 'issues' && secrets.GROQ_API_KEY || '' }}
-          GEMINI_API_KEY: ${{ github.event_name != 'issues' && secrets.GEMINI_API_KEY || '' }}
         run: |
-          export -n GROQ_API_KEY GEMINI_API_KEY
           git config user.name "dota-tracker-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          shared=(docs/data/bench.json docs/data/const.json docs/data/draft.json)
           update() {
             git fetch origin "$GITHUB_REF" || return
             git checkout --detach --force FETCH_HEAD || return
             base=$(git rev-parse HEAD) || return
-            if [[ "$GITHUB_EVENT_NAME" != issues ]]; then
-              python tracker/collect.py || return
-              python tracker/draft.py build || return
-            fi
-            python tracker/votes.py || return
-            if [[ "$GITHUB_EVENT_NAME" != issues ]]; then
-              GROQ_API_KEY="$GROQ_API_KEY" GEMINI_API_KEY="$GEMINI_API_KEY" python tracker/ai.py --limit 6 || return
-            fi
-            git add -- docs/data || return
-            if git diff --cached --quiet -- docs/data; then
+            work=$(mktemp -d) || return
+            mkdir -p "$work/collect" "$work/draft" || return
+            cp -- "${shared[@]}" "$work/collect/" || return
+            DOTA_DATA="$work/collect" python tracker/collect.py || return
+            # Драфт — без снимков игрока: в нём только профи и правила, без личной статистики «я против героя».
+            cp -- "$work/collect/bench.json" "$work/collect/const.json" "$work/draft/" || return
+            DOTA_DATA="$work/draft" python tracker/draft.py build || return
+            cp -- "$work/collect/bench.json" "$work/collect/const.json" "$work/draft/draft.json" docs/data/ || return
+            git add -- "${shared[@]}" || return
+            if git diff --cached --quiet -- "${shared[@]}"; then
               tip=$(git ls-remote origin "$GITHUB_REF" | cut -f1) || return
               [[ "$tip" == "$base" ]]
             else
@@ -67,8 +61,3 @@ jobs:
             sleep 10
           done
           exit 1
-      - name: Закрыть опубликованные голоса
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-        run: python tracker/votes.py --close-published

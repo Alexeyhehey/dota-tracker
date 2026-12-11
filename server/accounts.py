@@ -13,6 +13,7 @@ from . import jobs
 from .texts import LANGS  # noqa: F401 — языки аккаунта те же, что у страниц сервера
 
 VISIBILITY = ("public", "link", "private")
+DEFAULT_VISIBILITY = "private"  # новый аккаунт закрыт; открыть или дать ссылку игрок решает сам в кабинете
 ROLES = (1, 2, 3)          # lane_role каталога: 1 керри, 2 мид, 3 хард
 POSITIONS = (1, 2, 3, 4, 5)  # позиция героя в пуле: 4 частичная, 5 полная поддержка (в базе — столбец role)
 AUTO_POOL = 5              # столько героев набирает авто-пул
