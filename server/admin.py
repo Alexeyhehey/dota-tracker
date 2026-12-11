@@ -162,7 +162,11 @@ ROWS = [
 def invites_section(db, base_url="", now=None):
     """Места беты и приглашения: сколько занято, форма нового кода, последние коды (без того, кто погасил)."""
     conf = beta.settings()
-    mode = "открытый набор (до %d новых в сутки)" % conf["new_per_day"] if conf["open"] else "только по приглашениям"
+    opened = beta.is_open(db, conf)
+    mode = "открытый набор (до %d новых в сутки)" % conf["new_per_day"] if opened else "только по приглашениям"
+    # переключатель набора: значение в базе перекрывает "open" из tools/beta.json, правка кода не нужна
+    toggle = ('<form method="post" action="/admin/beta"><input type="hidden" name="open" value="%s">'
+              '<button>%s</button></form>' % ("0" if opened else "1", "Закрыть набор" if opened else "Открыть набор"))
     rows = "".join(
         "<tr><td><code>%s</code></td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
             html.escape(base_url + "/join/" + r["code"]), html.escape(r["note"] or ""),
@@ -170,12 +174,12 @@ def invites_section(db, base_url="", now=None):
             time.strftime("погашено %d.%m %H:%M", time.gmtime(r["used_at"])) if r["used_at"] else "свободно")
         for r in beta.invites(db))
     return ('<section class="panel" style="margin-top:16px;overflow-x:auto"><h2>Места беты</h2>'
-            '<p>Занято %d из %d. Режим: %s. Запросов к OpenDota за сутки: %d из %d.</p>'
+            '<p>Занято %d из %d. Режим: %s. Запросов к OpenDota за сутки: %d из %d.</p>%s'
             '<form method="post" action="/admin/invites"><input name="note" maxlength="200" placeholder="Кому">'
             ' <button>Создать приглашение</button></form>'
             '<table><thead><tr><th>Ссылка</th><th>Заметка</th><th>Создано</th><th>Состояние</th></tr></thead>'
             '<tbody>%s</tbody></table></section>'
-            % (beta.seats_taken(db), conf["seats"], mode, budget.used(db, now), conf["opendota_day"], rows))
+            % (beta.seats_taken(db), conf["seats"], mode, budget.used(db, now), conf["opendota_day"], toggle, rows))
 
 
 def page(db, now=None, base_url="", cfg=None):
@@ -561,6 +565,17 @@ def timeline(db, u, usage_rows, devs, notes, first):
     return {d: sorted(v.items()) for d, v in days.items()}
 
 
+def actions(u):
+    """Действия над игроком: забрать место (в конец листа ожидания) и заблокировать вход / снять блокировку."""
+    seat = ('<form method="post" action="/admin/players/%d/seat" style="display:inline"><button>Забрать место</button>'
+            '</form> ' % u["account_id"]) if u["beta"] else ""
+    ban = ('<form method="post" action="/admin/players/%d/ban" style="display:inline"><input type="hidden" name="ban" '
+           'value="%s"><button>%s</button></form>' % (u["account_id"], "0" if u["banned"] else "1",
+                                                     "Снять блокировку" if u["banned"] else "Заблокировать вход"))
+    state = " <b>Вход заблокирован с %s.</b>" % _dt(u["banned"]) if u["banned"] else ""
+    return "<p>%s%s%s</p>" % (seat, ban, state)
+
+
 def card_html(cfg, db, account_id, now=None):
     c = card(cfg, db, account_id, now)
     if c is None:
@@ -577,12 +592,13 @@ def card_html(cfg, db, account_id, now=None):
             ' · id %d</p><p>Вход %s · последний визит %s · место в бете: %s · согласие: %s · приглашение: %s · '
             'источник: %s · язык: %s · видимость: %s%s</p>'
             '<form method="post" action="/admin/players/%d/status">Статус <select name="status">%s</select> '
-            '<button>Сохранить</button></form>' % (
+            '<button>Сохранить</button></form>%s' % (
                 avatar, _e(u["name"] or u["account_id"]), STEAM_PROFILE % u["steam_id"], OPENDOTA % u["account_id"],
                 u["account_id"], u["account_id"], _dt(u["created"]), _dt(u["last_seen"], "%d.%m.%Y %H:%M"),
                 _dt(u["beta"]) if u["beta"] else "нет (лист ожидания)", _e(u["consent_version"] or "нет"), _e(invite),
                 _e(u["source"] or "—"), _e(u["lang"]), _e(u["visibility"]),
-                " · <b>удаляется с %s</b>" % _dt(u["deleted"]) if u["deleted"] else "", u["account_id"], status_opts))
+                " · <b>удаляется с %s</b>" % _dt(u["deleted"]) if u["deleted"] else "", u["account_id"], status_opts,
+                actions(u)))
     devs = "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
         _e(d["name"] or "—"), _e(d["version"] or "?"), _dt(d["created"]), _dt(d["last_seen"], "%d.%m.%Y %H:%M"),
         "отозвано" if d["revoked"] else "активно") for d in c["devices"])

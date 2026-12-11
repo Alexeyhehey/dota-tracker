@@ -19,7 +19,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import db as dbm
-from . import accounts, admin, beta, budget, crm, devices, jobs, landing, pipeline, steam, texts, usage
+from . import accounts, admin, beta, budget, crm, devices, jobs, landing, pipeline, quota, steam, texts, usage
 
 ROOT = Path(__file__).resolve().parent.parent
 SESSION_TTL = 30 * 86400
@@ -37,10 +37,11 @@ SHARE_PATH = re.compile(r"^/s/([A-Za-z0-9_-]{8,64})(/.*)?$")
 STATUS_PATH = re.compile(r"^/api/u/(\d{1,10})/status$")
 JOIN_PATH = re.compile(r"^/join/([A-Za-z0-9_-]{8,32})$")
 ADMIN_PLAYER = re.compile(r"^/admin/players/(\d{1,10})$")
-ADMIN_PLAYER_POST = re.compile(r"^/admin/players/(\d{1,10})/(status|note)$")
+ADMIN_PLAYER_POST = re.compile(r"^/admin/players/(\d{1,10})/(status|note|seat|ban)$")
 CATALOG_PATH = re.compile(r"^/catalog/(v\d{1,6})/(index|heroes/\d{1,4})\.json$")
 JOIN_TTL = 7 * 86400  # столько код приглашения ждёт входа через Steam в cookie
 VOTE_VALUES = ("A", "B", "=")
+VOTE_EXPS = frozenset({"e1", "e2"})  # прошлые эксперименты A/B (prompts/experiment.json — текущий)
 # куда вернуть после переключателя языка: только путь этого сайта (не //чужой.сайт и не /\чужой.сайт)
 BACK = re.compile(r"/(?![/\\])[!-\[\]-~]{0,300}")  # только видимый ASCII без «\\»: заголовок Location — latin-1, управляющие символы в нём недопустимы
 WHO = '<!--who-->'  # место строки «Вы вошли как …» в шапке
@@ -291,7 +292,10 @@ def login(db, steam_id, now, admins=(), cfg=None, lang="ru", invite=None, source
     Место в бете: admin, код приглашения invite или открытый набор (beta.grant); сбор ставится, только если есть
     место и согласие с условиями (beta.can_sync)."""
     role = "admin" if steam_id in admins else "player"
-    old = db.execute("SELECT deleted FROM users WHERE steam_id=?", (steam_id,)).fetchone()
+    old = db.execute("SELECT deleted, banned FROM users WHERE steam_id=?", (steam_id,)).fetchone()
+    if old and old["banned"]:
+        return None  # вход заблокирован администратором: ни сессии, ни отметок
+
     if cfg is not None and old and old["deleted"] and old["deleted"] <= now - accounts.PURGE_AFTER:
         accounts.purge(cfg, db, steam.account_id(steam_id), now=now)
         old = None
@@ -300,7 +304,8 @@ def login(db, steam_id, now, admins=(), cfg=None, lang="ru", invite=None, source
                "ON CONFLICT(steam_id) DO UPDATE SET last_seen=excluded.last_seen, role=excluded.role",
                (steam_id, steam.account_id(steam_id), now, now, role, lang if lang in texts.LANGS else "ru"))
     uid = db.execute("SELECT id FROM users WHERE steam_id=?", (steam_id,)).fetchone()[0]
-    accounts.undelete(db, uid, now)
+    if accounts.undelete(db, uid, now):
+        beta.after_undelete(db, uid, now)  # место, только если оно ещё есть
     beta.grant(db, uid, now, admin=role == "admin", code=invite)
     if old is None:  # новый аккаунт: откуда пришёл (приглашение, utm/ref со ссылки входа или direct)
         crm.signup_source(db, uid, invite, source)
@@ -319,7 +324,7 @@ def user_of(db, token, now):
     if not token:
         return None
     u = db.execute("SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id "
-                   "WHERE s.token_hash=? AND s.expires > ?", (_hash(token), now)).fetchone()
+                   "WHERE s.token_hash=? AND s.expires > ? AND u.banned IS NULL", (_hash(token), now)).fetchone()
     if u and u["last_seen"] < now - 3600:  # по этой отметке планировщик решает, кого опрашивать
         db.execute("UPDATE users SET last_seen=? WHERE id=?", (now, u["id"]))
     if u:
@@ -407,12 +412,17 @@ def client_me(cfg, db, u):
             "consent_needed": not u["consent_version"], **beta.state(db, u), "heroes": out}
 
 
+def is_admin(cfg, u):
+    """Роль admin действует, только пока Steam ID есть в DT_ADMIN_STEAM_IDS: проверка на каждом запросе."""
+    return u is not None and u["role"] == "admin" and u["steam_id"] in cfg.admins
+
+
 def me(cfg, db, u, now):
     """Ответ GET /api/me для вошедшего игрока."""
     share = "/s/%s/" % u["share_token"] if u["visibility"] == "link" and u["share_token"] else None
     pool = pool_view(cfg, db, u)
     return {"account_id": u["account_id"], "steam_id": str(u["steam_id"]), "name": u["name"], "avatar": u["avatar"],
-            "admin": u["role"] == "admin", "visibility": u["visibility"], "share": share, "lang": u["lang"],
+            "admin": is_admin(cfg, u), "visibility": u["visibility"], "share": share, "lang": u["lang"],
             "email": u["email"], "plan": u["plan"], "limits": accounts.entitlements(u), "deleted": u["deleted"],
             # pool[i].build — своя сборка (null — авто), pool[i].build_auto — что выбрал сбор
             "pool": pool, "export": accounts.export_state(cfg, db, u["account_id"], now),
@@ -457,6 +467,16 @@ def catalog(cfg):
                 if patches:
                     entry["patches"] = patches
     return {"version": version, "heroes": heroes}
+
+
+def vote_exps():
+    """Известные эксперименты A/B: прошлые и текущий из prompts/experiment.json — другой exp в /api/vote — 400."""
+    try:
+        with open(os.path.join(ROOT, "prompts", "experiment.json"), encoding="utf-8") as f:
+            current = json.load(f).get("id")
+    except (OSError, ValueError, AttributeError):
+        current = None
+    return VOTE_EXPS | ({current} if isinstance(current, str) and 0 < len(current) <= 40 else set())
 
 
 def votes(db, user_id):
@@ -594,6 +614,8 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/me":
                 now = int(time.time())
                 u = user_of(db, self.token("sid"), now)
+                if u is not None and u["beta"] is None and not u["deleted"] and beta.fill(db, now):
+                    u = db.execute("SELECT * FROM users WHERE id=?", (u["id"],)).fetchone()  # место из очереди
                 out = {"user": None if u is None else me(self.server.cfg, db, u, now)}
                 if getattr(self.server, "dev_login", False):
                     out["dev_login"] = True
@@ -637,7 +659,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.link(db, urllib.parse.parse_qs(url.query, keep_blank_values=True).get("code", [None])[0])
             elif url.path == "/admin":
                 u = user_of(db, self.token("sid"), int(time.time()))
-                if u is None or u["role"] != "admin":
+                if not is_admin(self.server.cfg, u):
                     return self.not_found()  # страницу оператора чужим не показываем вовсе
                 body = page("ru", "", admin.page(db, base_url=self.server.cfg.base_url, cfg=self.server.cfg),
                             texts.tr("ru", "admin.title")).replace(WHO, who(u, cabinet=False))  # только по-русски
@@ -655,8 +677,8 @@ class Handler(BaseHTTPRequestHandler):
             elif CATALOG_PATH.match(url.path):
                 self.catalog_file(url.path)
             elif url.path == "/healthz":
-                n = db.execute("SELECT COUNT(*) FROM jobs WHERE state='queued'").fetchone()[0]
-                body = f"ok queued={n}\n"
+                db.execute("SELECT 1").fetchone()  # база жива; длину очереди видит только будильник (/admin/health)
+                body = "ok\n"
                 if url.query == "headers=1":
                     # служебное: запросившему — только его собственные заголовки прокси (выбор правила адреса клиента)
                     body += "".join(f"{k}: {self.headers.get(k, '-')}\n" for k in
@@ -671,7 +693,7 @@ class Handler(BaseHTTPRequestHandler):
     def admin_players(self, db, url):
         """/admin/players и /admin/players/<account_id>: только role=admin, иначе 404 (как /admin)."""
         u = user_of(db, self.token("sid"), int(time.time()))
-        if u is None or u["role"] != "admin":
+        if not is_admin(self.server.cfg, u):
             return self.not_found()
         m = ADMIN_PLAYER.match(url.path)
         if m:
@@ -748,7 +770,7 @@ class Handler(BaseHTTPRequestHandler):
             headers.append(self.lang_cookie(chosen))
         cfg = self.server.cfg
         src = crm.source_of(self.headers.get("Referer"), url.query, self.own_host())
-        body = landing.page(lang, cfg.base_url, landing.example_url(cfg, db), cfg.site, src)
+        body = landing.page(lang, cfg.base_url, landing.example_url(cfg, db), cfg.site, src, beta.is_open(db))
         self.send(200, body.encode(), TYPES[".html"], headers)
 
     def lang_cookie(self, lang):
@@ -825,6 +847,10 @@ class Handler(BaseHTTPRequestHandler):
         token = login(db, sid, int(time.time()), self.server.cfg.admins, self.server.cfg,
                       chosen if chosen in texts.LANGS else self.lang(), invite=self.token("join") or None,
                       source=src if crm.SOURCE.fullmatch(src) else None)
+        if token is None:  # вход заблокирован администратором
+            lang = self.lang()
+            body = page(lang, "", error_note(texts.tr(lang, "login.banned"), "login-err"), texts.tr(lang, "login.title"))
+            return self.send(403, body.encode(), TYPES[".html"], [("Cache-Control", "no-store")])
         code = device_code(self.token("login_device"))
         self.redirect("/link?code=" + code if code else "/", [self.cookie("sid", token, SESSION_TTL),
                       self.cookie("login_state", "", 0), self.cookie("login_device", "", 0),
@@ -902,6 +928,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(dict(out, verify_url=self.server.cfg.base_url + "/link"))
         if path == "/api/v1/device/poll":
             state, token = devices.poll(db, data.get("device_code", ""), now)
+            if token:
+                quota.trim_devices(db, devices._hash(token))  # не больше quota.MAX_DEVICES у аккаунта
             return self.json({"status": state, "token": token} if token else {"status": state})
         u = devices.user_of(db, self.bearer())
         if u is None:
@@ -921,7 +949,7 @@ class Handler(BaseHTTPRequestHandler):
         match_id = data.get("match_id")  # /api/v1/client/match_end
         if type(match_id) is not int or not 0 < match_id < 2 ** 53:
             return self.send(400, b"bad match_id\n")
-        if not accounts.allow(db, "match_end:" + devices._hash(self.bearer())[:16], 30, 3600, now):
+        if not accounts.allow(db, quota.match_end_key(u["account_id"]), quota.MATCH_END_PER_HOUR, 3600, now):
             return self.too_often()
         db.execute("UPDATE users SET last_seen=? WHERE id=?", (now, u["id"]))
         if not beta.can_sync(u):  # без места или согласия сбора нет; клиенту — успех (не копит очередь) и причина
@@ -1050,7 +1078,7 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 db.close()
         if path not in ("/api/logout", "/api/sync", "/api/device/approve", "/api/device/revoke", "/api/vote",
-                        "/api/me/export", "/api/me/delete", "/api/me/undelete", "/api/me/consent", "/admin/invites",
+                        "/api/me/export", "/api/me/delete", "/api/me/undelete", "/api/me/consent", "/admin/invites", "/admin/beta",
                         "/api/lang") and not ADMIN_PLAYER_POST.match(path):
             return self.not_found()
         db = dbm.connect(self.server.cfg.db)
@@ -1107,12 +1135,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, json.dumps({"ok": True, "purge": now + accounts.PURGE_AFTER}).encode(), JSON,
                                  [self.cookie("sid", "", 0)])
             if path == "/api/me/undelete":
-                accounts.undelete(db, u["id"])
+                if accounts.undelete(db, u["id"], now):
+                    beta.after_undelete(db, u["id"], now)
                 return self.json({"ok": True})
             if path == "/api/me/consent":
                 return self.consent(db, u, now)
+            if path == "/admin/beta":  # переключатель «Открыть набор / Закрыть набор»
+                if not is_admin(self.server.cfg, u):
+                    return self.not_found()
+                value = (self.body() or {}).get("open")
+                if value not in ("0", "1"):
+                    return self.send(400, b"bad request\n")
+                beta.set_open(db, value == "1")
+                if value == "1":
+                    beta.fill(db, now)
+                return self.send(303, headers=[("Location", "/admin")])
             if path == "/admin/invites":
-                if u["role"] != "admin":
+                if not is_admin(self.server.cfg, u):
                     return self.not_found()
                 beta.create_invite(db, (self.body() or {}).get("note"), now)
                 return self.send(303, headers=[("Location", "/admin")])
@@ -1124,6 +1163,10 @@ class Handler(BaseHTTPRequestHandler):
             if (db.execute("SELECT 1 FROM jobs WHERE kind='sync' AND key=? AND created > ?", (key, now - 60)).fetchone()
                     or not accounts.allow(db, "sync:" + key, 1, 60, now)):
                 return self.send(429, b"too often\n")
+            if quota.sync_pending(db, u["account_id"]):  # сбор уже ждёт — второй не ставим
+                return self.json({"ok": True, "queued": True})
+            if not accounts.allow(db, quota.manual_key(u["account_id"]), quota.MANUAL_PER_DAY, 86400, now):
+                return self.send(429, b"too often\n")
             jobs.enqueue(db, "sync", key, now=now)
             self.send(200, b'{"ok": true}', JSON)
         finally:
@@ -1131,15 +1174,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def admin_player_post(self, db, u, path, now):
         """Формы карточки игрока: статус CRM и заметка. Только admin (иначе 404); Origin уже проверен."""
-        if u["role"] != "admin":
+        if not is_admin(self.server.cfg, u):
             return self.not_found()
         account_id, action = ADMIN_PLAYER_POST.match(path).groups()
-        player = db.execute("SELECT id FROM users WHERE account_id=?", (int(account_id),)).fetchone()
+        player = db.execute("SELECT id, steam_id FROM users WHERE account_id=?", (int(account_id),)).fetchone()
         if player is None:
             return self.not_found()
         data = self.body() or {}
-        ok = (crm.set_status(db, player["id"], data.get("status")) if action == "status"
-              else crm.add_note(db, player["id"], data.get("text"), now))
+        if action == "seat":  # забрать место: игрок в конец листа ожидания
+            ok = beta.take_seat(db, player["id"], now)
+        elif action == "ban":  # ban=1 — заблокировать вход, ban=0 — снять блокировку; админов из списка — нельзя
+            ok = (data.get("ban") in ("0", "1") and player["steam_id"] not in self.server.cfg.admins
+                  and beta.ban(db, player["id"], now, data.get("ban") == "1"))
+        elif action == "status":
+            ok = crm.set_status(db, player["id"], data.get("status"))
+        else:
+            ok = crm.add_note(db, player["id"], data.get("text"), now)
         if not ok:
             return self.send(400, b"bad request\n")
         self.send(303, headers=[("Location", "/admin/players/%d" % int(account_id))])
@@ -1188,7 +1238,10 @@ class Handler(BaseHTTPRequestHandler):
                 cfg = self.server.cfg
                 error = accounts.set_pool(db, u, data.get("heroes"), accounts.catalog_index(cfg),
                                           lambda hid, item: accounts.build_ok(cfg, hid, item))
-                if error is None and beta.can_sync(u):  # личный конфиг пересоберёт ближайший сбор
+                # личный конфиг пересоберёт ближайший сбор; уже ждёт сбор — второй не ставим, ручных — не больше
+                # quota.MANUAL_PER_DAY в сутки (дальше пул подхватит плановый сбор)
+                if (error is None and beta.can_sync(u) and not quota.sync_pending(db, u["account_id"])
+                        and accounts.allow(db, quota.manual_key(u["account_id"]), quota.MANUAL_PER_DAY, 86400, now)):
                     jobs.enqueue(db, "sync", str(u["account_id"]), now=now)
             if error:
                 return self.send(400, (error + "\n").encode())
@@ -1203,7 +1256,7 @@ class Handler(BaseHTTPRequestHandler):
         match_id, value, exp, models = (data.get(k) for k in ("match_id", "value", "exp", "models"))
         models = "" if models is None else models
         mine = pipeline.matches(self.server.cfg, u["account_id"]) or []
-        if (type(match_id) is not int or value not in VOTE_VALUES or type(exp) is not str or not 0 < len(exp) <= 40
+        if (type(match_id) is not int or value not in VOTE_VALUES or exp not in vote_exps()
                 or type(models) is not str or len(models) > 120 or not any(m.get("id") == match_id for m in mine)):
             return self.send(400, b"bad vote\n")
         db.execute("INSERT INTO votes(user_id, match_id, exp, value, models, t) VALUES (?, ?, ?, ?, ?, ?) "

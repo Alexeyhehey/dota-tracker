@@ -124,7 +124,7 @@ class TestBind(unittest.TestCase):
                 c = http.client.HTTPConnection("::1", srv.server_address[1], timeout=5)
                 c.request("GET", "/healthz")
                 r = c.getresponse()
-                self.assertEqual((r.status, r.read()), (200, b"ok queued=0\n"))
+                self.assertEqual((r.status, r.read()), (200, b"ok\n"))
                 c.close()
             finally:
                 srv.shutdown()
@@ -371,7 +371,7 @@ class TestSession(ServerCase):
 
     def test_healthz(self):
         jobs.enqueue(self.db, "sync", "1")
-        self.assertEqual(self.req("/healthz")[2], b"ok queued=1\n")
+        self.assertEqual(self.req("/healthz")[2], b"ok\n")  # длину очереди снаружи не раскрываем (аудит, находка 10)
         echo = self.req("/healthz?headers=1", headers={"X-Forwarded-For": "203.0.113.7"})[2].decode()
         self.assertIn("X-Forwarded-For: 203.0.113.7", echo)  # только свои заголовки запросившего
         self.assertIn("peer: 127.0.0.1", echo)

@@ -58,7 +58,7 @@ class BetaConfigTest(unittest.TestCase):
     def test_config_holds_only_public_keys(self):
         text = build_beta.CONFIG.read_text(encoding="utf-8")
         self.assertNotIn("PRIVATE", text)
-        self.assertEqual(sorted(self.config), ["manifest", "new_per_day", "open", "opendota_day", "payload_url",
+        self.assertEqual(sorted(self.config), ["account_day_share", "manifest", "new_per_day", "open", "opendota_day", "payload_url",
                                              "release_keys", "seats", "server", "zip_url"])
 
     def test_payload_url_takes_version_from_package(self):

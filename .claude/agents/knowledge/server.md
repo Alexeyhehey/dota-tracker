@@ -1,6 +1,6 @@
 # Карта знаний: сервер DotaImprove
 
-Обновлено: 10.12.2026 (этапы 1–3, ускорение, сервер беты, мини-CRM /admin, правки по рецензии admin-crm, тестовый вход). Сверяйся с кодом: он главнее карты.
+Обновлено: 11.12.2026 (этапы 1–3, сервер беты, мини-CRM /admin, тестовый вход, аудит доступа: бюджет и места). Сверяйся с кодом: он главнее карты.
 
 ## Устройство
 - `python -m server` (`server/__main__.py`): один процесс — HTTP (стандартный `http.server`), один рабочий поток
@@ -17,7 +17,7 @@
   42 с на 1000 игроков), 7 — `user_heroes.build`, `users.beta`, `invites` (функция `_migration7`: ALTER через
   `_add_column`, переживает повтор), 8 — мини-CRM (`_migration8`: `users.source/crm_status/matches/new_matches`,
   `devices.last_seen/version`, `user_days`, `admin_notes`, `visits`, `traffic_daily`; `user_days` заполняется из
-  `usage` и дня регистрации). INSERT…SELECT…ON CONFLICT в SQLite требует `WHERE` в SELECT (иначе «near DO»). С 7-й `PRAGMA user_version` пишется в той же транзакции, что и миграция;
+  `usage` и дня регистрации), 9 — `users.queued` (время встать в очередь), `users.banned`. INSERT…SELECT…ON CONFLICT в SQLite требует `WHERE` в SELECT (иначе «near DO»). С 7-й `PRAGMA user_version` пишется в той же транзакции, что и миграция;
   элемент `MIGRATIONS` может быть функцией `(db)`. Каждое
   соединение: WAL, `foreign_keys=ON`, `busy_timeout`. Транзакции — явный `BEGIN IMMEDIATE`.
 - `server/jobs.py` — очередь в SQLite: `enqueue` без дублей по `(kind, key)` среди queued/running, повтор с задержкой.
@@ -33,11 +33,10 @@
   visit, goal_shown; гость — `user_id NULL`) и `POST /api/v1/client/usage` (клиент: overlay_match, client_error ≤ 20/сут,
   client_update); `goal_of`/`goal_met` — порт `reviewOf`/`nextMatchGoal` из `docs/app.js` (менять вместе!);
   `goal_check` → `goal_result`, отметка пары в `events(kind='goal_checked')`; `rollup` → `usage_daily`, сырые 90 дней.
-- `server/admin.py` — всё только `role='admin'` (иначе 404, HEAD 405). `/admin`: сводка `overview` (гости 1/7/30 д,
-  новые и активные игроки, места, живые клиенты по версиям, воронка 30 д, источники, удержание по неделям) — без
-  имён; ниже прежняя недельная таблица, копия, приглашения (`POST /admin/invites`). `/admin/players` (сортировка
-  `?sort=&dir=`, фильтр `?stage=&status=`, без JS), `/admin/players/<account_id>` — карточка; формы
-  `POST /admin/players/<id>/status|note` (Origin, 303). Стадия игрока = последний шаг воронки, пройденный подряд.
+- `server/admin.py` — всё только `app.is_admin` (иначе 404, HEAD 405). `/admin`: сводка `overview` без имён,
+  недельная таблица, копия, места (кнопка набора, `POST /admin/invites`). `/admin/players` (`?sort=&dir=&stage=&status=`,
+  без JS), карточка `/admin/players/<account_id>`; формы `POST /admin/players/<id>/status|note|seat|ban` (Origin,
+  303; ban админа из списка — 400). Стадия игрока = последний шаг воронки, пройденный подряд.
   Определения цифр — тест `tests/backend/test_crm.py TestOverview` (фикстура с ручным счётом).
 - `server/crm.py` — горячий путь мини-CRM: `mark_user` (user_days раз в сутки), `touch_device` (last_seen раз в
   час, версия из `client_version`/`version`/`to` тела — сразу при смене), счёт гостей, источник регистрации,
@@ -50,19 +49,24 @@
   место: после копии свободно ≥ `DT_BACKUP_MIN_FREE_MB` (200), папка ≤ `DT_BACKUP_MAX_MB` (300), иначе старейшие сверх
   1 базы + 1 архива, иначе пропуск с причиной в `kv backup_status` (видна на `/admin`). `backup.restore` — вручную.
   Копия базы после `VACUUM INTO` чистится от `visits` и `kv visit_salt` (+ `VACUUM`) до переименования из `.tmp`.
-- `server/steam.py` — Steam OpenID 2.0; `DT_ADMIN_STEAM_IDS` → `role='admin'` при входе. `openid.mode=cancel` →
+- `server/steam.py` — Steam OpenID 2.0; `DT_ADMIN_STEAM_IDS` → `role='admin'` (и `is_admin`). `openid.mode=cancel` →
   403 со страницей «Вход отменён» и кнопкой входа (код устройства и язык из cookie `login_*`).
 - Тестовый вход `DT_DEV_LOGIN=1` (локальная проверка пути новичка): `app.dev_login_guard` в `make_server` и
   `__main__` — флаг при host не 127.0.0.1/::1, DT_BASE_URL не localhost или DT_TRUST_PROXY=1 → `DevLoginRefused`, выход 2; `Handler.parse_request` с флагом отвечает 400 на Host не равный netloc DT_BASE_URL (DNS rebinding). С флагом
   `/auth/steam` сразу шлёт в `steam.return_url` (с `?dev=cancel` — с `openid.mode=cancel`), callback вместо
   `steam.verify` берёт игрока из `tests/fixtures/dev_login.json` (account_id 2^32-2), дальше общий `login`.
-  Метки: заголовок `X-DotaImprove-Dev-Login: 1`, `dev_login: true` в `/api/me`, полоса в HTML сервера (кроме каркаса
-  с app.js — там `#dev-bar` рисует сайт). Тесты `tests/backend/test_dev_login.py`. Флаг не в `deploy/` — не добавлять.
+  Метки: `X-DotaImprove-Dev-Login: 1`, `dev_login: true` в `/api/me`, полоса (`#dev-bar` в app.js). Флаг не в `deploy/`.
   Тестовый игрок без места в бете (open: false) стоит в очереди — OpenDota не трогается; с местом
   (`DT_ADMIN_STEAM_IDS=<его SteamID>`) идёт настоящий sync, а также catalog_refresh пустой базы — локально ловит 429.
 - `server/beta.py` — места, приглашения, согласие. Настройки `tools/beta.json` (`seats`, `new_per_day`, `open`,
   `opendota_day`) читаются при каждом обращении. Место (`users.beta` = время) дают admin, код `/join/<код>` (гостю —
-  cookie `join` на 7 дней, гасится в `login`), при `open: true` — свободное место и лимит новых за сутки UTC.
+  cookie `join` на 7 дней, гасится в `login`) и открытый набор: `beta.fill` — свободные места первым в очереди по
+  `COALESCE(queued, created)` (FIFO, а не кто первым перезашёл), пока занято < `seats` и выдано за сутки UTC <
+  `new_per_day` (удалённые в «выдано» считаются). Зовут вход, `/api/me` игрока без места и `pipeline.schedule`.
+  Набор открыт = kv `beta_open` ("1"/"0", кнопка на `/admin`, `POST /admin/beta`) иначе `open` из файла (false).
+  `after_undelete` — место после восстановления, только если оно есть (admin и приглашённые — сверх). `take_seat`
+  и `ban` (сессии, устройства, коды, ждущие сборы) — из карточки игрока; заблокированный: `login` → None (403
+  `login.banned`), `user_of` → None. Снятые с места/разбаненные встают в конец (`queued=now`).
   Миграция 7 дала место всем, кто был до неё. `CONSENT_VERSION` = `TERMS_VERSION` в `docs/app.js` — поднимать вместе,
   иначе экран согласия вечный. `beta.can_sync(user)` = место + согласие + не удаляется: без него sync не ставится
   нигде (login, consent, /join, PUT heroes, /api/sync → 403, match_end → `queued: false`, schedule) и `pipeline.sync`
@@ -72,10 +76,13 @@
   каждую попытку к api.opendota.com в файл `DT_OD_COUNT` и сверх `DT_OD_ALLOW` бросает `od.OpenDotaLimit` (collect
   сохраняет скачанное) и создаёт `<счётчик>.limit` — Defer только по этому признаку, иной сбой остаётся сбоем.
   Размер файла берётся отдельно от unlink (`take_count`); осиротевшие `od-count-*` досчитывает `orphan_counts`
-  на старте `python -m server`. `spawn` переносит счёт в `kv od_used:<день>`. Пороги — доля `opendota_day`: followup 100 %,
-  первый sync 90 %, плановый 75 %, catalog_refresh 50 %; выше порога — `jobs.Defer` → задача queued на следующие
-  сутки, `attempts` не растёт, `error='budget'` → `status().error_code='budget'` («обновим завтра»). Порог задачи
-  потоку даёт `budget.scope` в `handlers.wrap`. Первый sync пишет в `config.json` `max_fetch: 60` (читает collect.py).
+  на старте. `spawn` → `kv od_used:<день>`. Пороги от `opendota_day`: followup 100 %, первый sync 90 %, плановый 75 %,
+  catalog_refresh 50 %; выше — `jobs.Defer` → queued на следующие сутки, `attempts` не растёт, `error='budget'` → `status().error_code='budget'` («обновим завтра»). Порог задачи
+  потоку даёт `budget.scope` в `handlers.wrap`. Доля аккаунта: sync/followup одного игрока ≤ `account_day_share`
+  (5 %) от `opendota_day` в сутки, kv `od_acc:<день>:<acc>`; `allowance` = min(порог, доля) → `DT_OD_ALLOW`.
+  `server/quota.py` — потолки аккаунта: `match_end` 10/ч на аккаунт, ≤ 5 устройств (`trim_devices` после poll
+  вытесняет старые), ручной сбор (PUT heroes, /api/sync) — не второй при сборе в очереди и ≤ 30/сутки. Цепочка
+  followup у аккаунта одна (`match_ended`). Первый sync пишет в `config.json` `max_fetch: 60` (читает collect.py).
   `tracker/od.py` не тронут.
 
 ## API беты (контракт — design/builds-contract.md)
@@ -103,8 +110,7 @@
   404 — back `""` (тело одно на все адреса), возврат по Referer своего сайта. `who()` даёт «Кабинет», в админке нет.
 - `match_end` без места/согласия: 200 `{"ok", "queued": false, "reason": "consent" | "seat"}`.
 - `sync` пишет `match_seen` сразу после collect (в finally): упавший на бюджете collect уже сохранил матчи.
-- `purge` ставит `invites.used_by = 0`: id без AUTOINCREMENT переиспользуется, иначе новый игрок с тем же id
-  прошёл бы по старому коду как «свой» (проверено тестом).
+- `purge` ставит `invites.used_by = 0`: id переиспользуется, иначе новый игрок с тем же id прошёл бы по старому коду.
 - Удаление: `purge` явно стирает `user_days` и `admin_notes` (и каскад). Выгрузка включает `usage`, `days`,
   `admin_notes`, `source`, `crm_status`, версии устройств. `CONSENT_VERSION` = "2026-12-10" (сайт — своей веткой).
 - Ночью `events_prune`: `synced`/`analyzed` старше 90 дней, последнее каждого вида у игрока остаётся.
@@ -115,23 +121,19 @@
   Ключ — sha256(соль суток + адрес + UA)[:16], соль в `kv visit_salt` и в памяти; первый визит новых суток (или
   `crm.prune` из `usage_rollup` и при открытии `/admin`) сворачивает прошлые сутки в `traffic_daily` и стирает их.
   7/30 д — сумма суточных уникальных (оценка). Тесты ждут запись визита опросом базы (она после ответа).
-  Соль в kv, а не только в памяти: площадка засыпает после 30 мин тишины, новая соль на каждом старте раздула бы
-  уникальные. Соль назад не откатывается (визит со временем до полуночи после смены суток идёт в новые сутки), свёртка
-  в `traffic_daily` прибавляет (`ON CONFLICT … +`), а не перезаписывает — запоздалая строка не затирает сводку.
+  Соль в kv (площадка засыпает — новая соль раздула бы уникальные); свёртка в `traffic_daily` прибавляет (`ON CONFLICT … +`).
 - Гостю сервер ставит только cookie `lang` (`/?lang=`; сайт — переключателем), `join` (`/join/<код>`, 7 дней) и
   `login_*` (начал вход, 10 мин); счёт визитов cookie не ставит. Политика (`privacy.guests.p1`, `privacy.never.p2`)
   перечисляет именно их — новая cookie гостю = правка политики (тест в `test_site.js`).
 - Источник регистрации: главная (`landing.page(..., src)`) кладёт `src=utm:…|ref:…` в ссылку входа; `/auth/steam`
   берёт его или свои utm/внешний Referer и прячет в cookie `login_state` после точки (новой cookie нет); `login`
-  пишет `users.source` только новому аккаунту: `invite:<заметка>` > src > `direct`. Ссылки входа в `docs/app.js`
-  src пока не несут (долг сайта).
+  пишет `users.source` только новому аккаунту: `invite:<заметка>` > src > `direct` (ссылки app.js src не несут).
 
 ## Данные
 - База `~/dota-data/dota.db`, каталоги игроков `~/dota-data/players/<account_id>/`, общий кэш OpenDota `_cache`,
   каталог героев `<DT_DATA>/_catalog/` (версии, `current.json` с `built`).
 - Каталог есть → `write_config` ставит `heroes = {}` и `catalog`, `collect.py` берёт героев и эталоны из каталога;
-  нет каталога (OpenDota лежит) → всё по-старому, без ошибок. Проверка вживую: `/u/<id>/data/bench.json`
-  → `source: "catalog …"`, в `p<id>.json` есть `catalog_version`.
+  нет каталога → всё по-старому. Вживую: `/u/<id>/data/bench.json` → `source: "catalog …"`.
 
 ## Инварианты
 - Доступ к `/u/<id>/…`, `/api/u/<id>/…`, `/s/<share_token>/…` — только через `can_read`; чужому закрытое — 404,
@@ -145,7 +147,9 @@
 - Срок хранения из политики сверять с резервными копиями: копия базы живёт 7 дней, поэтому короткоживущее (ключи
   гостей, соль, в будущем любые токены с меньшим сроком) надо вычищать в `backup.make` или не хранить в базе.
   Тест `test_crm.TestBackupWithoutGuestKeys` проверяет и байты файла копии.
-- Лимиты (`allow`): вход 10/мин с адреса, `device/start` 5/10 мин, ручной sync 1/мин, `match_end` 30/ч на устройство.
+- Лимиты (`allow`): вход 10/мин с адреса, `device/start` 5/10 мин, ручной sync 1/мин и 30/сутки, `match_end` 10/ч на
+  аккаунт. Роль admin = `role='admin'` и Steam ID в `DT_ADMIN_STEAM_IDS` сейчас (`app.is_admin`, каждый запрос).
+  `/healthz` — только `ok` (длина очереди — в `/admin/health`). `exp` в `/api/vote` — `VOTE_EXPS` + текущий id.
 - Пул: авто (до 5 из каталога после sync) / свой (до 8, `source='manual'`); свой список проверяется внутри той же
   транзакции, что пишет авто (иначе гонка с кабинетом). Пустой или весь пропавший из каталога свой → авто.
 - Удаление: `deleted` = время запроса, сессии и устройства закрываются сразу, `purge` через 7 дней стирает каталог,
@@ -167,19 +171,14 @@
 - `ServerCase.ENV` — добавка к окружению сервера в тесте. Фикстура `ServerCase.login()` сама шлёт согласие (`consent=False` — без него); пользователи, вставленные в тестах
   SQL-ом, без `beta`/`consent_version` не собираются — в фикстурах `UPDATE users SET beta=created, consent_version=…`.
 - Обработчик в `pipeline.handlers` получает вид задачи из словаря (тесты зовут его с `{"key": …}` без `kind`).
-- Локальный `python -m server` с игроком, у которого свежий `last_seen`, сразу ставит sync/catalog_refresh и ходит
-  в OpenDota. Для показа и замеров — пустые обработчики задач (`app.make_server` + `jobs.worker` с `lambda job: None`)
-  и `HTTPS_PROXY`/`HTTP_PROXY` на мёртвый адрес.
+- Локальный `python -m server` со свежим `last_seen` сразу ходит в OpenDota; для показа — `jobs.worker` с
+  `lambda job: None` и `HTTPS_PROXY`/`HTTP_PROXY` на мёртвый адрес.
 - Предел `http.server`: ~1 мс CPU на запрос (поток на запрос + разбор) — ниже без смены сервера не уйти.
 - `TestBackup.test_folder_cap…` чувствителен к размеру пустой базы: новая миграция — больше страниц схемы.
-- Тесты с сервером изредка падают на Windows `PermissionError` при удалении `t.db`: поток запроса (daemon) ещё
-  закрывает базу после ответа, а `server_close` его не ждёт. Было и до ускорения; перезапуск проходит.
 - `print` с кириллицей и знаками вроде «≥» падает в консоли cp1251 (UnicodeEncodeError) — журнал оборачивать в try.
 - Копия идёт в единственном рабочем потоке: архив игроков задерживает sync/followup; диск площадки 1 ГБ на всё.
-- Клиент: отказ 4xx — `account.Rejected` (подкласс `OSError`); статистика в своей очереди `usage.jsonl` и выбрасывает
-  отвергнутое, очередь `match_end` — нет (иначе событие нового клиента на старом сервере держало бы конец матча).
-  Переключатель `usage` (бывший `live_events`) — одно согласие: выключает и статистику, и `match_end`
-  (`overlay.server_senders`).
+- Клиент: отказ 4xx — `account.Rejected`; очередь `usage.jsonl` отвергнутое выбрасывает, очередь `match_end` — нет.
+  Переключатель `usage` выключает и статистику, и `match_end` (`overlay.server_senders`).
 - Копии: недописанные `*.tmp` удаляются в начале `backup.make`; место под архив — по прошлому архиву ×1,2 (без него —
   0,3 несжатого), после записи проверяется по факту. Копии хранят данные удалённого игрока до 7/14 дней.
 
@@ -189,10 +188,11 @@
 - Роль героя в пуле не выбирается в кабинете (берётся `main_role` из каталога).
 - Счёт бюджета — попытки урлов OpenDota из процессов конвейера; запросы самого сервера (их нет) не считаются.
   Отложенный followup на завтра почти бесполезен (матч уже разобран или нет) — оставлен ради простоты.
+- Первый sync игрока (до 60 матчей) может не уложиться в долю 110 запросов — дособерётся в следующие сутки.
+  Места по приглашению тоже считаются в `new_per_day` открытого набора. Обрыва цепочки по чужому матчу нет.
 - Процесс сбора через полночь UTC записывает весь расход в новые сутки (запас 2200 из ~3000 это покрывает).
-- `/admin` строится по сырым событиям (12 недель); «конец матча → матч на сайте» — до `match_seen`, не до разбора.
-- Замер 09.12 (30 игроков × 90 дней, 27k usage, 30k events): `/admin` 175 мс, `/admin/players` 16 мс (первое
-  открытие после миграции 0,9 с — `users.matches` заполняется из снимков один раз), карточка 23–75 мс, визит 2 мс.
+- `/admin` по сырым событиям (12 недель); «конец матча → матч на сайте» — до `match_seen`.
+- Замер 09.12 (30 игроков × 90 дней): `/admin` 175 мс, `/admin/players` 16 мс, карточка 23–75 мс, визит 2 мс.
 - «Сообщить о проблеме» в клиенте — GitHub Issues: сервер обращений не видит, в карточке только `client_error`.
 - Кэш отметок в памяти: после purge и нового аккаунта с тем же id в те же сутки день не отметится (мелочь).
 - Живая база: стёртые строки `visits` и прежняя соль могут лежать в свободных страницах файла/WAL до перезаписи
