@@ -3,6 +3,9 @@
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 const { test } = require("node:test");
+// Язык сайта берётся из navigator.language, а у Node он — от локали системы (в CI английская). Тесты пишут ожидания
+// по-русски, поэтому браузер по умолчанию русский; тесты языка подменяют navigator сами.
+Object.defineProperty(globalThis, "navigator", { value: { language: "ru-RU" }, configurable: true, writable: true });
 
 const app = readFileSync(__dirname + "/../../docs/app.js", "utf8").replace(/\r?\ninit\(\);\s*$/, "");
 const facts = {

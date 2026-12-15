@@ -20,6 +20,18 @@ from pathlib import Path
 from tracker import installed
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def _cyrillic_ansi():
+    """cmd и tar.exe установщика видят пути в кодовой странице ANSI: на английской Windows (CI) русская папка
+    превращается в вопросы. У игроков из СНГ кодовая страница русская, поэтому проверяем там, где она такая."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    return ctypes.windll.kernel32.GetACP() == 1251
+
+
+_CYRILLIC_ANSI = _cyrillic_ansi()
 sys.path.insert(0, str(ROOT / "tools"))
 
 
@@ -187,6 +199,7 @@ class SetupScriptTest(unittest.TestCase):
         self.assertTrue((target / "DotaImprove" / "launcher.pyw").is_file())
 
     @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    @unittest.skipUnless(_CYRILLIC_ANSI, "папки теста названы по-русски, а кодовая страница системы их не вмещает (CI)")
     def test_setup_survives_powershell_7_modules_in_the_environment(self):
         # Запуск из терминала PowerShell 7 (или Codex) оставляет в PSModulePath его модули;
         # Windows PowerShell находит там Get-FileHash, загрузить не может, и установка падает на проверке суммы.
@@ -204,6 +217,7 @@ class SetupScriptTest(unittest.TestCase):
         self.assertTrue((target / "DotaImprove" / "launcher.pyw").is_file())
 
     @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    @unittest.skipUnless(_CYRILLIC_ANSI, "папки теста названы по-русски, а кодовая страница системы их не вмещает (CI)")
     def test_setup_waits_while_fresh_files_are_being_scanned(self):
         # Антивирус проверяет только что распакованные файлы и секунду-другую не даёт переименовать папку:
         # на настоящем ZIP так падала каждая четвёртая установка («Отказано в доступе … DotaImprove.new»).
@@ -236,6 +250,7 @@ class SetupScriptTest(unittest.TestCase):
         self.assertFalse((target / "DotaImprove.new").exists())
 
     @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    @unittest.skipUnless(_CYRILLIC_ANSI, "папки теста названы по-русски, а кодовая страница системы их не вмещает (CI)")
     def test_setup_installs_makes_shortcut_and_refuses_a_changed_archive(self):
         url = self.serve()
         target = self.tmp / "папка пользователя"
@@ -265,6 +280,7 @@ class SetupScriptTest(unittest.TestCase):
         self.assertIn("SHA-256 mismatch", out)
 
     @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    @unittest.skipUnless(_CYRILLIC_ANSI, "папки теста названы по-русски, а кодовая страница системы их не вмещает (CI)")
     def test_network_error_says_what_to_do(self):
         target = self.tmp / "сеть"
         target.mkdir()
@@ -278,6 +294,7 @@ class SetupScriptTest(unittest.TestCase):
         self.assertFalse((target / "DotaImprove").exists())
 
     @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    @unittest.skipUnless(_CYRILLIC_ANSI, "папки теста названы по-русски, а кодовая страница системы их не вмещает (CI)")
     def test_low_disk_space_is_reported_before_download(self):
         target = self.tmp / "место"
         target.mkdir()
@@ -298,6 +315,7 @@ class SetupScriptTest(unittest.TestCase):
         self.assertNotRegex(en, "[А-Яа-яЁё]")
 
     @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    @unittest.skipUnless(_CYRILLIC_ANSI, "папки теста названы по-русски, а кодовая страница системы их не вмещает (CI)")
     def test_older_install_is_replaced_and_player_data_kept(self):
         target = self.tmp / "старая"
         target.mkdir()
@@ -322,6 +340,7 @@ class SetupScriptTest(unittest.TestCase):
         self.assertFalse((target / "DotaImprove.new").exists())
 
     @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    @unittest.skipUnless(_CYRILLIC_ANSI, "папки теста названы по-русски, а кодовая страница системы их не вмещает (CI)")
     def test_running_app_is_not_replaced(self):
         import ctypes
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -339,6 +358,7 @@ class SetupScriptTest(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in target.iterdir()), ["DotaImprove"])
 
     @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    @unittest.skipUnless(_CYRILLIC_ANSI, "папки теста названы по-русски, а кодовая страница системы их не вмещает (CI)")
     def test_damaged_install_is_repaired(self):
         target = self.tmp / "битая"
         target.mkdir()
@@ -351,6 +371,7 @@ class SetupScriptTest(unittest.TestCase):
         self.assertEqual(json.loads((home / "state.json").read_text(encoding="utf-8"))["current"], "1.2.3")
 
     @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    @unittest.skipUnless(_CYRILLIC_ANSI, "папки теста названы по-русски, а кодовая страница системы их не вмещает (CI)")
     def test_newer_or_same_healthy_install_is_not_touched(self):
         for version in ("1.2.4", "1.2.3"):
             target = self.tmp / ("целая-" + version)
@@ -364,6 +385,7 @@ class SetupScriptTest(unittest.TestCase):
 
 
     @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    @unittest.skipUnless(_CYRILLIC_ANSI, "папки теста названы по-русски, а кодовая страница системы их не вмещает (CI)")
     def test_setup_interrupted_between_renames_keeps_player_data(self):
         # Обрыв после «DotaImprove -> .old-*», но до «.new -> DotaImprove»: папки DotaImprove нет.
         # Следующий запуск берёт profile и state.json из копии и не удаляет её, пока данные не перенесены.
@@ -383,6 +405,7 @@ class SetupScriptTest(unittest.TestCase):
         self.assertEqual(olds, [])  # данные перенесены — копии больше не нужны
 
     @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    @unittest.skipUnless(_CYRILLIC_ANSI, "папки теста названы по-русски, а кодовая страница системы их не вмещает (CI)")
     def test_setup_puts_old_folder_back_when_new_one_cannot_take_its_place(self):
         # Вторая попытка переименования не удалась: прежняя установка возвращается на место целой.
         # Вместо 30 с ожидания — сразу ошибка: на месте DotaImprove.new стоит файл, Rename-Item падает.
@@ -407,6 +430,7 @@ class SetupScriptTest(unittest.TestCase):
         self.assertEqual([p.name for p in target.iterdir() if p.name.startswith("DotaImprove.old-")], [])
 
     @unittest.skipUnless(sys.platform == "win32", "установщик только для Windows")
+    @unittest.skipUnless(_CYRILLIC_ANSI, "папки теста названы по-русски, а кодовая страница системы их не вмещает (CI)")
     def test_setup_handles_unknown_and_huge_installed_versions(self):
         # Лаунчер есть, а versions пуст: версию не узнать — ставим заново без «Version . is installed».
         target = self.tmp / "без-версий"

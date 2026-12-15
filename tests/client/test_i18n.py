@@ -187,9 +187,10 @@ class EnglishCoachTest(unittest.TestCase):
     def setUp(self):
         i18n.set_lang("en")
         import coach
+        from client.test_coach import fixed_bench
         self.coach = coach
         self.phrases = []
-        self.c = coach.Coach(say=self.phrases.append, log_path=None, levels={67: {"10": 1}})
+        self.c = coach.Coach(say=self.phrases.append, log_path=None, bench=fixed_bench(), levels={67: {"10": 1}})
 
     def tearDown(self):
         i18n.set_lang("ru")

@@ -355,8 +355,10 @@ class TestHttp(ServerCase):
             _, _, sid = self.enter()  # вошёл позже всех: место не ему
             me = lambda s: json.loads(self.req("/api/me", headers=self.h(s))[2])["user"]  # noqa: E731
             self.assertEqual(me(sid)["beta"], {"seat": False, "queue": 2})
-            self.db.execute("UPDATE users SET beta=NULL, queued=? WHERE account_id=5", (int(time.time()),))
-            self.assertEqual(me(sid)["beta"], {"seat": False, "queue": 2})  # первый в очереди — 6
+            # 5 потерял место и встал в очередь строго позже вошедшего: в ту же секунду порядок решал бы id
+            self.db.execute("UPDATE users SET beta=NULL, queued=? WHERE account_id=5", (int(time.time()) + 60,))
+            # место ушло первому в очереди — 6; 5 встал в конец, вошедший теперь следующий
+            self.assertEqual(me(sid)["beta"], {"seat": False, "queue": 1})
             self.assertTrue(me(first)["beta"]["seat"])
             self.assertTrue(holder)
 

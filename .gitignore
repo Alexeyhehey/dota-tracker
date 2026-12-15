@@ -6,6 +6,17 @@ docs/data/ai.sample.json
 .claude/*
 !.claude/agents/
 dist/
+# секреты и базы сюда не попадают даже случайно
+.env
+.env.*
+*.pem
+*.key
+*.pass
+*.pfx
+*.db
+*.sqlite
+*.sqlite3
+
 # Личные данные игрока (решение владельца 11.12.2026): только в локальной копии, не в открытом репозитории.
 docs/data/p[0-9]*.json
 docs/data/index.json
