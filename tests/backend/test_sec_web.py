@@ -334,5 +334,27 @@ class TestBackupDropsLimitKeys(DbCase):
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM limits").fetchone()[0], 1)  # живая база не тронута
 
 
+class TestReviewPart2Fixes(ServerCase):
+    def test_deleted_user_device_token_rejected(self):
+        now = int(time.time())
+        u = self.db.execute("INSERT INTO users(steam_id, account_id, created, last_seen, deleted) "
+                            "VALUES (76561198000000099, 99, ?, ?, ?)", (now, now, now))
+        uid = u.lastrowid
+        self.db.execute("INSERT INTO devices(token_hash, user_id, name, created, revoked) VALUES (?, ?, 'PC', ?, 0)",
+                        (devices._hash("tok-del"), uid, now))
+        self.assertIsNone(devices.user_of(self.db, "tok-del"))
+
+    def test_bad_vote_exp_and_huge_device_id_and_non_ascii_cl(self):
+        sid = self.login()
+        hdrs = {"Origin": self.base, "Cookie": "sid=" + sid, "Content-Type": "application/json"}
+        code = self.req("/api/vote", "POST", hdrs, json.dumps({"match_id": 1, "value": "A", "exp": ["e1"]}))[0]
+        self.assertEqual(code, 400)
+        code = self.req("/api/device/revoke", "POST", hdrs, json.dumps({"id": 10 ** 20}))[0]
+        self.assertEqual(code, 404)
+        code = self.req("/api/v1/device/start", "POST",
+                        {"Content-Type": "application/json", "Content-Length": "\xb2"}, b"")[0]
+        self.assertEqual(code, 400)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -89,4 +89,5 @@ def match_end(path, base_url, token_path, match_id, version, now=None, call=acco
     now = time.time() if now is None else now
     add(path, "/api/v1/client/match_end",
         {"match_id": match_id, "ended_at": int(now), "client_version": version}, now, key="match:%s" % match_id)
-    return flush(path, lambda api_path, body: call(base_url, token_path, api_path, body), now)
+    return flush(path, lambda api_path, body: call(base_url, token_path, api_path, body), now,
+                 drop=(account.Rejected,))

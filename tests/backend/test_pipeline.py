@@ -407,5 +407,61 @@ class TestRoutes(ServerCase):
         self.assertGreater(self.db.execute("SELECT last_seen FROM users").fetchone()[0], 5)
 
 
+class TestReviewPart2PipelineJobs(unittest.TestCase):
+    def test_corrupt_snapshot_and_config_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = SimpleNamespace(data=tmp)
+            pdir = pipeline.player_dir(cfg, 42)
+            os.makedirs(pdir, exist_ok=True)
+            with open(os.path.join(pdir, "p42.json"), "w", encoding="utf-8") as f:
+                f.write("{broken")
+            self.assertIsNone(pipeline.matches(cfg, 42))
+            db = dbm.connect(os.path.join(tmp, "t.db"))
+            try:
+                dbm.migrate(db)
+                pipeline.save_profile(cfg, db, 42)
+                db.execute("INSERT INTO users(steam_id, account_id, name, created, last_seen, config_json) "
+                           "VALUES (1, 42, 'P', 100, 100, '{bad')")
+                user = db.execute("SELECT * FROM users WHERE account_id=42").fetchone()
+                pipeline.write_config(cfg, user)
+            finally:
+                db.close()
+
+    def test_enqueue_null_raises_integrity_and_worker_survives_lock(self):
+        import sqlite3
+        import threading
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "j.db")
+            db = dbm.connect(path)
+            try:
+                dbm.migrate(db)
+                with self.assertRaises(sqlite3.IntegrityError):
+                    jobs.enqueue(db, None, "k")
+                jobs.enqueue(db, "ok", "1", now=0)
+            finally:
+                db.close()
+            done = threading.Event()
+            stop = threading.Event()
+            orig_claim = jobs.claim
+            calls = [0]
+
+            def flaky_claim(conn, now=None):
+                calls[0] += 1
+                if calls[0] == 1:
+                    raise sqlite3.OperationalError("database is locked")
+                return orig_claim(conn, now=now)
+
+            jobs.claim = flaky_claim
+            try:
+                t = threading.Thread(target=jobs.worker, args=(path, {"ok": lambda j: (done.set(), stop.set())}, stop))
+                t.start()
+                self.assertTrue(done.wait(5))
+                stop.set()
+                t.join(5)
+                self.assertGreaterEqual(calls[0], 2)
+            finally:
+                jobs.claim = orig_claim
+
+
 if __name__ == "__main__":
     unittest.main()

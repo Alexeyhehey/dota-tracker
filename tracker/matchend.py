@@ -110,7 +110,7 @@ class Reporter:
                 if not self._ready() or not self._pending():
                     return
                 outbox.flush(self.queue_path, lambda api_path, body: self._call(
-                    self.server, self.token_path, api_path, body))
+                    self.server, self.token_path, api_path, body), drop=(account.Rejected,))
             except Exception:  # noqa: BLE001
                 pass
             self._refresh(None)

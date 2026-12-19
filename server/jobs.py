@@ -1,5 +1,6 @@
 """Очередь задач в SQLite: постановка без дублей, захват, повтор с задержкой, рабочий поток."""
 import json
+import sqlite3
 import time
 
 from . import db as dbm
@@ -25,13 +26,18 @@ def defer(db, job, run_at, reason):
 def enqueue(db, kind, key, payload=None, delay=0, now=None):
     """Ставит задачу; активная (queued/running) с тем же (kind, key) уже есть — возвращает её id."""
     now = int(now if now is not None else time.time())
-    cur = db.execute("INSERT OR IGNORE INTO jobs(kind, key, payload, run_at, created) VALUES (?, ?, ?, ?, ?)",
-                     (kind, key, json.dumps(payload), now + delay, now))
-    if cur.rowcount:
-        return cur.lastrowid
-    row = db.execute("SELECT id FROM jobs WHERE kind=? AND key=? AND state IN ('queued', 'running')",
-                     (kind, key)).fetchone()
-    return row[0] if row else enqueue(db, kind, key, payload, delay, now)  # активная успела закончиться
+    for _ in range(3):
+        cur = db.execute(
+            "INSERT INTO jobs(kind, key, payload, run_at, created) VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT(kind, key) WHERE state IN ('queued', 'running') DO NOTHING",
+            (kind, key, json.dumps(payload), now + delay, now))
+        if cur.rowcount:
+            return cur.lastrowid
+        row = db.execute("SELECT id FROM jobs WHERE kind=? AND key=? AND state IN ('queued', 'running')",
+                         (kind, key)).fetchone()
+        if row:
+            return row[0]
+    raise RuntimeError("не удалось поставить задачу %s:%s" % (kind, key))
 
 
 def claim(db, now=None):
@@ -45,7 +51,8 @@ def claim(db, now=None):
             db.execute("UPDATE jobs SET state='running', started=? WHERE id=?", (now, job["id"]))
         db.execute("COMMIT")
     except BaseException:
-        db.execute("ROLLBACK")
+        if db.in_transaction:
+            db.execute("ROLLBACK")
         raise
     return job
 
@@ -86,7 +93,11 @@ def worker(db_path, handlers, stop):
     try:
         cleanup(db, stuck=0)  # поток один: всё, что на старте числится running, осталось от прошлого запуска
         while not stop.is_set():
-            job = claim(db)
+            try:
+                job = claim(db)
+            except sqlite3.OperationalError:
+                stop.wait(1)
+                continue
             if not job:
                 stop.wait(1)
                 continue
@@ -95,10 +106,20 @@ def worker(db_path, handlers, stop):
                 if handler is None:
                     raise LookupError("нет обработчика")
                 handler(job)
-                finish(db, job)
             except Defer as d:
-                defer(db, job, d.run_at, d.reason)
+                try:
+                    defer(db, job, d.run_at, d.reason)
+                except sqlite3.OperationalError:
+                    stop.wait(1)
             except Exception as e:  # noqa: BLE001 — обработчик не должен ронять поток
-                finish(db, job, error=f"{type(e).__name__}: {e}")
+                try:
+                    finish(db, job, error=f"{type(e).__name__}: {e}")
+                except sqlite3.OperationalError:
+                    stop.wait(1)
+            else:
+                try:
+                    finish(db, job)
+                except sqlite3.OperationalError:
+                    stop.wait(1)
     finally:
         db.close()

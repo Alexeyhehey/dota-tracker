@@ -991,5 +991,39 @@ class SelfTestConsoleTest(unittest.TestCase):
         self.assertIn("−", r.stdout.decode("utf-8"))
 
 
+class StartGsiTest(unittest.TestCase):
+    def test_retries_once_and_does_not_crash_on_oserror(self):
+        attempts = []
+        sleeps = []
+        errors = []
+
+        class Failing:
+            def __init__(self, addr, model, token=None):
+                attempts.append(addr)
+                raise OSError(13, "denied")
+
+        class FakeUsage:
+            def error(self, where, exc):
+                errors.append((where, type(exc).__name__))
+
+        srv = overlay.start_gsi(3011, object(), server_cls=Failing, sleep=sleeps.append, usage=FakeUsage())
+        self.assertIsNone(srv)
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(sleeps, [0.5])
+        self.assertEqual(errors, [("gsi", "PermissionError")])
+
+        ok = object()
+        calls = []
+
+        def flaky(addr, model, token=None):
+            calls.append(addr)
+            if len(calls) == 1:
+                raise OSError(13, "temp")
+            return ok
+
+        self.assertIs(overlay.start_gsi(3011, object(), server_cls=flaky, sleep=lambda _: None), ok)
+        self.assertEqual(len(calls), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

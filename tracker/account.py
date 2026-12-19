@@ -21,7 +21,7 @@ class Unlinked(Exception):
 
 
 class Rejected(OSError):
-    """Сервер отверг запрос (4xx, кроме 401): повтор того же запроса не поможет."""
+    """Сервер отверг запрос (4xx, кроме 401 и 429): повтор того же запроса не поможет."""
 
     def __init__(self, code):
         super().__init__("сервер ответил %d" % code)
@@ -105,7 +105,7 @@ def call(base_url, token_path, path, body, post=post):
     if code == 401:
         forget(token_path)
         raise Unlinked("сервер отозвал привязку")
-    if 400 <= code < 500:
+    if 400 <= code < 500 and code != 429:
         raise Rejected(code)
     if code != 200:
         raise OSError("сервер ответил %d" % code)
