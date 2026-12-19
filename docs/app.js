@@ -1898,7 +1898,7 @@ function patchNote(id) {
   return p;
 }
 function viewHero(id) {
-  const d = S.p.heroes[id];
+  const d = Object.hasOwn(S.p.heroes, id) ? S.p.heroes[id] : null;
   const root = h("div");
   root.append(heroTabs(id));
   if (!d) return add(root, state(t("hero.nodata")));
@@ -2289,7 +2289,7 @@ function keyForm(run) {
   const inp = h("input");
   inp.type = "password"; inp.autocomplete = "off";
   inp.placeholder = aiKey || lsGet(LKEY.key) ? t("key.ph.saved") : t("key.ph.new");
-  const remember = h("input"); remember.type = "checkbox";
+  const remember = h("input"); remember.type = "checkbox"; remember.checked = !!lsGet(LKEY.key);
   const btn = h("button", null, run ? t("key.run") : t("key.save"));
   const msg = h("p", "muted");
   const help = h("p", "note");
@@ -2686,7 +2686,7 @@ function viewMatch(id) {
 
 /* ---------- Драфт ---------- */
 function draftName(id) {
-  const rec = S.draft.heroes[id];
+  const rec = Object.hasOwn(S.draft.heroes, id) ? S.draft.heroes[id] : null;
   return rec ? rec[0] : heroName(id);
 }
 function draftHeroCell(id) {
@@ -2727,7 +2727,7 @@ function viewDraft(q) {
   const names = heroIds.map((id) => [draftName(id).trim().toLocaleLowerCase(LANG), id])
     .sort((x, y) => x[0].localeCompare(y[0], LANG));
   const byName = new Map(names);
-  let enemies = [...new Set((q.get("e") || "").split(",").filter((id) => S.draft.heroes[id]))].slice(0, 5);
+  let enemies = [...new Set((q.get("e") || "").split(",").filter((id) => Object.hasOwn(S.draft.heroes, id)))].slice(0, 5);
   let heroChoice = ids.includes(q.get("h")) ? q.get("h") : null;  // null — смотрим лучшего
 
   root.append(h("p", "muted draft-lead", t("draft.lead")));
@@ -3367,13 +3367,18 @@ function viewAccount() {
     left++;
     const row = h("div", "row"), b = h("button", null, t("acct.unlink"));
     b.addEventListener("click", async () => {
+      b.disabled = true;
       try {
         const r = await post("/api/device/revoke", { id: d.id });
         if (!r.ok) throw new Error(r.status);
+        me.devices = (me.devices || []).filter((x) => x.id !== d.id);
         row.remove();
         left--;
         none();
-      } catch { devMsg(t("acct.unlinkfail")); }
+      } catch {
+        b.disabled = false;
+        devMsg(t("acct.unlinkfail"));
+      }
     });
     add(row, h("span", null, d.name), h("span", "muted num", t("acct.linked", { d: dt(d.created, true) })), b);
     list.append(row);
@@ -3561,13 +3566,22 @@ function dataPanel(box) {
       no.addEventListener("click", paintDelete);
       yes.addEventListener("click", async () => {
         msg("");
+        yes.disabled = true;
+        no.disabled = true;
         try {
           const r = await post("/api/me/delete");
           if (!r.ok) throw new Error(r.status);
           const j = await r.json();
+          S.me = null;
+          S.sv = null;
+          if (S.light) setNavLight(); else setNav("account");
           del.textContent = "";
           add(del, h("p", null, t("del.done", { date: dt(j.purge, true) })), link("/auth/steam", t("del.login")));
-        } catch { msg(t("del.fail")); }
+        } catch {
+          yes.disabled = false;
+          no.disabled = false;
+          msg(t("del.fail"));
+        }
       });
       add(del, h("p", null, t("del.ask")), yes, no);
     });

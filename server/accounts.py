@@ -257,11 +257,18 @@ def save_auto_pool(cfg, db, account_id):
 
 def request_delete(db, user, now):
     """Помечает аккаунт к удалению, закрывает все сессии и устройства, ставит purge через 7 дней."""
-    db.execute("UPDATE users SET deleted=? WHERE id=?", (now, user["id"]))
-    db.execute("DELETE FROM sessions WHERE user_id=?", (user["id"],))
-    db.execute("UPDATE devices SET revoked=1 WHERE user_id=?", (user["id"],))
-    db.execute("DELETE FROM device_codes WHERE user_id=?", (user["id"],))
-    jobs.enqueue(db, "purge", str(user["account_id"]), delay=PURGE_AFTER, now=now)
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        db.execute("UPDATE users SET deleted=? WHERE id=?", (now, user["id"]))
+        db.execute("DELETE FROM sessions WHERE user_id=?", (user["id"],))
+        db.execute("UPDATE devices SET revoked=1 WHERE user_id=?", (user["id"],))
+        db.execute("DELETE FROM device_codes WHERE user_id=?", (user["id"],))
+        jobs.enqueue(db, "purge", str(user["account_id"]), delay=PURGE_AFTER, now=now)
+        db.execute("COMMIT")
+    except BaseException:
+        if db.in_transaction:
+            db.execute("ROLLBACK")
+        raise
 
 
 def undelete(db, user_id, now=None):

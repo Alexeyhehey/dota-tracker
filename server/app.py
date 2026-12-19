@@ -981,7 +981,7 @@ class Handler(BaseHTTPRequestHandler):
     def body(self):
         """Тело запроса как dict (JSON или форма) или None: слишком большое либо не разобралось."""
         size = self.headers.get("Content-Length") or "0"
-        if not size.isdigit() or int(size) > MAX_BODY:
+        if not (size.isascii() and size.isdigit()) or int(size) > MAX_BODY:
             return None
         raw = self.rfile.read(int(size))
         try:
@@ -1212,7 +1212,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, body.encode(), TYPES[".html"])
             if path == "/api/device/revoke":
                 data = self.body() or {}
-                ok = type(data.get("id")) is int and devices.revoke_own(db, data["id"], u["id"])
+                did = data.get("id")
+                ok = type(did) is int and 0 < did < 2 ** 63 and devices.revoke_own(db, did, u["id"])
                 return self.send(200, b'{"ok": true}', JSON) if ok else self.not_found()
             if path == "/api/vote":
                 return self.vote(db, u, self.body(), now)
@@ -1302,7 +1303,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(403, b"bad origin\n")
             return False
         size = self.headers.get("Content-Length") or "0"
-        if not size.isdigit() or int(size) > MAX_BODY:
+        if not (size.isascii() and size.isdigit()) or int(size) > MAX_BODY:
             self.send(413, b"too large\n")
             return False
         return True
@@ -1347,7 +1348,7 @@ class Handler(BaseHTTPRequestHandler):
         match_id, value, exp, models = (data.get(k) for k in ("match_id", "value", "exp", "models"))
         models = "" if models is None else models
         mine = pipeline.matches(self.server.cfg, u["account_id"]) or []
-        if (type(match_id) is not int or value not in VOTE_VALUES or exp not in vote_exps()
+        if (type(match_id) is not int or value not in VOTE_VALUES or type(exp) is not str or exp not in vote_exps()
                 or type(models) is not str or len(models) > 120 or not any(m.get("id") == match_id for m in mine)):
             return self.send(400, b"bad vote\n")
         db.execute("INSERT INTO votes(user_id, match_id, exp, value, models, t) VALUES (?, ?, ?, ?, ?, ?) "

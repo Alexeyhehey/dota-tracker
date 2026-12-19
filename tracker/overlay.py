@@ -1990,6 +1990,23 @@ def bench(minutes=40, recognized=True, out=print):
     return report
 
 
+def start_gsi(port, model, token=None, server_cls=GSIServer, sleep=time.sleep, usage=None):
+    """Поднимает локальный GSI-сервер с одним повтором; при отказе порта не роняет клиент (и лаунчер)."""
+    try:
+        return server_cls(("127.0.0.1", port), model, token=token)
+    except OSError:
+        # В Windows новый процесс может дойти до bind, пока старый ещё освобождает порт.
+        sleep(0.5)
+    try:
+        return server_cls(("127.0.0.1", port), model, token=token)
+    except OSError as exc:
+        overlay_trace.emit("gsi_bind_fail", port=port, error=type(exc).__name__,
+                           code=getattr(exc, "winerror", exc.errno))
+        if usage is not None:
+            usage.error("gsi", exc)
+        return None
+
+
 def main():
     ap = argparse.ArgumentParser(description="Оверлей Dota 2 по GSI (без чтения памяти игры)")  # i18n-ok: справка разработчика
     g = ap.add_mutually_exclusive_group()
@@ -2058,7 +2075,7 @@ def main():
         screen_draft.store.prefetch()  # Готовим эталоны заранее. Съёмка по-прежнему запускается только по фазе GSI.
     publisher = publish_after_game if publish and not args.demo and client is None else None
     chance_on = cfg.get("winprob", True) is not False  # false — без строки шанса победы
-    reporter = ender = None
+    reporter = usage = ender = None
     if client and not args.demo:  # установленный клиент сам сообщает серверу о конце матча
         from version import VERSION as client_version
         reporter, usage, ender = server_senders(client, client_version, screen_draft is not None, chance_on)
@@ -2080,6 +2097,7 @@ def main():
         if me.data:
             model.set_me(me.data)  # кэш прошлого запуска: цель видна и без сети
     win = OverlayWindow(model, x=x, y=y, font_size=font, alpha=alpha, autoreload=not args.demo and client is None)
+    server = None
     if args.demo:
         def feed():
             for st in demo_states():
@@ -2091,15 +2109,9 @@ def main():
     else:
         token = client.gsi_token if client else os.environ.get("DOTA_GSI_TOKEN")
         port = client.settings["gsi_port"] if client else PORT
-        try:
-            server = GSIServer(("127.0.0.1", port), model, token=token)
-        except OSError as exc:
-            if os.name != "nt" or getattr(exc, "winerror", None) != errno.WSAEADDRINUSE:
-                raise
-            # В Windows новый процесс может дойти до bind, пока старый ещё освобождает порт.
-            time.sleep(0.5)
-            server = GSIServer(("127.0.0.1", port), model, token=token)
-        threading.Thread(target=server.serve_forever, name="gsi", daemon=True).start()
+        server = start_gsi(port, model, token=token, usage=usage)
+        if server is not None:
+            threading.Thread(target=server.serve_forever, name="gsi", daemon=True).start()
     if client:
         def idle():
             with model.lock:
@@ -2124,7 +2136,7 @@ def main():
     try:
         win.run()
     finally:
-        if not args.demo:
+        if server is not None:
             server.shutdown()
             server.server_close()
     return client.exit_code if client else 0

@@ -34,11 +34,11 @@ player_dir = accounts.player_dir  # один на весь сервер; имя 
 
 def matches(cfg, account_id):
     """Матчи из снимка игрока; None — снимка ещё нет."""
-    try:
-        with open(os.path.join(player_dir(cfg, account_id), "p%d.json" % int(account_id)), encoding="utf-8") as f:
-            return json.load(f).get("matches", [])
-    except FileNotFoundError:
+    snap = snapshot(cfg, account_id)
+    if snap is None:
         return None
+    items = snap.get("matches")
+    return items if isinstance(items, list) else []
 
 
 def snapshot(cfg, account_id):
@@ -53,11 +53,8 @@ def snapshot(cfg, account_id):
 
 def save_profile(cfg, db, account_id):
     """Имя и аватар из снимка игрока (ключ profile) в users; аватар — только со Steam CDN, имя до 60 символов."""
-    try:
-        with open(os.path.join(player_dir(cfg, account_id), "p%d.json" % int(account_id)), encoding="utf-8") as f:
-            prof = json.load(f).get("profile")
-    except FileNotFoundError:
-        return
+    snap = snapshot(cfg, account_id)
+    prof = snap.get("profile") if snap else None
     if not isinstance(prof, dict):
         return
     name, avatar = prof.get("name"), prof.get("avatar")
@@ -74,7 +71,12 @@ def write_config(cfg, user, pool=None, first=False):
     first — первый сбор нового игрока: max_fetch ограничивает докачку подробностей (бюджет OpenDota)."""
     with open(os.path.join(ROOT, "config.json"), encoding="utf-8") as f:
         conf = json.load(f)
-    own = json.loads(user["config_json"] or "{}")
+    try:
+        own = json.loads(user["config_json"] or "{}")
+    except ValueError:
+        own = {}
+    if not isinstance(own, dict):
+        own = {}
     player = {"account_id": user["account_id"], "name": user["name"] or "Игрок", "anchor_time": user["created"]}
     player.update({k: own[k] for k in ANCHOR if k in own})
     conf["players"] = [player]
@@ -249,7 +251,8 @@ def followup(cfg, db, key, run=run):
                 jobs.enqueue(db, "followup", "%d:%d:%d" % (account_id, match_id, step + 1), delay=FOLLOWUP[step + 1])
             db.execute("COMMIT")
         except BaseException:
-            db.execute("ROLLBACK")
+            if db.in_transaction:
+                db.execute("ROLLBACK")
             raise
 
 
@@ -275,7 +278,8 @@ def match_ended(db, account_id, match_id):
             task_id = jobs.enqueue(db, "followup", prefix + "0", delay=FOLLOWUP[0])
         db.execute("COMMIT")
     except BaseException:
-        db.execute("ROLLBACK")
+        if db.in_transaction:
+            db.execute("ROLLBACK")
         raise
     return task_id
 

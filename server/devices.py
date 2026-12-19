@@ -74,7 +74,8 @@ def user_of(db, token):
     if not token:
         return None
     return db.execute("SELECT u.* FROM devices d JOIN users u ON u.id = d.user_id "
-                      "WHERE d.token_hash=? AND d.revoked=0 AND u.banned IS NULL", (_hash(token),)).fetchone()
+                      "WHERE d.token_hash=? AND d.revoked=0 AND u.banned IS NULL AND u.deleted IS NULL",
+                      (_hash(token),)).fetchone()
 
 
 def revoke(db, token):

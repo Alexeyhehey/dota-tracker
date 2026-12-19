@@ -64,14 +64,15 @@ class TestQueue(unittest.TestCase):
             return lambda base, path, body, token: (code, {})
         with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(account.dpapi, "load_token",
                                                                             return_value="t"):
-            for code in (400, 404, 429):
+            for code in (400, 404):
                 with self.assertRaises(account.Rejected) as cm:
                     account.call("https://x", os.path.join(d, "t"), "/p", {}, post=post(code))
                 self.assertIsInstance(cm.exception, OSError)  # очередь конца матча ведёт себя как раньше
                 self.assertEqual(cm.exception.code, code)
-            with self.assertRaises(OSError) as cm:
-                account.call("https://x", os.path.join(d, "t"), "/p", {}, post=post(500))
-            self.assertNotIsInstance(cm.exception, account.Rejected)
+            for code in (429, 500):
+                with self.assertRaises(OSError) as cm:
+                    account.call("https://x", os.path.join(d, "t"), "/p", {}, post=post(code))
+                self.assertNotIsInstance(cm.exception, account.Rejected)
 
     def test_flush_drops_rejected_and_keeps_offline(self):
         with tempfile.TemporaryDirectory() as d:

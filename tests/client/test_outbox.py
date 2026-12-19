@@ -92,6 +92,42 @@ class OutboxTest(unittest.TestCase):
         self.assertEqual(calls[0], ("https://example.com", "token.bin", "/api/v1/client/match_end",
                                     {"match_id": 8123456789, "ended_at": 100, "client_version": "0.1.0"}))
 
+    def test_match_end_drops_rejected_and_keeps_429(self):
+        calls = []
+
+        def call_400(base, token_path, api_path, body):
+            calls.append(("400", body["match_id"]))
+            if body["match_id"] == 1001:
+                raise account.Rejected(400)
+            return {"ok": True}
+
+        self.assertEqual(outbox.match_end(self.path, "https://example.com", "token.bin", 1001, "0.1.0",
+                                          now=100, call=call_400), 1)
+        self.assertEqual(outbox.read(self.path, 101), [])
+        self.assertEqual(outbox.match_end(self.path, "https://example.com", "token.bin", 1002, "0.1.0",
+                                          now=102, call=call_400), 1)
+        self.assertEqual(calls, [("400", 1001), ("400", 1002)])
+
+        def call_429(base, token_path, path, body, token=None):
+            return 429, {}
+
+        with tempfile.TemporaryDirectory() as t:
+            tp = os.path.join(t, "tok")
+            with open(tp, "wb") as f:
+                f.write(b"x")
+            orig_load = account.dpapi.load_token
+            account.dpapi.load_token = lambda p: "t"
+            try:
+                with self.assertRaises(OSError) as cm:
+                    account.call("https://example.com", tp, "/api/v1/client/usage", {}, post=call_429)
+                self.assertNotIsInstance(cm.exception, account.Rejected)
+                def call_400_resp(base, token_path, path, body, token=None):
+                    return 400, {}
+                with self.assertRaises(account.Rejected):
+                    account.call("https://example.com", tp, "/api/v1/client/usage", {}, post=call_400_resp)
+            finally:
+                account.dpapi.load_token = orig_load
+
 
 if __name__ == "__main__":
     unittest.main()

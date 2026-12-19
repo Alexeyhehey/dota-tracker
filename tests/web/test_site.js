@@ -597,7 +597,7 @@ test("Кабинет — сбой выхода не уводит со стран
 });
 
 test("Кабинет — «Отвязать» шлёт id и убирает строку; последнее устройство — «Устройств нет»", async () => {
-  const t = await server(me, { "POST /api/device/revoke": { json: { ok: true } } });
+  const t = await server(structuredClone(me), { "POST /api/device/revoke": { json: { ok: true } } });
   const root = t.viewAccount();
   await button(root, "Отвязать").events.click();
   assert.deepEqual(t.calls.at(-1), { url: "/api/device/revoke", method: "POST", body: { id: 5 } });
@@ -2423,4 +2423,12 @@ test("init: свой /u/<id>/ без снимка с меткой сервера
   assert.deepEqual(errors, []);
   assert.equal(ui.S.light, true);
   assert.match(main.textContent, /Источник данных OpenDota сейчас не отвечает/);
+});
+
+test("review part2: hasOwn guards, delete resets state, device revoke updates list, remember checkbox", () => {
+  assert.match(app, /Object\.hasOwn\(S\.p\.heroes,\s*id\)/);
+  assert.match(app, /Object\.hasOwn\(S\.draft\.heroes,\s*id\)/);
+  assert.match(app, /remember\.checked\s*=\s*!!lsGet\(LKEY\.key\)/);
+  assert.match(app, /me\.devices\s*=\s*\(me\.devices\s*\|\|\s*\[\]\)\.filter/);
+  assert.match(app, /S\.me\s*=\s*null;\s*S\.sv\s*=\s*null;/);
 });

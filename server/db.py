@@ -168,17 +168,23 @@ def connect(path):
 
 def migrate(db):
     """Применяет недостающие миграции; повторный запуск ничего не меняет. Номер версии пишется в той же
-    транзакции, что и миграция (с 7-й); миграция-функция (db) должна переживать повтор сама."""
+    транзакции, что и миграция (с проверкой user_version внутри BEGIN IMMEDIATE)."""
     done = db.execute("PRAGMA user_version").fetchone()[0]
     for n, step in enumerate(MIGRATIONS[done:], done + 1):
-        if callable(step):
-            db.execute("BEGIN IMMEDIATE")
-            try:
-                step(db)
-                db.execute("PRAGMA user_version=%d" % n)
-                db.execute("COMMIT")
-            except BaseException:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            if db.execute("PRAGMA user_version").fetchone()[0] >= n:
                 db.execute("ROLLBACK")
-                raise
-        else:
-            db.executescript("BEGIN;" + step + "PRAGMA user_version=%d;COMMIT;" % n)
+                continue
+            if callable(step):
+                step(db)
+            else:
+                for stmt in step.split(";"):
+                    if stmt.strip():
+                        db.execute(stmt)
+            db.execute("PRAGMA user_version=%d" % n)
+            db.execute("COMMIT")
+        except BaseException:
+            if db.in_transaction:
+                db.execute("ROLLBACK")
+            raise
